@@ -1,0 +1,79 @@
+name: Big app test
+# The integration suites (tests/integration): a pretend Codename: Kaiju, clicked through and played. Every PR to main and push to
+# main, plus on demand. A change that cannot break the app passes without running them (scripts/big-test.mjs says which).
+# main's lock (branch protection) asks for each lane by its name: change the lanes or the name there too.
+# No job waits for another (`needs`): GitHub lists a waiting job late.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a PR stops the run of the commit before; runs on main always finish.
+concurrency:
+  group: big-app-test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  big-app-test:
+    name: Big app test (${{ matrix.lane }} of 4)
+    if: github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [1, 2, 3, 4]
+    env:
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # A PR's checkout is its merge with main, so its first parent is main; a push is compared with main before it.
+      - name: Does this change need the Big app test?
+        id: scope
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          needed="$(node scripts/big-test.mjs needed "$BASE" HEAD)"
+          echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.needed != 'no'
+        with:
+          node-version: '24'
+          cache: npm
+      # Dependency retrieval/build occur BEFORE the sandbox and do not execute application modules.
+      - name: Install locked build dependencies (no lifecycle scripts)
+        if: steps.scope.outputs.needed != 'no'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile the application without starting it
+        if: steps.scope.outputs.needed != 'no'
+        run: npm run build
+      # The browser suites (ui-*.mjs) load the built settings app and run Playwright's Chromium.
+      - name: Build the settings app
+        if: steps.scope.outputs.needed != 'no'
+        run: |
+          npm ci --prefix ui --no-audit --no-fund
+          npm run build:ui
+      - name: Install Playwright's Chromium and its system libraries
+        if: steps.scope.outputs.needed != 'no'
+        run: npx playwright install --with-deps chromium-headless-shell
+      - name: Run this lane's suites, isolated from the network
+        if: steps.scope.outputs.needed != 'no'
+        run: |
+          suites="$(node scripts/big-test.mjs lane ${{ matrix.lane }} 4)"
+          echo "$suites"
+          bash tests/integration/run-ci.sh $suites
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.scope.outputs.needed != 'no'
+        with:
+          name: integration-reports-${{ matrix.lane }}
+          path: integration-results-*.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- Codename: Kaiju's app icon: the wordmark's play triangle (the accent, cyan-9) on near-black. -->
+  <rect width="512" height="512" rx="112" fill="#171918"/>
+  <path d="M184 128 L392 256 L184 384 Z" fill="#00a2c7" stroke="#00a2c7" stroke-width="28" stroke-linejoin="round"/>
+</svg>

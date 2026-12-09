@@ -1,0 +1,7 @@
+# AniList replies
+
+`proof-titles.json`: real calls to AniList's GraphQL API (`POST https://graphql.anilist.co`, no key) taken on 2026-12-01 for the 10 anime proof titles, each `{ query, variables, status, body }`. Per title, a `Page(perPage: 10) { media(search: <TMDB's original title>, type: ANIME) }` search, then every TV `SEQUEL` entry from the matching first season onward by `Media(id:)`, each with `id idMal type format status episodes season seasonYear startDate title synonyms countryOfOrigin isAdult relations { edges { relationType node { … } } }`. Dragon Ball Super is searched twice: by TMDB's original title "ドラゴンボール超（スーパー）", which AniList finds nothing for (a real no-match), and by "ドラゴンボール超". Last, AniList's answers to a search it finds nothing for (an empty page; `Media(search:)` 404 "Not Found."), an id it does not have (404) and a field it does not have (400).
+
+AniList's Cloudflare front refuses some clients by their user agent (Python's urllib got 403, error 1010; `axios/…` and a plain name are answered), so a capture sets its own.
+
+The fake AniList (`tests/integration/parity/fake-anilist.mjs`) answers from them; `tests/unit/fake-anilist-shape.test.ts` asks it each captured call and compares status and layout. A later change whose query needs a field or entry not held here captures it the same way and adds the call to `proof-titles.json` (the fake answers 500 naming what is missing).

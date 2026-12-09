@@ -1,0 +1,724 @@
+[
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 01",
+   "id": 459
+  },
+  "trakt": {
+   "title": "One Piece: The Movie",
+   "id": 12045,
+   "slug": "one-piece-the-movie-2000",
+   "type": "movies"
+  },
+  "release_year": 2000,
+  "externals": {
+   "tmdb": 19576,
+   "imdb": "tt0814243",
+   "letterboxd": {
+    "slug": "one-piece-the-movie",
+    "uid": 39557,
+    "lid": "1EUa"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 02: Nejimaki-jima no Daibouken",
+   "id": 460
+  },
+  "trakt": {
+   "title": "One Piece: Clockwork Island Adventure",
+   "id": 14151,
+   "slug": "one-piece-clockwork-island-adventure-2001",
+   "type": "movies"
+  },
+  "release_year": 2001,
+  "externals": {
+   "tmdb": 23446,
+   "imdb": "tt0832449",
+   "letterboxd": {
+    "slug": "one-piece-clockwork-island-adventure",
+    "uid": 37366,
+    "lid": "1zcM"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 03: Chinjuu-jima no Chopper Oukoku",
+   "id": 461
+  },
+  "trakt": {
+   "title": "One Piece: Chopper's Kingdom on the Island of Strange Animals",
+   "id": 30392,
+   "slug": "one-piece-chopper-s-kingdom-on-the-island-of-strange-animals-2002",
+   "type": "movies"
+  },
+  "release_year": 2002,
+  "externals": {
+   "tmdb": 44725,
+   "imdb": "tt0997084",
+   "letterboxd": {
+    "slug": "one-piece-choppers-kingdom-on-the-island-of-strange-animals",
+    "uid": 20467,
+    "lid": "Rf8"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 04: Dead End no Bouken",
+   "id": 462
+  },
+  "trakt": {
+   "title": "One Piece: Dead End Adventure",
+   "id": 30394,
+   "slug": "one-piece-dead-end-adventure-2003",
+   "type": "movies"
+  },
+  "release_year": 2003,
+  "externals": {
+   "tmdb": 44727,
+   "imdb": "tt1006926",
+   "letterboxd": {
+    "slug": "one-piece-dead-end-adventure",
+    "uid": 20465,
+    "lid": "ReO"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 05: Norowareta Seiken",
+   "id": 463
+  },
+  "trakt": {
+   "title": "One Piece: Curse of the Sacred Sword",
+   "id": 30395,
+   "slug": "one-piece-curse-of-the-sacred-sword-2004",
+   "type": "movies"
+  },
+  "release_year": 2004,
+  "externals": {
+   "tmdb": 44728,
+   "imdb": "tt1010435",
+   "letterboxd": {
+    "slug": "one-piece-curse-of-the-sacred-sword",
+    "uid": 20464,
+    "lid": "ReE"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 06: Omatsuri Danshaku to Himitsu no Shima",
+   "id": 464
+  },
+  "trakt": {
+   "title": "One Piece: Baron Omatsuri and the Secret Island",
+   "id": 30396,
+   "slug": "one-piece-baron-omatsuri-and-the-secret-island-2005",
+   "type": "movies"
+  },
+  "release_year": 2005,
+  "externals": {
+   "tmdb": 44729,
+   "imdb": "tt1018764",
+   "letterboxd": {
+    "slug": "one-piece-baron-omatsuri-and-the-secret-island",
+    "uid": 20463,
+    "lid": "Reu"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 07: Karakuri-jou no Mecha Kyohei",
+   "id": 465
+  },
+  "trakt": {
+   "title": "One Piece: Giant Mecha Soldier of Karakuri Castle",
+   "id": 30397,
+   "slug": "one-piece-giant-mecha-soldier-of-karakuri-castle-2006",
+   "type": "movies"
+  },
+  "release_year": 2006,
+  "externals": {
+   "tmdb": 44730,
+   "imdb": "tt1059950",
+   "letterboxd": {
+    "slug": "one-piece-giant-mecha-soldier-of-karakuri-castle",
+    "uid": 20462,
+    "lid": "Rek"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece: Taose! Kaizoku Ganzack",
+   "id": 466
+  },
+  "trakt": {
+   "title": "One Piece: Defeat the Pirate Ganzack!",
+   "id": 81165,
+   "slug": "one-piece-defeat-the-pirate-ganzack-1998",
+   "type": "movies"
+  },
+  "release_year": 1998,
+  "externals": {
+   "tmdb": 116315,
+   "imdb": "tt1012788",
+   "letterboxd": {
+    "slug": "one-piece-defeat-the-pirate-ganzack",
+    "uid": 92282,
+    "lid": "3S4c"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Dragon Ball Z Movie 03: Chikyuu Marugoto Choukessen",
+   "id": 896
+  },
+  "trakt": {
+   "title": "Dragon Ball Z: The Tree of Might",
+   "id": 25359,
+   "slug": "dragon-ball-z-the-tree-of-might-1990",
+   "type": "movies"
+  },
+  "release_year": 1990,
+  "externals": {
+   "tmdb": 39101,
+   "imdb": "tt0142233",
+   "letterboxd": {
+    "slug": "dragon-ball-z-the-tree-of-might",
+    "uid": 25551,
+    "lid": "14t8"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Dragon Ball Z Movie 04: Super Saiyajin da Son Gokuu",
+   "id": 897
+  },
+  "trakt": {
+   "title": "Dragon Ball Z: Lord Slug",
+   "id": 25360,
+   "slug": "dragon-ball-z-lord-slug-1991",
+   "type": "movies"
+  },
+  "release_year": 1991,
+  "externals": {
+   "tmdb": 39102,
+   "imdb": "tt0142244",
+   "letterboxd": {
+    "slug": "dragon-ball-z-lord-slug",
+    "uid": 25550,
+    "lid": "14sY"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Dragon Ball Z Movie 07: Kyokugen Battle!! Sandai Super Saiyajin",
+   "id": 900
+  },
+  "trakt": {
+   "title": "Dragon Ball Z: Super Android 13!",
+   "id": 25362,
+   "slug": "dragon-ball-z-super-android-13-1992",
+   "type": "movies"
+  },
+  "release_year": 1992,
+  "externals": {
+   "tmdb": 39104,
+   "imdb": "tt0142241",
+   "letterboxd": {
+    "slug": "dragon-ball-z-super-android-13",
+    "uid": 25548,
+    "lid": "14sE"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 08: Episode of Alabasta - Sabaku no Oujo to Kaizoku-tachi",
+   "id": 2107
+  },
+  "trakt": {
+   "title": "One Piece: The Desert Princess and the Pirates: Adventure in Alabasta",
+   "id": 15271,
+   "slug": "one-piece-the-desert-princess-and-the-pirates-adventure-in-alabasta-2007",
+   "type": "movies"
+  },
+  "release_year": 2007,
+  "externals": {
+   "tmdb": 25278,
+   "imdb": "tt1037116",
+   "letterboxd": {
+    "slug": "one-piece-the-desert-princess-and-the-pirates-adventure-in-alabasta",
+    "uid": 36165,
+    "lid": "1w54"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 09: Episode of Chopper Plus - Fuyu ni Saku, Kiseki no Sakura",
+   "id": 3848
+  },
+  "trakt": {
+   "title": "One Piece: Episode of Chopper Plus: Bloom in the Winter, Miracle Cherry Blossom",
+   "id": 30398,
+   "slug": "one-piece-episode-of-chopper-plus-bloom-in-the-winter-miracle-cherry-blossom-2008",
+   "type": "movies"
+  },
+  "release_year": 2008,
+  "externals": {
+   "tmdb": 44731,
+   "imdb": "tt1206326",
+   "letterboxd": {
+    "slug": "one-piece-episode-of-chopper-plus-bloom-in-the-winter-miracle-cherry-blossom",
+    "uid": 20461,
+    "lid": "Rea"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Film: Strong World",
+   "id": 4155
+  },
+  "trakt": {
+   "title": "One Piece Film: Strong World",
+   "id": 27466,
+   "slug": "one-piece-film-strong-world-2009",
+   "type": "movies"
+  },
+  "release_year": 2009,
+  "externals": {
+   "tmdb": 41498,
+   "imdb": "tt1485763",
+   "letterboxd": {
+    "slug": "one-piece-film-strong-world",
+    "uid": 23538,
+    "lid": "Zes"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece: Romance Dawn Story",
+   "id": 5252
+  },
+  "trakt": {
+   "title": "One Piece: Romance Dawn Story",
+   "id": 268431,
+   "slug": "one-piece-romance-dawn-story-2008",
+   "type": "movies"
+  },
+  "release_year": 2008,
+  "externals": {
+   "tmdb": 422807,
+   "imdb": "tt1345529",
+   "letterboxd": {
+    "slug": "one-piece-romance-dawn-story",
+    "uid": 356437,
+    "lid": "eXfQ"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Film: Strong World Episode 0",
+   "id": 8740
+  },
+  "trakt": {
+   "title": "One Piece: Strong World Episode 0",
+   "id": 168446,
+   "slug": "one-piece-strong-world-episode-0-2010",
+   "type": "movies"
+  },
+  "release_year": 2010,
+  "externals": {
+   "tmdb": 270413,
+   "imdb": "tt7947592",
+   "letterboxd": {
+    "slug": "one-piece-strong-world-episode-0",
+    "uid": 193671,
+    "lid": "87Pg"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece 3D: Mugiwara Chase",
+   "id": 9999
+  },
+  "trakt": {
+   "title": "One Piece 3D: Straw Hat Chase",
+   "id": 58699,
+   "slug": "one-piece-3d-straw-hat-chase-2011",
+   "type": "movies"
+  },
+  "release_year": 2011,
+  "externals": {
+   "tmdb": 79082,
+   "imdb": "tt1865467",
+   "letterboxd": {
+    "slug": "one-piece-3d-straw-hat-chase",
+    "uid": 65535,
+    "lid": "2Kua"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Dragon Ball: Super Saiya-jin Zetsumetsu Keikaku",
+   "id": 10017
+  },
+  "trakt": {
+   "title": "Dragon Ball Z: Plan to Eradicate the Super Saiyans",
+   "id": 66842,
+   "slug": "dragon-ball-z-plan-to-eradicate-the-super-saiyans-2010",
+   "type": "movies"
+  },
+  "release_year": 2010,
+  "externals": {
+   "tmdb": 89636,
+   "imdb": "tt4008518",
+   "letterboxd": {
+    "slug": "dragon-ball-z-plan-to-eradicate-the-super-saiyans",
+    "uid": 75472,
+    "lid": "3akU"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece 3D: Gekisou! Trap Coaster",
+   "id": 12001
+  },
+  "trakt": {
+   "title": "One Piece 3D: Gekisou! Trap Coaster",
+   "id": 309552,
+   "slug": "one-piece-3d-gekisou-trap-coaster-2011",
+   "type": "movies"
+  },
+  "release_year": 2011,
+  "externals": {
+   "tmdb": 462387,
+   "imdb": "tt27639430",
+   "letterboxd": {
+    "slug": "one-piece-3d-gekisou-trap-coaster",
+    "uid": 394133,
+    "lid": "gxjQ"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Film: Z",
+   "id": 12859
+  },
+  "trakt": {
+   "title": "One Piece Film: Z",
+   "id": 112137,
+   "slug": "one-piece-film-z-2012",
+   "type": "movies"
+  },
+  "release_year": 2012,
+  "externals": {
+   "tmdb": 176983,
+   "imdb": "tt2375379",
+   "letterboxd": {
+    "slug": "one-piece-film-z",
+    "uid": 129340,
+    "lid": "5qti"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Film: Gold",
+   "id": 31490
+  },
+  "trakt": {
+   "title": "One Piece Film: GOLD",
+   "id": 224554,
+   "slug": "one-piece-film-gold-2016",
+   "type": "movies"
+  },
+  "release_year": 2016,
+  "externals": {
+   "tmdb": 374205,
+   "imdb": "tt5251328",
+   "letterboxd": {
+    "slug": "one-piece-film-gold",
+    "uid": 309712,
+    "lid": "cZHy"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Kimi no Na wa.",
+   "id": 32281
+  },
+  "trakt": {
+   "title": "Your Name.",
+   "id": 224301,
+   "slug": "your-name-2016",
+   "type": "movies"
+  },
+  "release_year": 2016,
+  "externals": {
+   "tmdb": 372058,
+   "imdb": "tt5311514",
+   "letterboxd": {
+    "slug": "your-name",
+    "uid": 307684,
+    "lid": "cUqs"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin Season 2 Movie: Kakusei no Houkou",
+   "id": 36702
+  },
+  "trakt": {
+   "title": "Attack on Titan: The Roar of Awakening",
+   "id": 339998,
+   "slug": "attack-on-titan-the-roar-of-awakening-2018",
+   "type": "movies"
+  },
+  "release_year": 2018,
+  "externals": {
+   "tmdb": 492999,
+   "imdb": "tt7941892",
+   "letterboxd": {
+    "slug": "attack-on-titan-the-roar-of-awakening",
+    "uid": 423500,
+    "lid": "hLIs"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Dragon Ball Super Movie: Broly",
+   "id": 36946
+  },
+  "trakt": {
+   "title": "Dragon Ball Super: Broly",
+   "id": 350802,
+   "slug": "dragon-ball-super-broly-2018",
+   "type": "movies"
+  },
+  "release_year": 2018,
+  "externals": {
+   "tmdb": 503314,
+   "imdb": "tt7961060",
+   "letterboxd": {
+    "slug": "dragon-ball-super-broly",
+    "uid": 433198,
+    "lid": "iaWE"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Movie 14: Stampede",
+   "id": 38234
+  },
+  "trakt": {
+   "title": "One Piece: Stampede",
+   "id": 419509,
+   "slug": "one-piece-stampede-2019",
+   "type": "movies"
+  },
+  "release_year": 2019,
+  "externals": {
+   "tmdb": 568012,
+   "imdb": "tt9430698",
+   "letterboxd": {
+    "slug": "one-piece-stampede",
+    "uid": 496435,
+    "lid": "kPsa"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Kimetsu no Yaiba Movie: Mugen Ressha-hen",
+   "id": 40456
+  },
+  "trakt": {
+   "title": "Demon Slayer -Kimetsu no Yaiba- The Movie: Mugen Train",
+   "id": 474745,
+   "slug": "demon-slayer-kimetsu-no-yaiba-the-movie-mugen-train-2020",
+   "type": "movies"
+  },
+  "release_year": 2020,
+  "externals": {
+   "tmdb": 635302,
+   "imdb": "tt11032374",
+   "letterboxd": {
+    "slug": "demon-slayer-kimetsu-no-yaiba-the-movie-mugen",
+    "uid": 561521,
+    "lid": "nyLU"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin: Chronicle",
+   "id": 42091
+  },
+  "trakt": {
+   "title": "Attack on Titan: Chronicle",
+   "id": 556742,
+   "slug": "attack-on-titan-chronicle-2020",
+   "type": "movies"
+  },
+  "release_year": 2020,
+  "externals": {
+   "tmdb": 714194,
+   "imdb": "tt12415546",
+   "letterboxd": {
+    "slug": "attack-on-titan-chronicle",
+    "uid": 637150,
+    "lid": "qJw8"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Jujutsu Kaisen 0 Movie",
+   "id": 48561
+  },
+  "trakt": {
+   "title": "Jujutsu Kaisen 0",
+   "id": 644629,
+   "slug": "jujutsu-kaisen-0-2021",
+   "type": "movies"
+  },
+  "release_year": 2021,
+  "externals": {
+   "tmdb": 810693,
+   "imdb": "tt14331144",
+   "letterboxd": {
+    "slug": "jujutsu-kaisen-0",
+    "uid": 727160,
+    "lid": "uvFS"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Dragon Ball Super: Super Hero",
+   "id": 48903
+  },
+  "trakt": {
+   "title": "Dragon Ball Super: Super Hero",
+   "id": 454154,
+   "slug": "dragon-ball-super-super-hero-2022",
+   "type": "movies"
+  },
+  "release_year": 2022,
+  "externals": {
+   "tmdb": 610150,
+   "imdb": "tt14614892",
+   "letterboxd": {
+    "slug": "dragon-ball-super-super-hero",
+    "uid": 537284,
+    "lid": "mxII"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "One Piece Film: Red",
+   "id": 50410
+  },
+  "trakt": {
+   "title": "One Piece Film Red",
+   "id": 722637,
+   "slug": "one-piece-film-red-2022",
+   "type": "movies"
+  },
+  "release_year": 2022,
+  "externals": {
+   "tmdb": 900667,
+   "imdb": "tt16183464",
+   "letterboxd": {
+    "slug": "one-piece-film-red",
+    "uid": 811153,
+    "lid": "y2b8"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Spy x Family Movie: Code: White",
+   "id": 53888
+  },
+  "trakt": {
+   "title": "SPY x FAMILY CODE: White",
+   "id": 854702,
+   "slug": "spy-x-family-code-white-2023",
+   "type": "movies"
+  },
+  "release_year": 2023,
+  "externals": {
+   "tmdb": 1062807,
+   "imdb": "tt26684398",
+   "letterboxd": {
+    "slug": "spy-x-family-code-white",
+    "uid": 958439,
+    "lid": "EdkW"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Chainsaw Man Movie: Reze-hen",
+   "id": 57555
+  },
+  "trakt": {
+   "title": "Chainsaw Man - The Movie: Reze Arc",
+   "id": 983519,
+   "slug": "chainsaw-man-the-movie-reze-arc-2025",
+   "type": "movies"
+  },
+  "release_year": 2025,
+  "externals": {
+   "tmdb": 1218925,
+   "imdb": "tt30472557",
+   "letterboxd": {
+    "slug": "chainsaw-man-the-movie-reze-arc",
+    "uid": 1102673,
+    "lid": "Kgyu"
+   }
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Jujutsu Kaisen: Kaigyoku/Gyokusetsu",
+   "id": 59654
+  },
+  "trakt": {
+   "title": "JUJUTSU KAISEN: Hidden Inventory / Premature Death - The Movie",
+   "id": 1095046,
+   "slug": "jujutsu-kaisen-hidden-inventory-premature-death-the-movie-2025",
+   "type": "movies"
+  },
+  "release_year": 2025,
+  "externals": {
+   "tmdb": 1338799,
+   "imdb": "tt36956670",
+   "letterboxd": null
+  }
+ }
+]

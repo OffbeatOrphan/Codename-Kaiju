@@ -1,0 +1,26 @@
+{
+  "_source": "Real AltMount v0.4.0 reply, captured 2026-11-30 from a throwaway container with made-up details (api_key replaced). Layout fixture for tests/unit/fake-backend-shape.test.ts.",
+  "reply": {
+    "data": {
+      "id": "provider_1",
+      "host": "news.example.invalid",
+      "port": 563,
+      "username": "madeup-user",
+      "max_connections": 20,
+      "tls": true,
+      "insecure_tls": false,
+      "password_set": true,
+      "enabled": true,
+      "is_backup_provider": false,
+      "inflight_requests": 10,
+      "stat_inflight_requests": 100,
+      "last_rtt_ms": 0,
+      "last_speed_test_mbps": 0,
+      "skip_ping": false,
+      "keepalive_interval_seconds": 0,
+      "quota_bytes": 0,
+      "quota_period_hours": 0
+    },
+    "success": true
+  }
+}

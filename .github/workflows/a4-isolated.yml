@@ -1,0 +1,55 @@
+name: A4 test
+# Runs on every PR to main (and pushes to main), plus on demand.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a PR stops the run of the commit before; runs on main always finish.
+concurrency:
+  group: a4-test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  a4-isolated:
+    name: A4 test
+    if: github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      # Dependency retrieval/build occur BEFORE the sandbox and do not execute application modules.
+      - name: Install locked build dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile original application without starting it
+        run: npm run build
+      - name: Isolation proof, negative gate injection, and synthetic behavior
+        id: a4
+        continue-on-error: true
+        run: bash tests/a4/run-ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a4-disposable-synthetic-report
+          path: |
+            a4-results.json
+            a4-cache-results.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Preserve gate and assertion failures as CI failures
+        if: steps.a4.outcome != 'success'
+        run: exit 1

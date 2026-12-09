@@ -1,0 +1,16 @@
+{
+  "_source": "Real AltMount v0.4.0 reply, captured 2026-11-30 from a throwaway container with made-up details (api_key replaced). Layout fixture for tests/unit/fake-backend-shape.test.ts.",
+  "reply": {
+    "data": {
+      "user": {
+        "id": "codename-kaiju",
+        "name": "codename-kaiju",
+        "provider": "direct",
+        "api_key": "REDACTED",
+        "is_admin": true
+      },
+      "message": "Registration successful. API key generated automatically."
+    },
+    "success": true
+  }
+}

@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+// Screenshots of the settings app: every page in light and dark,
+// at desktop and phone width, with axe and the overflow check beside them, to look over
+// by eye. Not a pass/fail test; the browser suite (tests/integration/ui-shell.mjs) is.
+//
+// Usage: npm run ui:shots [-- --out <folder>] [-- <path> ...]
+//   Builds nothing: run `npm run build && npm run build:ui` first. Starts the real server from a throwaway copy of
+//   dist/ and ui/dist/ on its own config, with the browser suites' fakes on loopback (tests/integration/ui/world.mjs),
+//   so it never touches config/ or another copy. Shots go to ui/.shots/ (gitignored) unless --out says otherwise.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { AxeBuilder } from '@axe-core/playwright';
+
+const REPO = fileURLToPath(new URL('..', import.meta.url));
+const args = process.argv.slice(2);
+const outAt = args.indexOf('--out');
+const out = path.resolve(outAt >= 0 ? args.splice(outAt, 2)[1] : path.join(REPO, 'ui/.shots'));
+// Create login first: it shows its form only on a fresh install, before any page below signs in.
+const PATHS = args.length ? args : ['/setup/login', '/status', '/indexers', '/usenet', '/results', '/playback', '/install', '/setup/connect', '/setup/try', '/account'];
+const CASES = [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark'], [1280, 'light'], [1920, 'dark']];
+
+for (const need of ['dist/server.js', 'ui/dist/index.html']) {
+  if (!fs.existsSync(path.join(REPO, need))) { console.error(`${need} is missing: run npm run build && npm run build:ui`); process.exit(2); }
+}
+// A throwaway root: the server keeps its config next to dist/, so it must not run from the repo.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-ui-shots-'));
+fs.cpSync(path.join(REPO, 'dist'), path.join(root, 'dist'), { recursive: true });
+fs.cpSync(path.join(REPO, 'ui/dist'), path.join(root, 'ui/dist'), { recursive: true });
+fs.cpSync(path.join(REPO, 'tests/integration/ui'), path.join(root, 'ui-world'), { recursive: true });
+fs.cpSync(path.join(REPO, 'tests/integration/parity'), path.join(root, 'parity'), { recursive: true });
+fs.copyFileSync(path.join(REPO, 'package.json'), path.join(root, 'package.json'));
+fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(root, 'node_modules'));
+const { createUiWorld } = await import(path.join(root, 'ui-world/world.mjs'));
+
+let world, browser;
+const summary = [];
+try {
+  // Inside the try: when Chromium is missing, launch throws and the server and the copy still go.
+  world = await createUiWorld({ root });
+  browser = await chromium.launch();
+  fs.mkdirSync(out, { recursive: true });
+  // A page that needs a state sets it up here: Connect needs a signed-in viewer, so its login is made the first
+  // time it is shot; pages are shot one at a time in PATHS order, so Create login (first) is shot on a fresh install.
+  let login = null;
+  const call = (p, body) => fetch(world.base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${login.token}` }, body: JSON.stringify(body) }).then((r) => r.json());
+  const signIn = async (page) => {
+    login ??= await world.setupUser();
+    // Account's "sign-in off" state (below) turned it off: on again, with a new token.
+    if ((await (await fetch(world.base + '/api/auth/status')).json()).signIn === false) {
+      login.token = (await call('/api/account/sign-in', { on: true, username: login.username, password: login.password })).token;
+    }
+    await page.goto(world.base + '/status');
+    await page.evaluate((t) => localStorage.setItem('auth_token', t), login.token);
+  };
+  // Account's password form is for a signed-in viewer; /account is shot last, after Create login.
+  // The Usenet page shows the saved provider to a signed-in viewer.
+  // Install shows its link (or asks for this machine's address, as at 127.0.0.1 here) once setup's parts passed: the
+  // world has the provider and an indexer, so the fake TMDB key is saved first.
+  const withTmdb = async (page) => {
+    await signIn(page);
+    await call('/api/lookups/tmdb', { key: 'synthetic-tmdb-key' }); // the world's fake TMDB key (ui/world.mjs TMDB_KEY)
+  };
+  const before = { '/setup/connect': signIn, '/results': signIn, '/account': signIn, '/usenet': signIn, '/setup/try': signIn, '/install': withTmdb, '/indexers': signIn };
+  // A page's extra states, each shot after the page itself as `<page>-<state>-<theme>-<width>`.
+  // Indexers: a second indexer that refuses its key (the world's key-checking indexer), added once.
+  let refusing = false;
+  // A newer Version is out: the Kaiju Version Helper's file, there only while the page loads, so no other shot has it.
+  const newVersion = async (page) => {
+    const file = path.join(root, 'config/newest-version.json');
+    fs.writeFileSync(file, JSON.stringify({ version: '9.0.0', lookedAt: new Date().toISOString(), place: 'https://releases.invalid/list', notes: [
+      '## Codename: Kaiju 9.0.0', '', 'Made-up notes for the shots.', '', '### What you need', '', '- A made-up computer', '', '### Install', '', 'A made-up line.', '', '### What is in it', '', '- **Faster lists:** a slow indexer no longer holds up the others.',
+      '- **Playback:** a film that stopped halfway now goes on with the next Source.', '', '<details><summary>Every pull request in this Version (2)</summary>', '',
+      '- #1 A made-up change', '- #2 Another made-up change', '', '</details>'].join('\n') }));
+    await page.reload();
+    await page.getByRole('region', { name: 'New Version' }).waitFor();
+    fs.rmSync(file);
+    await page.waitForLoadState('networkidle');
+  };
+  /** The Kaiju Version Helper cannot be repaired, from the page's next load. */
+  const brokenHelper = (page) => {
+    const url = 'https://github.com/OffbeatOrphan/Codename-Kaiju/releases/download/v0.2.1/codename_kaiju.py';
+    return page.route('**/api/helper', (r) => r.fulfill({ json: {
+      line: `python3 -I -c "import urllib.request; urllib.request.urlretrieve('${url}', 'codename_kaiju.py')" && sudo python3 -I codename_kaiju.py repair v0.2.1` } }));
+  };
+  /** The line and the repair panel on one page; the next load has neither. */
+  const both = async (page) => {
+    await brokenHelper(page);
+    await newVersion(page);
+    await page.getByLabel('Repair line').waitFor();
+    await page.unroute('**/api/helper');
+  };
+  const whatChanged = async (page) => {
+    await page.getByRole('region', { name: 'New Version' }).getByRole('button', { name: 'What changed' }).click();
+    await page.getByRole('dialog').waitFor();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=dialog]')).opacity === '1'); // its fade-in
+  };
+  /**
+   * An update's states, in the words src/setup/updating.ts gives: `running` is Codename: Kaiju's number,
+   * `answer` what /api/version says besides. Each stays until the next one, as a page with an update under way keeps asking.
+   */
+  const PASTE = `python3 -I -c "import urllib.request; urllib.request.urlretrieve('https://github.com/OffbeatOrphan/Codename-Kaiju/releases/download/v0.2.1/codename_kaiju.py', 'codename_kaiju.py')" && sudo python3 -I codename_kaiju.py repair v0.2.1`;
+  const newer = { version: '0.1.2', notes: 'Made-up notes.', line: true };
+  const updateSays = (running, answer, then = async () => {}) => async (page) => {
+    await page.unrouteAll();
+    await page.route('**/health', (r) => r.fulfill({ json: { version: running } }));
+    await page.route('**/api/version', (r) => r.fulfill({ json: { newest: null, before: null, update: null, last: null, running, ...answer } }));
+    await page.route('**/api/helper', (r) => r.fulfill({ json: { line: answer.helperLine ?? null } }));
+    await page.reload();
+    await page.getByText(`Codename: Kaiju runs ${running}`).or(page.getByRole('region', { name: 'Update', exact: true })).first().waitFor();
+    await page.waitForLoadState('networkidle');
+    await then(page);
+  };
+  const working = (words) => ({ update: { phase: 'working', words, repairLine: PASTE } });
+  const ended = (ok, words, failed = '', retry) => ({ update: { phase: 'done', ok, words, failed, retry }, last: { at: '2026-12-06T20:40:00Z', ok, words, failed } });
+  const playingDialog = (button, call) => async (page) => {
+    await page.route(`**/api/version/${call}`, (r) => r.fulfill({ status: 409, json: { playing: true, message: 'A video is playing.' } }));
+    await page.getByRole('button', { name: button }).first().click();
+    await page.getByRole('dialog').waitFor();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=dialog]')).opacity === '1'); // its fade-in
+  };
+  // What failed, in the helper's own sentences (installer/codename_kaiju.py): the words of Docker in them are up to 500 letters.
+  const NO_LOGIN = 'Codename: Kaiju 0.1.2 could not log in to the Usenet provider: 481 Authentication failed. Codename: Kaiju 0.1.1 works again.';
+  const DOCKER = `Error response from daemon: failed to resolve reference "ghcr.io/offbeatorphan/codename-kaiju@sha256:${'4f1c9a7e'.repeat(8)}": failed to do request: Head "https://ghcr.io/v2/offbeatorphan/codename-kaiju/manifests/sha256:${'4f1c9a7e'.repeat(8)}": dial tcp: lookup ghcr.io on 127.0.0.53:53: read udp 127.0.0.1:41822->127.0.0.53:53: i/o timeout; `.repeat(2).slice(0, 500);
+  const updateStates = {
+    'update-asks-playing': updateSays('0.1.1', { newest: newer }, playingDialog('Update now', 'update')),
+    'update-not-started': updateSays('0.1.1', { newest: newer }, async (page) => {
+      await page.route('**/api/version/update', (r) => r.fulfill({ status: 500, json: { message: "Not started: Codename: Kaiju couldn't write in its settings folder. Check that the computer's disk is not full, then try again." } }));
+      await page.getByRole('region', { name: 'New Version' }).getByRole('button', { name: 'Update now' }).click();
+      await page.getByText('Not started').waitFor();
+    }),
+    'update-working': updateSays('0.1.1', { newest: newer, ...working('Updating to 0.1.2: Codename: Kaiju will be back in about a minute.') }),
+    'update-going-back': updateSays('0.1.1', { newest: newer, ...working("The update to 0.1.2 didn't work. Going back to 0.1.1: Codename: Kaiju will be back in about a minute.") }),
+    'update-once-more': updateSays('0.1.1', { newest: newer, ...working("The first try didn't work. Updating to 0.1.2 once more: this can take a few minutes.") }),
+    'update-fresh-helper': updateSays('0.1.1', { newest: newer, ...working('The Kaiju Version Helper did not answer, so Codename: Kaiju fetched a fresh one. Updating to 0.1.2: this can take a few minutes.') }),
+    'update-second-try-asks': updateSays('0.1.1', { newest: newer, update: { phase: 'asks', words: "The first try to update to 0.1.2 didn't work. A video is playing; it will stop for about a minute. Update anyway?",
+      note: 'Without an answer, the update starts by itself once no video has played for 2 minutes, up to an hour after your click.' } }),
+    'update-worked': updateSays('0.1.2', { before: '0.1.1', ...ended(true, 'Codename: Kaiju was updated to 0.1.2. Your settings are kept.') }),
+    'update-went-back': updateSays('0.1.1', { newest: { ...newer, line: false }, ...ended(false, "The update to 0.1.2 didn't work, so Codename: Kaiju went back to 0.1.1. Your settings are kept.", NO_LOGIN, { what: 'update', to: '0.1.2' }) }),
+    'update-went-back-long': updateSays('0.1.1', { newest: { ...newer, line: false }, ...ended(false, "The update to 0.1.2 didn't work, so Codename: Kaiju went back to 0.1.1. Your settings are kept.", `Codename: Kaiju 0.1.2 did not start: ${DOCKER} Codename: Kaiju 0.1.1 works again.`, { what: 'update', to: '0.1.2' }) }),
+    'update-nothing-changed': updateSays('0.1.1', { newest: newer, ...ended(false, "The update to 0.1.2 didn't work. Nothing was changed.", 'Downloading Codename: Kaiju 0.1.2 took more than 30 minutes.', { what: 'update', to: '0.1.2' }) }),
+    'update-nothing-changed-long': updateSays('0.1.1', { newest: newer, ...ended(false, "The update to 0.1.2 didn't work. Nothing was changed.", `Codename: Kaiju 0.1.2 could not be downloaded: ${DOCKER}`, { what: 'update', to: '0.1.2' }) }),
+    'update-no-answer': updateSays('0.1.1', { newest: newer, helperLine: PASTE, ...ended(false, "The update to 0.1.2 didn't work. Nothing was changed.", 'The Kaiju Version Helper on the computer did not answer.', { what: 'update', to: '0.1.2' }) }),
+    'update-not-back': updateSays('0.1.1', { newest: newer, ...working('Updating to 0.1.2: Codename: Kaiju will be back in about a minute.') }, async (page) => {
+      await page.evaluate(() => { const now = performance.now.bind(performance); performance.now = () => now() + 16 * 60_000; });
+      await page.route('**/api/version', (r) => r.abort());
+      await page.getByRole('region', { name: 'Codename: Kaiju is not back' }).waitFor();
+    }),
+    'go-back': updateSays('0.1.2', { before: '0.1.1', last: ended(true, 'Codename: Kaiju was updated to 0.1.2. Your settings are kept.').last }),
+    'go-back-asks-playing': updateSays('0.1.2', { before: '0.1.1' }, playingDialog('Go back to 0.1.1', 'go-back')),
+    'go-back-working': updateSays('0.1.2', { before: '0.1.1', ...working('Going back to 0.1.1: Codename: Kaiju will be back in about a minute.') }),
+    'go-back-worked': updateSays('0.1.1', { newest: { ...newer, line: false }, ...ended(true, 'Codename: Kaiju went back to 0.1.1, with the settings from before the update to 0.1.2.') }),
+    'go-back-failed': updateSays('0.1.2', { before: '0.1.1', ...ended(false, "Going back to 0.1.1 didn't work. Codename: Kaiju still runs 0.1.2, with your settings.", 'Codename: Kaiju 0.1.1 did not answer. Codename: Kaiju 0.1.2 works again.', { what: 'go-back', to: '0.1.1' }) }),
+    'go-back-repair-first': updateSays('0.1.2', { before: '0.1.1', helperLine: PASTE }),
+  };
+  const states = {
+    '/status': { 'new-version': async (page) => { await signIn(page); await newVersion(page); }, // signed out, there is no line
+      'what-changed': whatChanged,
+      'new-version-and-repair': both,
+      'not-now-fails': async (page) => {
+        await newVersion(page);
+        await page.route('**/api/version/not-now', (r) => r.fulfill({ status: 500, json: { message: "Not saved: Codename: Kaiju couldn't write its settings." } }));
+        await page.getByRole('button', { name: 'Not now' }).click();
+        await page.getByText('Not saved').waitFor();
+      } },
+    '/setup/connect': { 'new-version': newVersion },
+    // The login: the recovery key after a change, "Forgot your login?" signed out, and sign-in off.
+    '/account': {
+      'new-key': async (page) => {
+        const form = page.locator('form[data-search-target="password"]');
+        await form.getByLabel('Current password', { exact: true }).fill(login.password);
+        await form.getByRole('button', { name: 'Save login' }).click();
+        await page.getByLabel('Recovery key', { exact: true }).waitFor();
+        login.token = await page.evaluate(() => localStorage.getItem('auth_token'));
+      },
+      'new-version': newVersion,
+      'new-version-and-repair': both,
+      'after-not-now': async (page) => {
+        await page.route('**/api/version', (r) => r.fulfill({ json: { newest: { version: '9.0.0', notes: 'Made-up notes.', line: false } } }));
+        await page.reload();
+        await page.getByText('Codename: Kaiju 9.0.0 is out').waitFor();
+        await page.waitForLoadState('networkidle');
+        await page.unroute('**/api/version');
+      },
+      ...updateStates,
+      forgot: async (page) => {
+        await page.unrouteAll();
+        await page.evaluate(() => localStorage.removeItem('auth_token'));
+        await page.reload();
+        await page.getByRole('button', { name: 'Forgot your login?' }).click();
+        await page.getByRole('dialog').waitFor();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=dialog]')).opacity === '1'); // its fade-in
+      },
+      'sign-in-off': async (page) => {
+        await call('/api/account/sign-in', { on: false, currentPassword: login.password });
+        await page.reload();
+        await page.getByText('Sign-in is off', { exact: true }).waitFor();
+      },
+    },
+    // Install with no address to tell (a container opened at localhost, no BASE_URL): the page asks for it.
+    '/install': {
+      'address-box': async (page) => {
+        await page.route('**/api/install/link', (r) => r.fulfill({ json: { url: null, askAddress: true,
+          why: "Codename: Kaiju runs in a container, so it can't see this machine's address on your network. Type the address below (for example http://192.168.1.20:1337), or open these settings from it." } }));
+        await page.reload();
+        await page.getByLabel("This machine's address", { exact: true }).waitFor();
+      },
+    },
+    // The line to paste when the Kaiju Version Helper cannot be repaired, which every page shows.
+    '/usenet': {
+      'helper-broken': async (page) => {
+        await brokenHelper(page);
+        await page.reload();
+        await page.getByLabel('Repair line').waitFor();
+      },
+      'copy-fails': async (page) => {
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no clipboard')) } }));
+        await page.getByRole('button', { name: 'Copy line' }).click();
+        await page.getByText('Selected: press Ctrl+C').waitFor();
+      },
+    },
+    '/indexers': {
+      failing: async (page) => {
+        if (!refusing) {
+          refusing = true;
+          await fetch(world.base + '/api/indexers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${login.token}` },
+            body: JSON.stringify({ name: 'Digital Carnage Usenet Indexer Community Edition', url: world.keyedIndexer.url + '/api', apiKey: 'synthetic-wrong-key' }) });
+        }
+        await page.reload();
+        await page.getByRole('button', { name: /Update API key/ }).waitFor();
+        await page.getByRole('button', { name: /Indexer proxy/ }).click();
+      },
+      edit: async (page) => {
+        await page.getByRole('button', { name: /Update API key/ }).click();
+        await page.getByRole('dialog').waitFor();
+      },
+    },
+    '/results': { draft: async (page) => {
+      await page.getByRole('checkbox', { name: '720p' }).uncheck();
+      await page.getByText('Unsaved changes').waitFor();
+    },
+    // The entry style's other two previews, picked as a draft.
+    compact: async (page) => {
+      await page.getByRole('radio', { name: /^Compact/ }).check();
+      await page.getByText('Unsaved changes').waitFor();
+      await page.evaluate(() => window.scrollTo(0, 0)); // the click scrolled; a full-page shot draws sticky parts where they are
+    },
+    'release-name': async (page) => {
+      await page.getByRole('radio', { name: /^Release name/ }).check();
+      await page.getByText('Unsaved changes').waitFor();
+      await page.evaluate(() => window.scrollTo(0, 0)); // the click scrolled; a full-page shot draws sticky parts where they are
+    } },
+  };
+  for (const p of PATHS) {
+    for (const [width, colorScheme] of CASES) {
+      const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, colorScheme, reducedMotion: 'reduce' });
+      const page = await ctx.newPage();
+      await before[p]?.(page);
+      await page.goto(world.base + p);
+      await page.locator('main h1').waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForLoadState('networkidle');
+      const shoot = async (name) => {
+        await page.screenshot({ path: path.join(out, name + '.png'), fullPage: true });
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+        const contentX = await page.evaluate(() => document.querySelector('main')?.getBoundingClientRect().x);
+        const axe = (await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} (${v.nodes.length})`);
+        summary.push({ shot: name, contentX, overflow, axe });
+      };
+      const base = p.slice(1).replace(/\//g, '-');
+      await shoot(`${base}-${colorScheme}-${width}`);
+      for (const [state, set] of Object.entries(states[p] ?? {})) {
+        await set(page);
+        await shoot(`${base}-${state}-${colorScheme}-${width}`);
+      }
+      await ctx.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  await world?.stop();
+  fs.rmSync(root, { recursive: true, force: true });
+}
+fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
+const bad = summary.filter((s) => s.overflow || s.axe.length);
+console.log(`${summary.length} shots in ${out}; ${bad.length ? 'problems: ' + bad.map((s) => `${s.shot} ${s.overflow ? 'overflow ' : ''}${s.axe.join(' ')}`).join('; ') : 'no overflow, no axe violations'}`);
+const xs = {};
+for (const s of summary) (xs[s.shot.split('-').at(-1)] ??= new Set()).add(s.contentX);
+console.log('content x per width: ' + Object.entries(xs).map(([w, x]) => `${w} → ${[...x].join(', ')}`).join('; '));

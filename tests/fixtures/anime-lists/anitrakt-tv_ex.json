@@ -1,0 +1,758 @@
+[
+ {
+  "myanimelist": {
+   "title": "One Piece",
+   "id": 21
+  },
+  "trakt": {
+   "title": "One Piece",
+   "id": 37696,
+   "slug": "one-piece",
+   "type": "shows",
+   "season": {
+    "id": 50055,
+    "number": 1,
+    "externals": {
+     "tvdb": 31893,
+     "tmdb": 49188,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 1999,
+  "externals": {
+   "tvdb": 81797,
+   "tmdb": 37854,
+   "imdb": "tt0388629",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin",
+   "id": 16498
+  },
+  "trakt": {
+   "title": "Attack on Titan",
+   "id": 1420,
+   "slug": "attack-on-titan",
+   "type": "shows",
+   "season": {
+    "id": 4141,
+    "number": 1,
+    "externals": {
+     "tvdb": 514060,
+     "tmdb": 3788,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2013,
+  "externals": {
+   "tvdb": 267440,
+   "tmdb": 1429,
+   "imdb": "tt2560140",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin Season 2",
+   "id": 25777
+  },
+  "trakt": {
+   "title": "Attack on Titan",
+   "id": 1420,
+   "slug": "attack-on-titan",
+   "type": "shows",
+   "season": {
+    "id": 115699,
+    "number": 2,
+    "externals": {
+     "tvdb": 701272,
+     "tmdb": 84756,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2013,
+  "externals": {
+   "tvdb": 267440,
+   "tmdb": 1429,
+   "imdb": "tt2560140",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Dragon Ball Super",
+   "id": 30694
+  },
+  "trakt": {
+   "title": "Dragon Ball Super",
+   "id": 98580,
+   "slug": "dragon-ball-super",
+   "type": "shows",
+   "season": {
+    "id": 111715,
+    "number": 1,
+    "externals": {
+     "tvdb": 295068,
+     "tmdb": 66877,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2015,
+  "externals": {
+   "tvdb": 295068,
+   "tmdb": 62715,
+   "imdb": "tt4644488",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin Season 3",
+   "id": 35760
+  },
+  "trakt": {
+   "title": "Attack on Titan",
+   "id": 1420,
+   "slug": "attack-on-titan",
+   "type": "shows",
+   "season": {
+    "id": 145892,
+    "number": 3,
+    "externals": {
+     "tvdb": 743129,
+     "tmdb": 98013,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2013,
+  "externals": {
+   "tvdb": 267440,
+   "tmdb": 1429,
+   "imdb": "tt2560140",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Kimetsu no Yaiba",
+   "id": 38000
+  },
+  "trakt": {
+   "title": "Demon Slayer: Kimetsu no Yaiba",
+   "id": 131598,
+   "slug": "demon-slayer-kimetsu-no-yaiba",
+   "type": "shows",
+   "season": {
+    "id": 169889,
+    "number": 1,
+    "externals": {
+     "tvdb": 775298,
+     "tmdb": 116882,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2019,
+  "externals": {
+   "tvdb": 348545,
+   "tmdb": 85937,
+   "imdb": "tt9335498",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin Season 3 Part 2",
+   "id": 38524
+  },
+  "trakt": {
+   "title": "Attack on Titan",
+   "id": 1420,
+   "slug": "attack-on-titan",
+   "type": "shows",
+   "season": {
+    "id": 193942,
+    "number": 4,
+    "externals": {
+     "tvdb": 1846517,
+     "tmdb": 126952,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2013,
+  "externals": {
+   "tvdb": 267440,
+   "tmdb": 1429,
+   "imdb": "tt2560140",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin: The Final Season",
+   "id": 40028
+  },
+  "trakt": {
+   "title": "Attack on Titan",
+   "id": 1420,
+   "slug": "attack-on-titan",
+   "type": "shows",
+   "season": null,
+   "is_split_cour": true
+  },
+  "release_year": 2013,
+  "externals": {
+   "tvdb": 267440,
+   "tmdb": 1429,
+   "imdb": "tt2560140",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Jujutsu Kaisen",
+   "id": 40748
+  },
+  "trakt": {
+   "title": "Jujutsu Kaisen",
+   "id": 158594,
+   "slug": "jujutsu-kaisen",
+   "type": "shows",
+   "season": {
+    "id": 219262,
+    "number": 1,
+    "externals": {
+     "tvdb": 1823218,
+     "tmdb": 135856,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2020,
+  "externals": {
+   "tvdb": 377543,
+   "tmdb": 95479,
+   "imdb": "tt12343534",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Chainsaw Man",
+   "id": 44511
+  },
+  "trakt": {
+   "title": "Chainsaw Man",
+   "id": 173241,
+   "slug": "chainsaw-man",
+   "type": "shows",
+   "season": {
+    "id": 242855,
+    "number": 1,
+    "externals": {
+     "tvdb": 1937662,
+     "tmdb": 171559,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2022,
+  "externals": {
+   "tvdb": 397934,
+   "tmdb": 114410,
+   "imdb": "tt13616990",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Kimetsu no Yaiba: Yuukaku-hen",
+   "id": 47778
+  },
+  "trakt": {
+   "title": "Demon Slayer: Kimetsu no Yaiba",
+   "id": 131598,
+   "slug": "demon-slayer-kimetsu-no-yaiba",
+   "type": "shows",
+   "season": {
+    "id": 277978,
+    "number": 3,
+    "externals": {
+     "tvdb": 1964288,
+     "tmdb": 215073,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2019,
+  "externals": {
+   "tvdb": 348545,
+   "tmdb": 85937,
+   "imdb": "tt9335498",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin: The Final Season Part 2",
+   "id": 48583
+  },
+  "trakt": {
+   "title": "Attack on Titan",
+   "id": 1420,
+   "slug": "attack-on-titan",
+   "type": "shows",
+   "season": null,
+   "is_split_cour": true
+  },
+  "release_year": 2013,
+  "externals": {
+   "tvdb": 267440,
+   "tmdb": 1429,
+   "imdb": "tt2560140",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Kimetsu no Yaiba: Mugen Ressha-hen",
+   "id": 49926
+  },
+  "trakt": {
+   "title": "Demon Slayer: Kimetsu no Yaiba",
+   "id": 131598,
+   "slug": "demon-slayer-kimetsu-no-yaiba",
+   "type": "shows",
+   "season": {
+    "id": 274462,
+    "number": 2,
+    "externals": {
+     "tvdb": 1958690,
+     "tmdb": 181846,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2019,
+  "externals": {
+   "tvdb": 348545,
+   "tmdb": 85937,
+   "imdb": "tt9335498",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Spy x Family",
+   "id": 50265
+  },
+  "trakt": {
+   "title": "SPY x FAMILY",
+   "id": 190742,
+   "slug": "spy-x-family",
+   "type": "shows",
+   "season": {
+    "id": 278690,
+    "number": 1,
+    "externals": {
+     "tvdb": 1938867,
+     "tmdb": 184428,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2022,
+  "externals": {
+   "tvdb": 405920,
+   "tmdb": 120089,
+   "imdb": "tt13706018",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Spy x Family Part 2",
+   "id": 50602
+  },
+  "trakt": {
+   "title": "SPY x FAMILY",
+   "id": 190742,
+   "slug": "spy-x-family",
+   "type": "shows",
+   "season": {
+    "id": 325752,
+    "number": 2,
+    "externals": {
+     "tvdb": 2083661,
+     "tmdb": 342836,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2022,
+  "externals": {
+   "tvdb": 405920,
+   "tmdb": 120089,
+   "imdb": "tt13706018",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Jujutsu Kaisen 2nd Season",
+   "id": 51009
+  },
+  "trakt": {
+   "title": "Jujutsu Kaisen",
+   "id": 158594,
+   "slug": "jujutsu-kaisen",
+   "type": "shows",
+   "season": null,
+   "is_split_cour": true
+  },
+  "release_year": 2020,
+  "externals": {
+   "tvdb": 377543,
+   "tmdb": 95479,
+   "imdb": "tt12343534",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Kimetsu no Yaiba: Katanakaji no Sato-hen",
+   "id": 51019
+  },
+  "trakt": {
+   "title": "Demon Slayer: Kimetsu no Yaiba",
+   "id": 131598,
+   "slug": "demon-slayer-kimetsu-no-yaiba",
+   "type": "shows",
+   "season": {
+    "id": 287314,
+    "number": 4,
+    "externals": {
+     "tvdb": 1987357,
+     "tmdb": 243774,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2019,
+  "externals": {
+   "tvdb": 348545,
+   "tmdb": 85937,
+   "imdb": "tt9335498",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Shingeki no Kyojin: The Final Season - Kanketsu-hen",
+   "id": 51535
+  },
+  "trakt": {
+   "title": "Attack on Titan",
+   "id": 1420,
+   "slug": "attack-on-titan",
+   "type": "shows",
+   "season": {
+    "id": 193942,
+    "number": 4,
+    "externals": {
+     "tvdb": 1846517,
+     "tmdb": 126952,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2013,
+  "externals": {
+   "tvdb": 267440,
+   "tmdb": 1429,
+   "imdb": "tt2560140",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Ore dake Level Up na Ken",
+   "id": 52299
+  },
+  "trakt": {
+   "title": "Solo Leveling",
+   "id": 193023,
+   "slug": "solo-leveling",
+   "type": "shows",
+   "season": {
+    "id": 286113,
+    "number": 1,
+    "externals": {
+     "tvdb": 1871836,
+     "tmdb": 199167,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2024,
+  "externals": {
+   "tvdb": 389597,
+   "tmdb": 127532,
+   "imdb": "tt21209876",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Sousou no Frieren",
+   "id": 52991
+  },
+  "trakt": {
+   "title": "Frieren: Beyond Journey's End",
+   "id": 198225,
+   "slug": "frieren-beyond-journey-s-end",
+   "type": "shows",
+   "season": {
+    "id": 303415,
+    "number": 1,
+    "externals": {
+     "tvdb": 2018812,
+     "tmdb": 307972,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2023,
+  "externals": {
+   "tvdb": 424536,
+   "tmdb": 209867,
+   "imdb": "tt22248376",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Spy x Family Season 2",
+   "id": 53887
+  },
+  "trakt": {
+   "title": "SPY x FAMILY",
+   "id": 190742,
+   "slug": "spy-x-family",
+   "type": "shows",
+   "season": {
+    "id": 395160,
+    "number": 3,
+    "externals": {
+     "tvdb": 2137972,
+     "tmdb": 397697,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2022,
+  "externals": {
+   "tvdb": 405920,
+   "tmdb": 120089,
+   "imdb": "tt13706018",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Kimetsu no Yaiba: Hashira Geiko-hen",
+   "id": 55701
+  },
+  "trakt": {
+   "title": "Demon Slayer: Kimetsu no Yaiba",
+   "id": 131598,
+   "slug": "demon-slayer-kimetsu-no-yaiba",
+   "type": "shows",
+   "season": {
+    "id": 327116,
+    "number": 5,
+    "externals": {
+     "tvdb": 2119434,
+     "tmdb": 345811,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2019,
+  "externals": {
+   "tvdb": 348545,
+   "tmdb": 85937,
+   "imdb": "tt9335498",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Jujutsu Kaisen: Shimetsu Kaiyuu - Zenpen",
+   "id": 57658
+  },
+  "trakt": {
+   "title": "Jujutsu Kaisen",
+   "id": 158594,
+   "slug": "jujutsu-kaisen",
+   "type": "shows",
+   "season": null,
+   "is_split_cour": true
+  },
+  "release_year": 2020,
+  "externals": {
+   "tvdb": 377543,
+   "tmdb": 95479,
+   "imdb": "tt12343534",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Ore dake Level Up na Ken Season 2: Arise from the Shadow",
+   "id": 58567
+  },
+  "trakt": {
+   "title": "Solo Leveling",
+   "id": 193023,
+   "slug": "solo-leveling",
+   "type": "shows",
+   "season": null,
+   "is_split_cour": true
+  },
+  "release_year": 2024,
+  "externals": {
+   "tvdb": 389597,
+   "tmdb": 127532,
+   "imdb": "tt21209876",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Spy x Family Season 3",
+   "id": 59027
+  },
+  "trakt": {
+   "title": "SPY x FAMILY",
+   "id": 190742,
+   "slug": "spy-x-family",
+   "type": "shows",
+   "season": null,
+   "is_split_cour": true
+  },
+  "release_year": 2022,
+  "externals": {
+   "tvdb": 405920,
+   "tmdb": 120089,
+   "imdb": "tt13706018",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Sousou no Frieren 2nd Season",
+   "id": 59978
+  },
+  "trakt": {
+   "title": "Frieren: Beyond Journey's End",
+   "id": 198225,
+   "slug": "frieren-beyond-journey-s-end",
+   "type": "shows",
+   "season": null,
+   "is_split_cour": true
+  },
+  "release_year": 2023,
+  "externals": {
+   "tvdb": 424536,
+   "tmdb": 209867,
+   "imdb": "tt22248376",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Koisuru One Piece",
+   "id": 61293
+  },
+  "trakt": {
+   "title": "One Piece in Love",
+   "id": 280338,
+   "slug": "one-piece-in-love",
+   "type": "shows",
+   "season": {
+    "id": 454364,
+    "number": 1,
+    "externals": {
+     "tvdb": null,
+     "tmdb": 447760,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2025,
+  "externals": {
+   "tvdb": 461883,
+   "tmdb": 287202,
+   "imdb": "tt36600601",
+   "tvrage": null
+  }
+ },
+ {
+  "myanimelist": {
+   "title": "Jujutsu Kaisen: Shimetsu Kaiyuu - Kouhen",
+   "id": 63824
+  },
+  "trakt": {
+   "title": "Jujutsu Kaisen",
+   "id": 158594,
+   "slug": "jujutsu-kaisen",
+   "type": "shows",
+   "season": {
+    "id": 219262,
+    "number": 1,
+    "externals": {
+     "tvdb": 1823218,
+     "tmdb": 135856,
+     "tvrage": null
+    }
+   },
+   "is_split_cour": false
+  },
+  "release_year": 2020,
+  "externals": {
+   "tvdb": 377543,
+   "tmdb": 95479,
+   "imdb": "tt12343534",
+   "tvrage": null
+  }
+ }
+]

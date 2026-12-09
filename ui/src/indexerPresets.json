@@ -1,0 +1,72 @@
+[
+  {
+    "name": "abNZB",
+    "url": "https://abnzb.com/api",
+    "website": "https://abnzb.com/profile"
+  },
+  {
+    "name": "altHUB",
+    "url": "https://api.althub.co.za/api",
+    "website": "https://althub.co.za/profile"
+  },
+  {
+    "name": "Digital Carnage",
+    "url": "https://digitalcarnage.info/api",
+    "website": "https://digitalcarnage.info/profile"
+  },
+  {
+    "name": "DrunkenSlug",
+    "url": "https://drunkenslug.com/api",
+    "website": "https://drunkenslug.com/profile"
+  },
+  {
+    "name": "Miatrix",
+    "url": "https://www.miatrix.com/api",
+    "website": "https://www.miatrix.com/profile"
+  },
+  {
+    "name": "NinjaCentral",
+    "url": "https://ninjacentral.co.za/api",
+    "website": "https://ninjacentral.co.za/profile"
+  },
+  {
+    "name": "NZBFinder",
+    "url": "https://nzbfinder.ws/api",
+    "website": "https://nzbfinder.ws/profile"
+  },
+  {
+    "name": "NZBGeek",
+    "url": "https://api.nzbgeek.info/api",
+    "website": "https://nzbgeek.info/dashboard.php?myaccount"
+  },
+  {
+    "name": "NZBPlanet",
+    "url": "https://nzbplanet.net/api",
+    "website": "https://nzbplanet.net/profile"
+  },
+  {
+    "name": "SceneNZBs",
+    "url": "https://scenenzbs.com/api",
+    "website": "https://scenenzbs.com/profile"
+  },
+  {
+    "name": "SquareEyed",
+    "url": "https://squaredeyed.info/api",
+    "website": "https://squaredeyed.org/profile"
+  },
+  {
+    "name": "Tabula Rasa",
+    "url": "https://www.tabula-rasa.pw/api",
+    "website": "https://www.tabula-rasa.pw/profile"
+  },
+  {
+    "name": "Usenet-Crawler",
+    "url": "https://www.usenet-crawler.com/api",
+    "website": "https://www.usenet-crawler.com/profile"
+  },
+  {
+    "name": "Custom",
+    "url": "",
+    "website": ""
+  }
+]

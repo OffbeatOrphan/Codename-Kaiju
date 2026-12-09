@@ -1,0 +1,39 @@
+name: 'Codename: Kaiju CI'
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a PR stops the run of the commit before; runs on main always finish.
+concurrency:
+  group: small-tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-unit-test:
+    name: Small tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Install the settings app's dependencies (npm run check builds it)
+        run: npm ci --prefix ui --no-audit --no-fund
+      - name: Build, unit tests and type-checks (npm run check)
+        run: npm run check
+      - name: Working tree is clean after build and tests
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"

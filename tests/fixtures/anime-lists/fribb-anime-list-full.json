@@ -1,0 +1,2007 @@
+[
+ {
+  "type": "TV",
+  "anidb_id": 69,
+  "anilist_id": 21,
+  "animecountdown_id": 38636,
+  "animenewsnetwork_id": 836,
+  "anime-planet_id": "one-piece",
+  "anisearch_id": 2227,
+  "imdb_id": [
+   "tt0388629"
+  ],
+  "kitsu_id": 12,
+  "livechart_id": 321,
+  "mal_id": 21,
+  "simkl_id": 38636,
+  "themoviedb_id": {
+   "tv": 37854
+  },
+  "tvdb_id": 81797
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 411,
+  "anilist_id": 459,
+  "animecountdown_id": 36580,
+  "animenewsnetwork_id": 3708,
+  "anime-planet_id": "one-piece-movie-1",
+  "anisearch_id": 302,
+  "imdb_id": [
+   "tt0814243"
+  ],
+  "kitsu_id": 421,
+  "livechart_id": 4028,
+  "mal_id": 459,
+  "simkl_id": 36580,
+  "themoviedb_id": {
+   "movie": [
+    19576
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 1
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 548,
+  "anilist_id": 900,
+  "animecountdown_id": 37716,
+  "animenewsnetwork_id": 985,
+  "anime-planet_id": "dragon-ball-z-movie-7-super-android-13",
+  "anisearch_id": 1947,
+  "imdb_id": [
+   "tt0142241"
+  ],
+  "kitsu_id": 800,
+  "livechart_id": 4287,
+  "mal_id": 900,
+  "simkl_id": 37716,
+  "themoviedb_id": {
+   "tv": 12971
+  },
+  "tvdb_id": 81472,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 8,
+   "tmdb": 8
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 762,
+  "anilist_id": 896,
+  "animecountdown_id": 37332,
+  "animenewsnetwork_id": 994,
+  "anime-planet_id": "dragon-ball-z-movie-3-the-tree-of-might",
+  "anisearch_id": 763,
+  "imdb_id": [
+   "tt0142233"
+  ],
+  "kitsu_id": 796,
+  "livechart_id": 4206,
+  "mal_id": 896,
+  "simkl_id": 37332,
+  "themoviedb_id": {
+   "tv": 12971
+  },
+  "tvdb_id": 81472,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 2,
+   "tmdb": 2
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 763,
+  "anilist_id": 897,
+  "animecountdown_id": 39565,
+  "animenewsnetwork_id": 248,
+  "anime-planet_id": "dragon-ball-z-movie-4-lord-slug",
+  "anisearch_id": 286,
+  "imdb_id": [
+   "tt0142244"
+  ],
+  "kitsu_id": 797,
+  "livechart_id": 4312,
+  "mal_id": 897,
+  "simkl_id": 39565,
+  "themoviedb_id": {
+   "tv": 12971
+  },
+  "tvdb_id": 81472,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 4,
+   "tmdb": 4
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 893,
+  "anilist_id": 460,
+  "animecountdown_id": 37672,
+  "animenewsnetwork_id": 3206,
+  "anime-planet_id": "one-piece-movie-2-clockwork-island-adventure",
+  "anisearch_id": 1815,
+  "imdb_id": [
+   "tt0832449"
+  ],
+  "kitsu_id": 422,
+  "livechart_id": 4166,
+  "mal_id": 460,
+  "simkl_id": 37672,
+  "themoviedb_id": {
+   "movie": [
+    23446
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 1253,
+  "anilist_id": 461,
+  "animecountdown_id": 38103,
+  "animenewsnetwork_id": 3448,
+  "anime-planet_id": "one-piece-movie-3-chopper-kingdom-of-strange-animal-island",
+  "anisearch_id": 1854,
+  "imdb_id": [
+   "tt0997084"
+  ],
+  "kitsu_id": 423,
+  "livechart_id": 4199,
+  "mal_id": 461,
+  "simkl_id": 38103,
+  "themoviedb_id": {
+   "movie": [
+    44725
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 1254,
+  "anilist_id": 462,
+  "animecountdown_id": 38942,
+  "animenewsnetwork_id": 2326,
+  "anime-planet_id": "one-piece-movie-4-dead-end-adventure",
+  "anisearch_id": 3260,
+  "imdb_id": [
+   "tt1006926"
+  ],
+  "kitsu_id": 424,
+  "livechart_id": 4187,
+  "mal_id": 462,
+  "simkl_id": 38942,
+  "themoviedb_id": {
+   "movie": [
+    44727
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 2036,
+  "anilist_id": 463,
+  "animecountdown_id": 40614,
+  "animenewsnetwork_id": 2851,
+  "anime-planet_id": "one-piece-movie-5-the-curse-of-the-sacred-sword",
+  "anisearch_id": 2376,
+  "imdb_id": [
+   "tt1010435"
+  ],
+  "kitsu_id": 425,
+  "livechart_id": 4208,
+  "mal_id": 463,
+  "simkl_id": 40614,
+  "themoviedb_id": {
+   "movie": [
+    44728
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 2644,
+  "anilist_id": 464,
+  "animecountdown_id": 39472,
+  "animenewsnetwork_id": 4790,
+  "anime-planet_id": "one-piece-movie-6-baron-omatsuri-and-the-secret-island",
+  "anisearch_id": 2553,
+  "imdb_id": [
+   "tt1018764"
+  ],
+  "kitsu_id": 426,
+  "livechart_id": 4104,
+  "mal_id": 464,
+  "simkl_id": 39472,
+  "themoviedb_id": {
+   "movie": [
+    44729
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 12
+  }
+ },
+ {
+  "type": "OVA",
+  "anidb_id": 2736,
+  "anilist_id": 466,
+  "animecountdown_id": 41370,
+  "animenewsnetwork_id": 6358,
+  "anime-planet_id": "one-piece-defeat-the-pirate-ganzak",
+  "anisearch_id": 1369,
+  "imdb_id": [
+   "tt1012788"
+  ],
+  "kitsu_id": 428,
+  "livechart_id": 4938,
+  "mal_id": 466,
+  "simkl_id": 41370,
+  "themoviedb_id": {
+   "movie": [
+    116315
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 4097,
+  "anilist_id": 465,
+  "animecountdown_id": 40842,
+  "animenewsnetwork_id": 6058,
+  "anime-planet_id": "one-piece-movie-7-karakuri-castles-mecha-giant-soldier",
+  "anisearch_id": 3359,
+  "imdb_id": [
+   "tt1059950"
+  ],
+  "kitsu_id": 427,
+  "livechart_id": 4175,
+  "mal_id": 465,
+  "simkl_id": 40842,
+  "themoviedb_id": {
+   "movie": [
+    44730
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 14
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 4851,
+  "anilist_id": 2107,
+  "animecountdown_id": 38133,
+  "animenewsnetwork_id": 7109,
+  "anime-planet_id": "one-piece-the-desert-princess-and-the-pirates-adventures-in-alabasta",
+  "anisearch_id": 3965,
+  "imdb_id": [
+   "tt1037116"
+  ],
+  "kitsu_id": 1906,
+  "livechart_id": 4156,
+  "mal_id": 2107,
+  "simkl_id": 38133,
+  "themoviedb_id": {
+   "movie": [
+    25278
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 15
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 5691,
+  "anilist_id": 3848,
+  "animecountdown_id": 41361,
+  "animenewsnetwork_id": 9047,
+  "anime-planet_id": "one-piece-movie-9-episode-of-chopper-the-miracle-winter-cherry-blossom",
+  "anisearch_id": 4495,
+  "imdb_id": [
+   "tt1206326"
+  ],
+  "kitsu_id": 3300,
+  "livechart_id": 4212,
+  "mal_id": 3848,
+  "simkl_id": 41361,
+  "themoviedb_id": {
+   "movie": [
+    44731
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 16
+  }
+ },
+ {
+  "type": "OVA",
+  "anidb_id": 6199,
+  "anilist_id": 5252,
+  "animecountdown_id": 38586,
+  "animenewsnetwork_id": 14938,
+  "anime-planet_id": "one-piece-romance-dawn-story",
+  "anisearch_id": 5131,
+  "imdb_id": [
+   "tt1345529"
+  ],
+  "kitsu_id": 4014,
+  "livechart_id": 4610,
+  "mal_id": 5252,
+  "simkl_id": 38586,
+  "themoviedb_id": {
+   "movie": [
+    422807
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 17
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 6537,
+  "anilist_id": 4155,
+  "animecountdown_id": 40664,
+  "animenewsnetwork_id": 10855,
+  "anime-planet_id": "one-piece-movie-10-strong-world",
+  "anisearch_id": 5400,
+  "imdb_id": [
+   "tt1485763"
+  ],
+  "kitsu_id": 3492,
+  "livechart_id": 3837,
+  "mal_id": 4155,
+  "simkl_id": 40664,
+  "themoviedb_id": {
+   "movie": [
+    41498
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 18
+  }
+ },
+ {
+  "type": "OVA",
+  "anidb_id": 7538,
+  "anilist_id": 8740,
+  "animecountdown_id": 39905,
+  "animenewsnetwork_id": 15224,
+  "anime-planet_id": "one-piece-strong-world-episode-0",
+  "anisearch_id": 6498,
+  "imdb_id": [
+   "tt7947592"
+  ],
+  "kitsu_id": 5469,
+  "livechart_id": 4240,
+  "mal_id": 8740,
+  "simkl_id": 39905,
+  "themoviedb_id": {
+   "movie": [
+    270413
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 19
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 8010,
+  "anilist_id": 9999,
+  "animecountdown_id": 39471,
+  "animenewsnetwork_id": 12043,
+  "anime-planet_id": "one-piece-3d-mugiwara-chase",
+  "anisearch_id": 6545,
+  "imdb_id": [
+   "tt1865467"
+  ],
+  "kitsu_id": 5987,
+  "livechart_id": 4803,
+  "mal_id": 9999,
+  "simkl_id": 39471,
+  "themoviedb_id": {
+   "movie": [
+    79082
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 20
+  }
+ },
+ {
+  "type": "OVA",
+  "anidb_id": 8172,
+  "anilist_id": 10017,
+  "animecountdown_id": 36883,
+  "animenewsnetwork_id": 14969,
+  "anime-planet_id": "dragon-ball-plan-to-destroy-the-saiyajin",
+  "anisearch_id": 6962,
+  "imdb_id": [
+   "tt0088509"
+  ],
+  "kitsu_id": 5997,
+  "livechart_id": 4998,
+  "mal_id": 10017,
+  "simkl_id": 36883,
+  "themoviedb_id": {
+   "tv": 12609
+  },
+  "tvdb_id": 76666,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 8762,
+  "anilist_id": 12001,
+  "animecountdown_id": 41714,
+  "animenewsnetwork_id": 15229,
+  "anime-planet_id": "one-piece-3d-gekisou-trap-coaster",
+  "anisearch_id": 7388,
+  "imdb_id": [
+   "tt27639430"
+  ],
+  "kitsu_id": 6641,
+  "livechart_id": 5544,
+  "mal_id": 12001,
+  "simkl_id": 41714,
+  "themoviedb_id": {
+   "movie": [
+    462387
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 21
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 8940,
+  "anilist_id": 12859,
+  "animecountdown_id": 47902,
+  "animenewsnetwork_id": 14258,
+  "anime-planet_id": "one-piece-film-z",
+  "anisearch_id": 7573,
+  "imdb_id": [
+   "tt2375379"
+  ],
+  "kitsu_id": 6827,
+  "livechart_id": 3830,
+  "mal_id": 12859,
+  "simkl_id": 47902,
+  "themoviedb_id": {
+   "movie": [
+    176983
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 9541,
+  "anilist_id": 16498,
+  "animecountdown_id": 39687,
+  "animenewsnetwork_id": 14950,
+  "anime-planet_id": "attack-on-titan",
+  "anisearch_id": 8219,
+  "imdb_id": [
+   "tt2560140"
+  ],
+  "kitsu_id": 7442,
+  "livechart_id": 38,
+  "mal_id": 16498,
+  "simkl_id": 39687,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "OVA",
+  "anidb_id": 9826,
+  "anilist_id": 18397,
+  "animecountdown_id": 38688,
+  "animenewsnetwork_id": 17609,
+  "anime-planet_id": "attack-on-titan-ova",
+  "anisearch_id": 8677,
+  "imdb_id": [
+   "tt2560140"
+  ],
+  "kitsu_id": 7694,
+  "livechart_id": 139,
+  "mal_id": 18397,
+  "simkl_id": 38688,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 10583,
+  "animecountdown_id": 49394,
+  "anisearch_id": 9587,
+  "imdb_id": [
+   "tt3646944",
+   "tt3646946"
+  ],
+  "simkl_id": 49394,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 10944,
+  "anilist_id": 20958,
+  "animecountdown_id": 439744,
+  "animenewsnetwork_id": 16681,
+  "anime-planet_id": "attack-on-titan-2nd-season",
+  "anisearch_id": 10082,
+  "imdb_id": [
+   "tt2560140"
+  ],
+  "kitsu_id": 8671,
+  "livechart_id": 754,
+  "mal_id": 25777,
+  "simkl_id": 439744,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 2,
+   "tmdb": 2
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 11210,
+  "anilist_id": 21175,
+  "animecountdown_id": 491822,
+  "animenewsnetwork_id": 17006,
+  "anime-planet_id": "dragon-ball-super",
+  "anisearch_id": 10383,
+  "imdb_id": [
+   "tt4644488"
+  ],
+  "kitsu_id": 10879,
+  "livechart_id": 1576,
+  "mal_id": 30694,
+  "simkl_id": 491822,
+  "themoviedb_id": {
+   "tv": 62715
+  },
+  "tvdb_id": 295068
+ },
+ {
+  "type": "SPECIAL",
+  "anidb_id": 11448,
+  "anilist_id": 107110,
+  "animecountdown_id": 848404,
+  "anime-planet_id": "one-piece-cry-heart",
+  "anisearch_id": 10931,
+  "kitsu_id": 8445,
+  "livechart_id": 6252,
+  "mal_id": 22661,
+  "simkl_id": 848404
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 11529,
+  "anilist_id": 21335,
+  "animecountdown_id": 519396,
+  "animenewsnetwork_id": 18113,
+  "anime-planet_id": "one-piece-film-gold",
+  "anisearch_id": 10975,
+  "imdb_id": [
+   "tt5251328"
+  ],
+  "kitsu_id": 11351,
+  "livechart_id": 1788,
+  "mal_id": 31490,
+  "simkl_id": 519396,
+  "themoviedb_id": {
+   "movie": [
+    374205
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 11829,
+  "anilist_id": 21519,
+  "animecountdown_id": 543146,
+  "animenewsnetwork_id": 18171,
+  "anime-planet_id": "your-name",
+  "anisearch_id": 11005,
+  "imdb_id": [
+   "tt5311514"
+  ],
+  "kitsu_id": 11614,
+  "livechart_id": 1956,
+  "mal_id": 32281,
+  "simkl_id": 543146,
+  "themoviedb_id": {
+   "movie": [
+    372058
+   ]
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 13241,
+  "anilist_id": 99147,
+  "animecountdown_id": 694485,
+  "animenewsnetwork_id": 19819,
+  "anime-planet_id": "attack-on-titan-3rd-season",
+  "anisearch_id": 12550,
+  "imdb_id": [
+   "tt2560140"
+  ],
+  "kitsu_id": 13569,
+  "livechart_id": 2737,
+  "mal_id": 35760,
+  "simkl_id": 694485,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 3,
+   "tmdb": 3
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 13546,
+  "anilist_id": 100465,
+  "animecountdown_id": 732309,
+  "animenewsnetwork_id": 20508,
+  "anime-planet_id": "attack-on-titan-movie-3-the-roar-of-awakening",
+  "anisearch_id": 12951,
+  "imdb_id": [
+   "tt7941892"
+  ],
+  "kitsu_id": 41487,
+  "livechart_id": 2959,
+  "mal_id": 36702,
+  "simkl_id": 732309,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 13657,
+  "anilist_id": 101302,
+  "animecountdown_id": 747259,
+  "animenewsnetwork_id": 20750,
+  "anime-planet_id": "dragon-ball-super-movie-broly",
+  "anisearch_id": 13114,
+  "imdb_id": [
+   "tt7961060"
+  ],
+  "kitsu_id": 41046,
+  "livechart_id": 3016,
+  "mal_id": 36946,
+  "simkl_id": 747259,
+  "themoviedb_id": {
+   "movie": [
+    503314
+   ]
+  },
+  "tvdb_id": 295068,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 2
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 14107,
+  "anilist_id": 101922,
+  "animecountdown_id": 831411,
+  "animenewsnetwork_id": 21101,
+  "anime-planet_id": "demon-slayer-kimetsu-no-yaiba",
+  "anisearch_id": 13658,
+  "imdb_id": [
+   "tt9335498"
+  ],
+  "kitsu_id": 41370,
+  "livechart_id": 3311,
+  "mal_id": 38000,
+  "simkl_id": 831411,
+  "themoviedb_id": {
+   "tv": 85937
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 14318,
+  "anilist_id": 105143,
+  "animecountdown_id": 892935,
+  "animenewsnetwork_id": 21732,
+  "anime-planet_id": "one-piece-movie-14-stampede",
+  "anisearch_id": 13833,
+  "imdb_id": [
+   "tt9430698"
+  ],
+  "kitsu_id": 42061,
+  "livechart_id": 3482,
+  "mal_id": 38234,
+  "simkl_id": 892935,
+  "themoviedb_id": {
+   "movie": [
+    568012
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 37
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 14444,
+  "anilist_id": 104578,
+  "animecountdown_id": 931899,
+  "animenewsnetwork_id": 21812,
+  "anime-planet_id": "attack-on-titan-3rd-season-part-ii",
+  "anisearch_id": 13942,
+  "imdb_id": [
+   "tt2560140"
+  ],
+  "kitsu_id": 41982,
+  "livechart_id": 3558,
+  "mal_id": 38524,
+  "simkl_id": 931899,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 3,
+   "tmdb": 3
+  },
+  "episode_offset": {
+   "tvdb": 12,
+   "tmdb": 12
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 14626,
+  "anilist_id": 133898,
+  "animecountdown_id": 1024111,
+  "animenewsnetwork_id": 24551,
+  "anime-planet_id": "dragon-ball-super-super-hero",
+  "anisearch_id": 16372,
+  "imdb_id": [
+   "tt14614892"
+  ],
+  "kitsu_id": 44544,
+  "livechart_id": 10573,
+  "mal_id": 48903,
+  "simkl_id": 1024111,
+  "themoviedb_id": {
+   "movie": [
+    610150
+   ]
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 14689,
+  "animecountdown_id": 1043309,
+  "animenewsnetwork_id": 21817,
+  "anisearch_id": 14215,
+  "imdb_id": [
+   "tt9335498"
+  ],
+  "kitsu_id": 44388,
+  "livechart_id": 9232,
+  "simkl_id": 1043309,
+  "themoviedb_id": {
+   "tv": 85937
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 14977,
+  "anilist_id": 110277,
+  "animecountdown_id": 1120029,
+  "animenewsnetwork_id": 22277,
+  "anime-planet_id": "attack-on-titan-the-final-season",
+  "anisearch_id": 14484,
+  "imdb_id": [
+   "tt2560140"
+  ],
+  "kitsu_id": 42422,
+  "livechart_id": 9491,
+  "mal_id": 40028,
+  "simkl_id": 1120029,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 4,
+   "tmdb": 4
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 15113,
+  "anilist_id": 112151,
+  "animecountdown_id": 1176707,
+  "animenewsnetwork_id": 23040,
+  "anime-planet_id": "demon-slayer-kimetsu-no-yaiba-movie-mugen-train",
+  "anisearch_id": 14653,
+  "imdb_id": [
+   "tt11032374"
+  ],
+  "kitsu_id": 42586,
+  "livechart_id": 9614,
+  "mal_id": 40456,
+  "simkl_id": 1176707,
+  "themoviedb_id": {
+   "movie": [
+    635302
+   ]
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 1
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 15275,
+  "anilist_id": 113415,
+  "animecountdown_id": 1211265,
+  "animenewsnetwork_id": 22944,
+  "anime-planet_id": "jujutsu-kaisen",
+  "anisearch_id": 14790,
+  "imdb_id": [
+   "tt12343534"
+  ],
+  "kitsu_id": 42765,
+  "livechart_id": 9680,
+  "mal_id": 40748,
+  "simkl_id": 1211265,
+  "themoviedb_id": {
+   "tv": 95479
+  },
+  "tvdb_id": 377543,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "SPECIAL",
+  "anidb_id": 15407,
+  "anilist_id": 116054,
+  "animecountdown_id": 1313611,
+  "anime-planet_id": "noroi-no-one-piece",
+  "anisearch_id": 16328,
+  "kitsu_id": 43031,
+  "livechart_id": 11979,
+  "mal_id": 41340,
+  "simkl_id": 1313611
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 15582,
+  "anilist_id": 119113,
+  "animecountdown_id": 1358719,
+  "animenewsnetwork_id": 23718,
+  "anime-planet_id": "attack-on-titan-movie-4-chronicle",
+  "anisearch_id": 15289,
+  "imdb_id": [
+   "tt12415546"
+  ],
+  "kitsu_id": 43212,
+  "livechart_id": 9996,
+  "mal_id": 42091,
+  "simkl_id": 1358719,
+  "themoviedb_id": {
+   "movie": [
+    714194
+   ]
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 15914,
+  "anilist_id": 127230,
+  "animecountdown_id": 1498301,
+  "animenewsnetwork_id": 23843,
+  "anime-planet_id": "chainsaw-man",
+  "anisearch_id": 15808,
+  "imdb_id": [
+   "tt13616990"
+  ],
+  "kitsu_id": 43806,
+  "livechart_id": 10257,
+  "mal_id": 44511,
+  "simkl_id": 1498301,
+  "themoviedb_id": {
+   "tv": 114410
+  },
+  "tvdb_id": 397934,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 16054,
+  "anilist_id": 142329,
+  "animecountdown_id": 1546285,
+  "animenewsnetwork_id": 24043,
+  "anime-planet_id": "demon-slayer-kimetsu-no-yaiba-entertainment-district-arc",
+  "anisearch_id": 15986,
+  "imdb_id": [
+   "tt9335498"
+  ],
+  "kitsu_id": 44081,
+  "livechart_id": 10420,
+  "mal_id": 47778,
+  "simkl_id": 1546285,
+  "themoviedb_id": {
+   "tv": 85937
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 3,
+   "tmdb": 3
+  }
+ },
+ {
+  "type": "ONA",
+  "anidb_id": 16056,
+  "anilist_id": 129627,
+  "animecountdown_id": 1546999,
+  "animenewsnetwork_id": 24492,
+  "anime-planet_id": "kimetsu-gakuen-valentine-hen",
+  "anisearch_id": 15971,
+  "imdb_id": [
+   "tt9335498"
+  ],
+  "kitsu_id": 44063,
+  "livechart_id": 10399,
+  "mal_id": 47398,
+  "simkl_id": 1546999,
+  "themoviedb_id": {
+   "tv": 85937
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 0,
+   "tmdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 2,
+   "tmdb": 2
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 16169,
+  "anilist_id": 131573,
+  "animecountdown_id": 1578599,
+  "animenewsnetwork_id": 24193,
+  "anime-planet_id": "jujutsu-kaisen-0-the-movie",
+  "anisearch_id": 16092,
+  "imdb_id": [
+   "tt14331144"
+  ],
+  "kitsu_id": 44212,
+  "livechart_id": 10491,
+  "mal_id": 48561,
+  "simkl_id": 1578599,
+  "themoviedb_id": {
+   "movie": [
+    810693
+   ]
+  },
+  "tvdb_id": 377543,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 1
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 16177,
+  "anilist_id": 131681,
+  "animecountdown_id": 1579947,
+  "animenewsnetwork_id": 24648,
+  "anime-planet_id": "attack-on-titan-the-final-season-part-ii",
+  "anisearch_id": 16103,
+  "imdb_id": [
+   "tt2560140"
+  ],
+  "kitsu_id": 44240,
+  "livechart_id": 10487,
+  "mal_id": 48583,
+  "simkl_id": 1579947,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 4,
+   "tmdb": 4
+  },
+  "episode_offset": {
+   "tvdb": 16,
+   "tmdb": 16
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 16258,
+  "animecountdown_id": 1613929,
+  "anisearch_id": 16195,
+  "imdb_id": [
+   "tt31497548"
+  ],
+  "kitsu_id": 44390,
+  "simkl_id": 1613929,
+  "themoviedb_id": {
+   "movie": [
+    811948
+   ]
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 10
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 16259,
+  "animecountdown_id": 1613931,
+  "anisearch_id": 16194,
+  "imdb_id": [
+   "tt14888874"
+  ],
+  "kitsu_id": 44389,
+  "simkl_id": 1613931,
+  "themoviedb_id": {
+   "movie": [
+    802401
+   ]
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 9
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 16803,
+  "anilist_id": 129874,
+  "animecountdown_id": 1738291,
+  "animenewsnetwork_id": 24792,
+  "anime-planet_id": "demon-slayer-kimetsu-no-yaiba-mugen-train",
+  "anisearch_id": 16614,
+  "imdb_id": [
+   "tt9335498"
+  ],
+  "kitsu_id": 45249,
+  "livechart_id": 10816,
+  "mal_id": 49926,
+  "simkl_id": 1738291,
+  "themoviedb_id": {
+   "tv": 85937
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 2,
+   "tmdb": 2
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 16947,
+  "anilist_id": 140960,
+  "animecountdown_id": 1766469,
+  "animenewsnetwork_id": 24917,
+  "anime-planet_id": "spy-x-family",
+  "anisearch_id": 16717,
+  "imdb_id": [
+   "tt13706018"
+  ],
+  "kitsu_id": 45398,
+  "livechart_id": 10456,
+  "mal_id": 50265,
+  "simkl_id": 1766469,
+  "themoviedb_id": {
+   "tv": 120089
+  },
+  "tvdb_id": 405920,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 16983,
+  "anilist_id": 141902,
+  "animecountdown_id": 1781534,
+  "animenewsnetwork_id": 24981,
+  "anime-planet_id": "one-piece-film-red",
+  "anisearch_id": 16819,
+  "imdb_id": [
+   "tt16183464"
+  ],
+  "kitsu_id": 45513,
+  "livechart_id": 10894,
+  "mal_id": 50410,
+  "simkl_id": 1781534,
+  "themoviedb_id": {
+   "movie": [
+    900667
+   ]
+  },
+  "tvdb_id": 81797,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 45
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 17061,
+  "anilist_id": 142838,
+  "animecountdown_id": 1809622,
+  "animenewsnetwork_id": 25920,
+  "anime-planet_id": "spy-x-family-part-ii",
+  "anisearch_id": 16940,
+  "imdb_id": [
+   "tt13706018"
+  ],
+  "kitsu_id": 45619,
+  "livechart_id": 10954,
+  "mal_id": 50602,
+  "simkl_id": 1809622,
+  "themoviedb_id": {
+   "tv": 120089
+  },
+  "tvdb_id": 405920,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  },
+  "episode_offset": {
+   "tvdb": 12,
+   "tmdb": 12
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 17196,
+  "anilist_id": 145064,
+  "animecountdown_id": 1847578,
+  "animenewsnetwork_id": 25346,
+  "anime-planet_id": "jujutsu-kaisen-season-2",
+  "anisearch_id": 17085,
+  "imdb_id": [
+   "tt12343534"
+  ],
+  "kitsu_id": 45857,
+  "livechart_id": 11083,
+  "mal_id": 51009,
+  "simkl_id": 1847578,
+  "themoviedb_id": {
+   "tv": 95479
+  },
+  "tvdb_id": 377543,
+  "season": {
+   "tvdb": 2,
+   "tmdb": 2
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 17198,
+  "anilist_id": 145139,
+  "animecountdown_id": 1848368,
+  "animenewsnetwork_id": 25353,
+  "anime-planet_id": "demon-slayer-kimetsu-no-yaiba-swordsmith-village-arc",
+  "anisearch_id": 17088,
+  "imdb_id": [
+   "tt9335498"
+  ],
+  "kitsu_id": 45866,
+  "livechart_id": 11084,
+  "mal_id": 51019,
+  "simkl_id": 1848368,
+  "themoviedb_id": {
+   "tv": 85937
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 4,
+   "tmdb": 4
+  }
+ },
+ {
+  "type": "SPECIAL",
+  "anidb_id": 17303,
+  "anilist_id": 146984,
+  "animecountdown_id": 1883416,
+  "animenewsnetwork_id": 25492,
+  "anime-planet_id": "attack-on-titan-the-final-season-the-final-chapters",
+  "anisearch_id": 17265,
+  "imdb_id": [
+   "tt2560140"
+  ],
+  "kitsu_id": 46038,
+  "livechart_id": 11174,
+  "mal_id": 51535,
+  "simkl_id": 1883416,
+  "themoviedb_id": {
+   "tv": 1429
+  },
+  "tvdb_id": 267440,
+  "season": {
+   "tvdb": 4,
+   "tmdb": 4
+  },
+  "episode_offset": {
+   "tvdb": 28,
+   "tmdb": 28
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 17495,
+  "anilist_id": 151807,
+  "animecountdown_id": 1944032,
+  "animenewsnetwork_id": 26000,
+  "anime-planet_id": "solo-leveling",
+  "anisearch_id": 17496,
+  "imdb_id": [
+   "tt21209876"
+  ],
+  "kitsu_id": 46231,
+  "livechart_id": 11320,
+  "mal_id": 52299,
+  "simkl_id": 1944032,
+  "themoviedb_id": {
+   "tv": 127532
+  },
+  "tvdb_id": 389597,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 17617,
+  "anilist_id": 154587,
+  "animecountdown_id": 1990194,
+  "animenewsnetwork_id": 26334,
+  "anime-planet_id": "frieren-beyond-journeys-end",
+  "anisearch_id": 17669,
+  "imdb_id": [
+   "tt22248376"
+  ],
+  "kitsu_id": 46474,
+  "livechart_id": 11376,
+  "mal_id": 52991,
+  "simkl_id": 1990194,
+  "themoviedb_id": {
+   "tv": 209867
+  },
+  "tvdb_id": 424536,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 17784,
+  "anilist_id": 158927,
+  "animecountdown_id": 2060000,
+  "animenewsnetwork_id": 26746,
+  "anime-planet_id": "spy-x-family-season-2",
+  "anisearch_id": 17952,
+  "imdb_id": [
+   "tt13706018"
+  ],
+  "kitsu_id": 46873,
+  "livechart_id": 11739,
+  "mal_id": 53887,
+  "simkl_id": 2060000,
+  "themoviedb_id": {
+   "tv": 120089
+  },
+  "tvdb_id": 405920,
+  "season": {
+   "tvdb": 2,
+   "tmdb": 2
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 17785,
+  "anilist_id": 158928,
+  "animecountdown_id": 2060002,
+  "animenewsnetwork_id": 26747,
+  "anime-planet_id": "spy-x-family-movie-code-white",
+  "anisearch_id": 17953,
+  "imdb_id": [
+   "tt26684398"
+  ],
+  "kitsu_id": 46874,
+  "livechart_id": 11740,
+  "mal_id": 53888,
+  "simkl_id": 2060002,
+  "themoviedb_id": {
+   "movie": [
+    1062807
+   ]
+  },
+  "tvdb_id": 405920,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 2
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 18067,
+  "anilist_id": 166240,
+  "animecountdown_id": 2191900,
+  "animenewsnetwork_id": 28695,
+  "anime-planet_id": "demon-slayer-kimetsu-no-yaiba-hashira-training-arc",
+  "anisearch_id": 18460,
+  "imdb_id": [
+   "tt9335498"
+  ],
+  "kitsu_id": 47635,
+  "livechart_id": 12113,
+  "mal_id": 55701,
+  "simkl_id": 2191900,
+  "themoviedb_id": {
+   "tv": 85937
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 5,
+   "tmdb": 5
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 18324,
+  "anilist_id": 171627,
+  "animecountdown_id": 2325162,
+  "animenewsnetwork_id": 31068,
+  "anime-planet_id": "chainsaw-man-the-movie-reze-arc",
+  "anisearch_id": 18929,
+  "imdb_id": [
+   "tt30472557"
+  ],
+  "kitsu_id": 48323,
+  "livechart_id": 12459,
+  "mal_id": 57555,
+  "simkl_id": 2325162,
+  "themoviedb_id": {
+   "movie": [
+    1218925
+   ]
+  },
+  "tvdb_id": 397934,
+  "season": {
+   "tvdb": 0
+  }
+ },
+ {
+  "type": "ONA",
+  "anidb_id": 18325,
+  "anilist_id": 171630,
+  "animecountdown_id": 2325164,
+  "animenewsnetwork_id": 31073,
+  "anime-planet_id": "the-one-piece",
+  "anisearch_id": 18939,
+  "kitsu_id": 48322,
+  "livechart_id": 12460,
+  "mal_id": 57557,
+  "simkl_id": 2325164
+ },
+ {
+  "type": "TV",
+  "anidb_id": 18363,
+  "anilist_id": 172463,
+  "animecountdown_id": 2333706,
+  "animenewsnetwork_id": 31174,
+  "anime-planet_id": "jujutsu-kaisen-the-culling-game",
+  "anisearch_id": 18987,
+  "imdb_id": [
+   "tt12343534"
+  ],
+  "kitsu_id": 48363,
+  "livechart_id": 12482,
+  "mal_id": 57658,
+  "simkl_id": 2333706,
+  "themoviedb_id": {
+   "tv": 95479
+  },
+  "tvdb_id": 377543,
+  "season": {
+   "tvdb": 3,
+   "tmdb": 1
+  },
+  "episode_offset": {
+   "tmdb": 47
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 18576,
+  "anilist_id": 176496,
+  "animecountdown_id": 2419656,
+  "animenewsnetwork_id": 32617,
+  "anime-planet_id": "solo-leveling-season-2-arise-from-the-shadow",
+  "anisearch_id": 19152,
+  "imdb_id": [
+   "tt21209876"
+  ],
+  "kitsu_id": 48671,
+  "livechart_id": 12618,
+  "mal_id": 58567,
+  "simkl_id": 2419656,
+  "themoviedb_id": {
+   "tv": 127532
+  },
+  "tvdb_id": 389597,
+  "season": {
+   "tvdb": 2,
+   "tmdb": 2
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 18677,
+  "anilist_id": 177937,
+  "animecountdown_id": 2487518,
+  "animenewsnetwork_id": 32804,
+  "anime-planet_id": "spy-x-family-season-3",
+  "anisearch_id": 19327,
+  "imdb_id": [
+   "tt13706018"
+  ],
+  "kitsu_id": 48939,
+  "livechart_id": 12692,
+  "mal_id": 59027,
+  "simkl_id": 2487518,
+  "themoviedb_id": {
+   "tv": 120089
+  },
+  "tvdb_id": 405920,
+  "season": {
+   "tvdb": 3,
+   "tmdb": 3
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 18699,
+  "anilist_id": 178788,
+  "animecountdown_id": 2498112,
+  "animenewsnetwork_id": 32858,
+  "anime-planet_id": "demon-slayer-kimetsu-no-yaiba-movie-infinity-castle-part-1",
+  "anisearch_id": 19389,
+  "imdb_id": [
+   "tt32820897"
+  ],
+  "kitsu_id": 49001,
+  "livechart_id": 12734,
+  "mal_id": 59192,
+  "simkl_id": 2498112,
+  "themoviedb_id": {
+   "movie": [
+    1311031
+   ]
+  },
+  "tvdb_id": 348545,
+  "season": {
+   "tvdb": 0
+  },
+  "episode_offset": {
+   "tvdb": 15
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 18835,
+  "anilist_id": 192809,
+  "animecountdown_id": 2555752,
+  "animenewsnetwork_id": 33377,
+  "anime-planet_id": "jujutsu-kaisen-kaigyoku-gyokusetsu",
+  "anisearch_id": 19553,
+  "imdb_id": [
+   "tt36956670"
+  ],
+  "kitsu_id": 49148,
+  "livechart_id": 12808,
+  "mal_id": 59654,
+  "simkl_id": 2555752,
+  "themoviedb_id": {
+   "movie": [
+    1338799
+   ]
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 18886,
+  "anilist_id": 182255,
+  "animecountdown_id": 2595284,
+  "animenewsnetwork_id": 33628,
+  "anime-planet_id": "frieren-beyond-journeys-end-season-2",
+  "anisearch_id": 19635,
+  "imdb_id": [
+   "tt22248376"
+  ],
+  "kitsu_id": 49240,
+  "livechart_id": 12860,
+  "mal_id": 59978,
+  "simkl_id": 2595284,
+  "themoviedb_id": {
+   "tv": 209867
+  },
+  "tvdb_id": 424536,
+  "season": {
+   "tvdb": 2,
+   "tmdb": 1
+  },
+  "episode_offset": {
+   "tmdb": 28
+  }
+ },
+ {
+  "type": "ONA",
+  "anidb_id": 19265,
+  "anilist_id": 188668,
+  "animecountdown_id": 2747930,
+  "animenewsnetwork_id": 35293,
+  "anime-planet_id": "koisuru-one-piece",
+  "anisearch_id": 20342,
+  "imdb_id": [
+   "tt36600601"
+  ],
+  "kitsu_id": 49712,
+  "livechart_id": 13110,
+  "mal_id": 61293,
+  "simkl_id": 2747930,
+  "themoviedb_id": {
+   "tv": 287202
+  },
+  "tvdb_id": 461883,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "SPECIAL",
+  "anidb_id": 19778,
+  "anilist_id": 204429,
+  "animecountdown_id": 2971662,
+  "animenewsnetwork_id": 38158,
+  "anime-planet_id": "chainsaw-man-shikaku-hen",
+  "anisearch_id": 21123,
+  "kitsu_id": 50406,
+  "livechart_id": 13443,
+  "mal_id": 63143,
+  "simkl_id": 2971662
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 19819,
+  "anilist_id": 204066,
+  "animecountdown_id": 2989924,
+  "animenewsnetwork_id": 37721,
+  "anime-planet_id": "jujutsu-kaisen-execution-shibuya-incident-x-the-culling-game-begins",
+  "anisearch_id": 20983,
+  "kitsu_id": 50373,
+  "livechart_id": 13300,
+  "mal_id": 62392,
+  "simkl_id": 2989924
+ },
+ {
+  "type": "TV",
+  "anidb_id": 19856,
+  "anilist_id": 206812,
+  "animecountdown_id": 3004092,
+  "animenewsnetwork_id": 38363,
+  "anisearch_id": 21188,
+  "kitsu_id": 50496,
+  "livechart_id": 13496,
+  "mal_id": 63368,
+  "simkl_id": 3004092,
+  "tvdb_id": 473182,
+  "season": {
+   "tvdb": 1
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 19859,
+  "anilist_id": 206814,
+  "animenewsnetwork_id": 38367,
+  "anime-planet_id": "dragon-ball-super-beerus",
+  "anisearch_id": 21566,
+  "imdb_id": [
+   "tt39395275"
+  ],
+  "kitsu_id": 50497,
+  "livechart_id": 13497,
+  "mal_id": 63367,
+  "themoviedb_id": {
+   "tv": 312359
+  },
+  "tvdb_id": 473154,
+  "season": {
+   "tvdb": 1,
+   "tmdb": 1
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 19975,
+  "anilist_id": 209895,
+  "animecountdown_id": 3063276,
+  "animenewsnetwork_id": 40050,
+  "anime-planet_id": "jujutsu-kaisen-the-culling-game-part-2",
+  "imdb_id": [
+   "tt12343534"
+  ],
+  "kitsu_id": 50627,
+  "livechart_id": 13573,
+  "mal_id": 63824,
+  "simkl_id": 3063276,
+  "themoviedb_id": {
+   "tv": 95479
+  },
+  "tvdb_id": 377543,
+  "season": {
+   "tvdb": 3,
+   "tmdb": 1
+  },
+  "episode_offset": {
+   "tvdb": 12,
+   "tmdb": 59
+  }
+ },
+ {
+  "type": "TV",
+  "anidb_id": 19977,
+  "anilist_id": 209939,
+  "animecountdown_id": 3063278,
+  "animenewsnetwork_id": 38838,
+  "anime-planet_id": "frieren-beyond-journeys-end-season-3-golden-land-arc",
+  "anisearch_id": 21339,
+  "imdb_id": [
+   "tt22248376"
+  ],
+  "kitsu_id": 50629,
+  "livechart_id": 13576,
+  "mal_id": 63816,
+  "simkl_id": 3063278,
+  "themoviedb_id": {
+   "tv": 209867
+  },
+  "tvdb_id": 424536,
+  "season": {
+   "tvdb": 3,
+   "tmdb": 1
+  },
+  "episode_offset": {
+   "tmdb": 38
+  }
+ },
+ {
+  "type": "MOVIE",
+  "anidb_id": 20162,
+  "anilist_id": 213846,
+  "animecountdown_id": 3172648,
+  "animenewsnetwork_id": 40265,
+  "anime-planet_id": "solo-leveling-beyond-the-system",
+  "anisearch_id": 21844,
+  "kitsu_id": 50837,
+  "livechart_id": 13718,
+  "mal_id": 64546,
+  "simkl_id": 3172648
+ },
+ {
+  "type": "TV",
+  "anidb_id": 20535,
+  "anilist_id": 219714,
+  "anime-planet_id": "spy-x-family-season-4",
+  "anisearch_id": 22097,
+  "kitsu_id": 51175,
+  "livechart_id": 13895,
+  "mal_id": 65350
+ },
+ {
+  "type": "ONA",
+  "anilist_id": 123078,
+  "anime-planet_id": "anime-gatari-x-attack-on-titan",
+  "kitsu_id": 41706
+ },
+ {
+  "type": "SPECIAL",
+  "anilist_id": 138864,
+  "anime-planet_id": "dragon-ball-z-summer-vacation-special",
+  "kitsu_id": 8610,
+  "livechart_id": 5906,
+  "mal_id": 22695
+ },
+ {
+  "type": "SPECIAL",
+  "anilist_id": 192810
+ },
+ {
+  "type": "ONA",
+  "anilist_id": 211607,
+  "anime-planet_id": "jujutsu-kaisen-modulo-pv",
+  "kitsu_id": 50696
+ },
+ {
+  "type": "SPECIAL",
+  "anilist_id": 147463,
+  "anime-planet_id": "jujutsu-kaisen-pvs",
+  "kitsu_id": 43748,
+  "mal_id": 38777
+ },
+ {
+  "type": "MOVIE",
+  "anilist_id": 195200,
+  "anisearch_id": 21375,
+  "kitsu_id": 50005,
+  "livechart_id": 13279,
+  "mal_id": 62546
+ },
+ {
+  "type": "MOVIE",
+  "anilist_id": 195201,
+  "livechart_id": 13280,
+  "mal_id": 62547
+ },
+ {
+  "type": "ONA",
+  "anilist_id": 187383,
+  "anime-planet_id": "kimetsu-no-yaiba-x-mlb",
+  "kitsu_id": 49645,
+  "mal_id": 61179
+ },
+ {
+  "type": "SPECIAL",
+  "anilist_id": 139862,
+  "anime-planet_id": "mizuiro-no-one-piece",
+  "anisearch_id": 21396,
+  "mal_id": 39885
+ },
+ {
+  "type": "SPECIAL",
+  "anilist_id": 102639,
+  "anime-planet_id": "nissan-serena-x-one-piece-3d-mugiwara-chase",
+  "anisearch_id": 14537,
+  "kitsu_id": 8244,
+  "livechart_id": 5406,
+  "mal_id": 20871
+ },
+ {
+  "type": "ONA",
+  "anilist_id": 16468,
+  "animenewsnetwork_id": 15227,
+  "anime-planet_id": "one-piece-special-glorious-island",
+  "anisearch_id": 8738,
+  "kitsu_id": 7434,
+  "livechart_id": 5344,
+  "mal_id": 16468
+ },
+ {
+  "type": "MOVIE",
+  "anilist_id": 184694,
+  "animenewsnetwork_id": 33582,
+  "anime-planet_id": "solo-leveling-reawakening",
+  "anisearch_id": 19604,
+  "kitsu_id": 49220,
+  "livechart_id": 12897,
+  "mal_id": 59841
+ },
+ {
+  "type": "OVA",
+  "anilist_id": 99634,
+  "animecountdown_id": 708503,
+  "animenewsnetwork_id": 20810,
+  "anime-planet_id": "attack-on-titan-lost-girls",
+  "anisearch_id": 12714,
+  "kitsu_id": 13718,
+  "livechart_id": 2830,
+  "mal_id": 36106,
+  "simkl_id": 708503
+ },
+ {
+  "type": "ONA",
+  "anilist_id": 206425,
+  "anime-planet_id": "sousou-no-frieren-2nd-season-mini-anime-maru-maru-no-mahou"
+ },
+ {
+  "type": "ONA",
+  "anilist_id": 189513,
+  "anisearch_id": 20398
+ },
+ {
+  "type": "ONA",
+  "anilist_id": 170068,
+  "animenewsnetwork_id": 38331,
+  "anime-planet_id": "sousou-no-frieren-mini-anime-maru-maru-no-mahou",
+  "anisearch_id": 18758,
+  "kitsu_id": 48105,
+  "livechart_id": 12370,
+  "mal_id": 56885
+ },
+ {
+  "type": "SPECIAL",
+  "anilist_id": 177098,
+  "anime-planet_id": "street-fighter-6-x-spy-x-family-movie-code-white",
+  "anisearch_id": 18913,
+  "kitsu_id": 48762,
+  "mal_id": 57435
+ }
+]

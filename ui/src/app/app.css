@@ -1,0 +1,87 @@
+/* The new settings app's styles: Tailwind 4 with its colour palette switched off, so the only colours are the role
+   tokens (tokens.css). Type: Public Sans for text, Bricolage Grotesque for headings, both self-hosted (Fontsource). */
+@import 'tailwindcss';
+@import '@fontsource-variable/public-sans';
+@import '@fontsource-variable/bricolage-grotesque/standard.css';
+@import './tokens.css';
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-sunken: var(--sunken);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-on-accent: var(--on-accent);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-focus: var(--focus);
+  --color-scrim: var(--scrim);
+  --color-mock-bg: var(--mock-bg);
+  --color-mock-row: var(--mock-row);
+  --color-mock-text: var(--mock-text);
+  --color-mock-muted: var(--mock-muted);
+  --color-mock-line: var(--mock-line);
+  --shadow-pop: var(--pop-shadow);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius);
+  --font-sans: 'Public Sans Variable', system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque Variable', 'Public Sans Variable', sans-serif;
+  /* the one motion curve (decelerate) */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Nothing slides left or right: the scrollbar's room is always kept, so a short page and a long one put the sidebar and
+   the content at the same x; long words wrap instead of widening anything. */
+html {
+  scrollbar-gutter: stable;
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.pop {
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+.pop[data-starting-style],
+.pop[data-ending-style] {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition-duration: 1ms !important;
+  }
+}

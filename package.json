@@ -1,0 +1,57 @@
+{
+  "name": "codename-kaiju",
+  "version": "0.2.0",
+  "description": "Self-hosted Usenet streaming for Stremio and other players",
+  "main": "dist/server.js",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "rm -rf dist && tsc",
+    "build:ui": "npm --prefix ui run build",
+    "ui:shots": "node scripts/ui-shots.mjs",
+    "start": "node dist/server.js",
+    "test:unit": "node --import tsx --test --test-force-exit tests/unit/*.test.ts",
+    "typecheck:tests": "tsc -p tsconfig.test.json",
+    "check:release": "bash release/check.sh",
+    "check:upstream": "node scripts/upstream-guard.mjs && node scripts/upstream-guard.mjs --built",
+    "check": "npm run build && npm run build:ui && npm run check:upstream && npm run test:unit && npm run typecheck:tests && npm run check:release",
+    "test:integration": "npm run build && npm run build:ui && bash tests/integration/run-ci.sh",
+    "test:a4": "npm run build && bash tests/a4/run-ci.sh",
+    "docker:clean": "bash scripts/docker-clean.sh"
+  },
+  "keywords": [
+    "stremio",
+    "addon",
+    "usenet",
+    "nzb"
+  ],
+  "author": "Codename: Kaiju Contributors",
+  "license": "MIT",
+  "dependencies": {
+    "@viren070/parse-torrent-title": "^0.6.7",
+    "axios": "^1.6.5",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.1",
+    "express": "^4.18.2",
+    "https-proxy-agent": "^7.0.6",
+    "jsonwebtoken": "^9.0.3",
+    "node-cache": "^5.1.2",
+    "stremio-addon-sdk": "^1.6.10",
+    "uuid": "^13.0.0",
+    "xml2js": "^0.6.2"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^20.11.5",
+    "@types/uuid": "^10.0.0",
+    "@types/xml2js": "^0.4.14",
+    "playwright": "1.65.1",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.3"
+  }
+}

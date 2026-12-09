@@ -1,0 +1,494 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/" encoding="utf-8">
+ <channel>
+  <atom:link href="https://drunkenslug.com/api" rel="self" type="application/rss+xml"/>
+  <title>DS</title>
+  <description>DS API Details</description>
+  <link>https://drunkenslug.com/</link>
+  <language>en-gb</language>
+  <webMaster>contact@example.invalid DS</webMaster>
+  <category>drunkenslug, ds, slug</category>
+  <generator>nZEDb</generator>
+  <ttl>10</ttl>
+  <docs>https://drunkenslug.com/apihelp/</docs>
+  <image url="https://drunkenslug.com/themes/shared/img/logo.png" title="DS" link="https://drunkenslug.com/" description="Visit DS - DrunkenSlug"/>
+  <newznab:response offset="0" total="742"/>
+  <newznab:apilimits apiCurrent="29" grabCurrent="0"/>
+  <item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/e38056b8113968e941c37763a3d11afb7c211af2</guid>
+   <link>https://drunkenslug.com/getnzb/e38056b8113968e941c37763a3d11afb7c211af2.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/e38056b8113968e941c37763a3d11afb7c211af2#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 14:20:00 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/e38056b8113968e941c37763a3d11afb7c211af2.nzb&amp;i={USER}&amp;r={KEY}" length="2986928113" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="2986928113"/>
+   <newznab:attr name="files" value="11"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 14:01:01 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/8ba61175df7e81539186d05a7dd7474032f9e334</guid>
+   <link>https://drunkenslug.com/getnzb/8ba61175df7e81539186d05a7dd7474032f9e334.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/8ba61175df7e81539186d05a7dd7474032f9e334#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 15:45:46 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/8ba61175df7e81539186d05a7dd7474032f9e334.nzb&amp;i={USER}&amp;r={KEY}" length="14639784273" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="14639784273"/>
+   <newznab:attr name="files" value="12"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 14:00:09 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/e35e1bd12319298972b02f1a7323fa89785eac39</guid>
+   <link>https://drunkenslug.com/getnzb/e35e1bd12319298972b02f1a7323fa89785eac39.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/e35e1bd12319298972b02f1a7323fa89785eac39#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 17:57:23 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/e35e1bd12319298972b02f1a7323fa89785eac39.nzb&amp;i={USER}&amp;r={KEY}" length="5956183859" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="5956183859"/>
+   <newznab:attr name="files" value="12"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="1"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 14:00:09 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [2160p HEVC + DDP2.0, AAC2.0, AAC2.0 HiFi]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/f4d48afd730e5f45cf5f0ee5ee2df5fb2ba25887</guid>
+   <link>https://drunkenslug.com/getnzb/f4d48afd730e5f45cf5f0ee5ee2df5fb2ba25887.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/f4d48afd730e5f45cf5f0ee5ee2df5fb2ba25887#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 15:43:25 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [2160p HEVC + DDP2.0, AAC2.0, AAC2.0 HiFi]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/f4d48afd730e5f45cf5f0ee5ee2df5fb2ba25887.nzb&amp;i={USER}&amp;r={KEY}" length="43930660497" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="43930660497"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 13:45:51 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [2160p HEVC + DDP2.0, AAC2.0, AAC2.0 HiFi]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/a511cf216056f1d98b1ca0f3d76d8e1d383318cf</guid>
+   <link>https://drunkenslug.com/getnzb/a511cf216056f1d98b1ca0f3d76d8e1d383318cf.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/a511cf216056f1d98b1ca0f3d76d8e1d383318cf#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 19:08:41 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [2160p HEVC + DDP2.0, AAC2.0, AAC2.0 HiFi]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/a511cf216056f1d98b1ca0f3d76d8e1d383318cf.nzb&amp;i={USER}&amp;r={KEY}" length="29287106998" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="29287106998"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 13:45:51 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [2160p HEVC + DDP2.0, AAC2.0, AAC2.0 HiFi]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/11ca312429b1b8a56d646dfee0a8c368a26e93a9</guid>
+   <link>https://drunkenslug.com/getnzb/11ca312429b1b8a56d646dfee0a8c368a26e93a9.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/11ca312429b1b8a56d646dfee0a8c368a26e93a9#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 14:12:28 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [2160p HEVC + DDP2.0, AAC2.0, AAC2.0 HiFi]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/11ca312429b1b8a56d646dfee0a8c368a26e93a9.nzb&amp;i={USER}&amp;r={KEY}" length="16122456614" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="16122456614"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 13:39:19 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.erotica.anime"/>
+  </item>
+<item>
+   <title>&quot;[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0].mkv&quot;</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/d8a6b61244335a83b5ec4059368cf0aeafab26c7</guid>
+   <link>https://drunkenslug.com/getnzb/d8a6b61244335a83b5ec4059368cf0aeafab26c7.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/d8a6b61244335a83b5ec4059368cf0aeafab26c7#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 15:39:53 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>&quot;[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0].mkv&quot;</description>
+   <enclosure url="https://drunkenslug.com/getnzb/d8a6b61244335a83b5ec4059368cf0aeafab26c7.nzb&amp;i={USER}&amp;r={KEY}" length="27042218745" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="27042218745"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:51:17 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>&quot;[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0].mkv&quot;</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/3a9285b0d262d0e2645267b0a87861abeaa73392</guid>
+   <link>https://drunkenslug.com/getnzb/3a9285b0d262d0e2645267b0a87861abeaa73392.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/3a9285b0d262d0e2645267b0a87861abeaa73392#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 19:08:41 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>&quot;[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0].mkv&quot;</description>
+   <enclosure url="https://drunkenslug.com/getnzb/3a9285b0d262d0e2645267b0a87861abeaa73392.nzb&amp;i={USER}&amp;r={KEY}" length="10816887498" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="10816887498"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:51:17 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/1248cfe944bf3dddf9a128c47ab0ace89a092902</guid>
+   <link>https://drunkenslug.com/getnzb/1248cfe944bf3dddf9a128c47ab0ace89a092902.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/1248cfe944bf3dddf9a128c47ab0ace89a092902#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 13:08:12 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/1248cfe944bf3dddf9a128c47ab0ace89a092902.nzb&amp;i={USER}&amp;r={KEY}" length="5955264733" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="5955264733"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:49:28 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.erotica.anime"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/3b7795c484539513ffecb12fbd252ca11ca680e7</guid>
+   <link>https://drunkenslug.com/getnzb/3b7795c484539513ffecb12fbd252ca11ca680e7.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/3b7795c484539513ffecb12fbd252ca11ca680e7#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 15:39:53 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/3b7795c484539513ffecb12fbd252ca11ca680e7.nzb&amp;i={USER}&amp;r={KEY}" length="27042474420" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="27042474420"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:47:59 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/2a8ecc2e732e973a2b3b4d87c316b3f45eaa8fb7</guid>
+   <link>https://drunkenslug.com/getnzb/2a8ecc2e732e973a2b3b4d87c316b3f45eaa8fb7.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/2a8ecc2e732e973a2b3b4d87c316b3f45eaa8fb7#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 19:08:41 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC HBR + DDP2.0, AAC2.0]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/2a8ecc2e732e973a2b3b4d87c316b3f45eaa8fb7.nzb&amp;i={USER}&amp;r={KEY}" length="7735523361" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="7735523361"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:47:59 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/4929e28b86e149659e4bd9e01d18778614df8ff2</guid>
+   <link>https://drunkenslug.com/getnzb/4929e28b86e149659e4bd9e01d18778614df8ff2.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/4929e28b86e149659e4bd9e01d18778614df8ff2#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 15:38:00 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/4929e28b86e149659e4bd9e01d18778614df8ff2.nzb&amp;i={USER}&amp;r={KEY}" length="13564446790" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="13564446790"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:15:21 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>&quot;[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0].mkv&quot;</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/9475b246d545af2d0673faa506169a4cca8bad93</guid>
+   <link>https://drunkenslug.com/getnzb/9475b246d545af2d0673faa506169a4cca8bad93.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/9475b246d545af2d0673faa506169a4cca8bad93#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 13:17:51 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>&quot;[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0].mkv&quot;</description>
+   <enclosure url="https://drunkenslug.com/getnzb/9475b246d545af2d0673faa506169a4cca8bad93.nzb&amp;i={USER}&amp;r={KEY}" length="2712859221" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="2712859221"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:14:25 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>&quot;[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0].mkv&quot;</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/b8d469a120aa27e06c94d6ea594d80d0c77c36bd</guid>
+   <link>https://drunkenslug.com/getnzb/b8d469a120aa27e06c94d6ea594d80d0c77c36bd.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/b8d469a120aa27e06c94d6ea594d80d0c77c36bd#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 15:38:01 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>&quot;[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0].mkv&quot;</description>
+   <enclosure url="https://drunkenslug.com/getnzb/b8d469a120aa27e06c94d6ea594d80d0c77c36bd.nzb&amp;i={USER}&amp;r={KEY}" length="10851436884" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="10851436884"/>
+   <newznab:attr name="files" value="1"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:14:25 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/83e1cc423b14d74d9ee6e826eb448006945bac7d</guid>
+   <link>https://drunkenslug.com/getnzb/83e1cc423b14d74d9ee6e826eb448006945bac7d.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/83e1cc423b14d74d9ee6e826eb448006945bac7d#comments</comments>
+   <pubDate>Thu, 26 Nov 2026 12:34:43 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens Movie - Battle of the Two Emperors [1080p HEVC + DDP2.0, AAC2.0]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/83e1cc423b14d74d9ee6e826eb448006945bac7d.nzb&amp;i={USER}&amp;r={KEY}" length="2987200265" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="2987200265"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Thu, 26 Nov 2026 12:12:19 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.erotica.anime"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens S05E217 [1080p HEVC HBR + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/2199eb3573489dbe1c74a0e2147dd8225e7b388a</guid>
+   <link>https://drunkenslug.com/getnzb/2199eb3573489dbe1c74a0e2147dd8225e7b388a.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/2199eb3573489dbe1c74a0e2147dd8225e7b388a#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 16:04:39 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens S05E217 [1080p HEVC HBR + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/2199eb3573489dbe1c74a0e2147dd8225e7b388a.nzb&amp;i={USER}&amp;r={KEY}" length="1650510106" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1650510106"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="6"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Wed, 18 Nov 2026 14:57:11 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[FSP] Battle Through The Heavens NF - 219 [4K] [1C0610DA]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/e8649942d760c6bbdd46661a4a447251665ba11a</guid>
+   <link>https://drunkenslug.com/getnzb/e8649942d760c6bbdd46661a4a447251665ba11a.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/e8649942d760c6bbdd46661a4a447251665ba11a#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 16:02:02 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[FSP] Battle Through The Heavens NF - 219 [4K] [1C0610DA]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/e8649942d760c6bbdd46661a4a447251665ba11a.nzb&amp;i={USER}&amp;r={KEY}" length="1555356907" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1555356907"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Wed, 18 Nov 2026 10:42:42 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens S05E219 [1080p HEVC HBR + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/45bd0984d8d5820504d6d3a32b76e7dcb13d595c</guid>
+   <link>https://drunkenslug.com/getnzb/45bd0984d8d5820504d6d3a32b76e7dcb13d595c.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/45bd0984d8d5820504d6d3a32b76e7dcb13d595c#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 16:02:02 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens S05E219 [1080p HEVC HBR + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/45bd0984d8d5820504d6d3a32b76e7dcb13d595c.nzb&amp;i={USER}&amp;r={KEY}" length="1744441081" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1744441081"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="1"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Wed, 18 Nov 2026 09:36:14 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens S05E219 [2160p HEVC + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/73e7931f6dd9a40a080cce4abd58e153d69a7067</guid>
+   <link>https://drunkenslug.com/getnzb/73e7931f6dd9a40a080cce4abd58e153d69a7067.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/73e7931f6dd9a40a080cce4abd58e153d69a7067#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 16:02:02 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens S05E219 [2160p HEVC + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/73e7931f6dd9a40a080cce4abd58e153d69a7067.nzb&amp;i={USER}&amp;r={KEY}" length="1683152399" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1683152399"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Wed, 18 Nov 2026 09:31:59 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[FSP] Battle Through The Heavens NF - 218 [4K] [3A5A6E41]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/90129d4aa85f16b515860d37aa50584b67e5101e</guid>
+   <link>https://drunkenslug.com/getnzb/90129d4aa85f16b515860d37aa50584b67e5101e.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/90129d4aa85f16b515860d37aa50584b67e5101e#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 16:00:57 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[FSP] Battle Through The Heavens NF - 218 [4K] [3A5A6E41]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/90129d4aa85f16b515860d37aa50584b67e5101e.nzb&amp;i={USER}&amp;r={KEY}" length="1548193815" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1548193815"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Wed, 18 Nov 2026 04:08:33 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens S05E218 [2160p HEVC + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/64ad571c5c5e1f9d43be68ef4fdb206851b4292d</guid>
+   <link>https://drunkenslug.com/getnzb/64ad571c5c5e1f9d43be68ef4fdb206851b4292d.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/64ad571c5c5e1f9d43be68ef4fdb206851b4292d#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 16:00:57 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens S05E218 [2160p HEVC + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/64ad571c5c5e1f9d43be68ef4fdb206851b4292d.nzb&amp;i={USER}&amp;r={KEY}" length="1676532696" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1676532696"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Wed, 18 Nov 2026 03:27:37 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[FSP] Battle Through The Heavens NF - 216 [4K] [F29082DD]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/c3fdadb0e687a7455bde069d27c1ee233f130176</guid>
+   <link>https://drunkenslug.com/getnzb/c3fdadb0e687a7455bde069d27c1ee233f130176.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/c3fdadb0e687a7455bde069d27c1ee233f130176#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 16:00:56 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[FSP] Battle Through The Heavens NF - 216 [4K] [F29082DD]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/c3fdadb0e687a7455bde069d27c1ee233f130176.nzb&amp;i={USER}&amp;r={KEY}" length="1458732043" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1458732043"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Wed, 18 Nov 2026 01:13:28 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[FSP] Battle Through The Heavens NF - 217 [4K] [3B38BCB5]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/f5fb3eae26ab464180d4a00a399f8983f68f9986</guid>
+   <link>https://drunkenslug.com/getnzb/f5fb3eae26ab464180d4a00a399f8983f68f9986.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/f5fb3eae26ab464180d4a00a399f8983f68f9986#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 15:59:34 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[FSP] Battle Through The Heavens NF - 217 [4K] [3B38BCB5]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/f5fb3eae26ab464180d4a00a399f8983f68f9986.nzb&amp;i={USER}&amp;r={KEY}" length="1492789041" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1492789041"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Tue, 17 Nov 2026 20:53:30 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens S05E217 [2160p HEVC + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/3a765f00c342fc87fc3a94e6160b184eadffe2f1</guid>
+   <link>https://drunkenslug.com/getnzb/3a765f00c342fc87fc3a94e6160b184eadffe2f1.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/3a765f00c342fc87fc3a94e6160b184eadffe2f1#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 15:59:33 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens S05E217 [2160p HEVC + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/3a765f00c342fc87fc3a94e6160b184eadffe2f1.nzb&amp;i={USER}&amp;r={KEY}" length="1611725254" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1611725254"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="0"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Tue, 17 Nov 2026 19:50:33 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+<item>
+   <title>[Shridhuu] Battle Through the Heavens S05E216 [2160p HEVC + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</title>
+   <guid isPermaLink="true">https://drunkenslug.com/details/25d3ad20614ff60326959c965849e9dd4945290e</guid>
+   <link>https://drunkenslug.com/getnzb/25d3ad20614ff60326959c965849e9dd4945290e.nzb&amp;i={USER}&amp;r={KEY}</link>
+   <comments>https://drunkenslug.com/details/25d3ad20614ff60326959c965849e9dd4945290e#comments</comments>
+   <pubDate>Wed, 18 Nov 2026 15:59:33 +0000</pubDate>
+   <category>TV &gt; Anime</category>
+   <description>[Shridhuu] Battle Through the Heavens S05E216 [2160p HEVC + AAC2.0, HiFi, DDP2.0, AAC5.1, DDP5.1]</description>
+   <enclosure url="https://drunkenslug.com/getnzb/25d3ad20614ff60326959c965849e9dd4945290e.nzb&amp;i={USER}&amp;r={KEY}" length="1571950299" type="application/x-nzb"/>
+   <newznab:attr name="category" value="5070"/>
+   <newznab:attr name="size" value="1571950299"/>
+   <newznab:attr name="files" value="10"/>
+   <newznab:attr name="poster" value="poster@example.invalid"/>
+   <newznab:attr name="grabs" value="1"/>
+   <newznab:attr name="comments" value="0"/>
+   <newznab:attr name="password" value="0"/>
+   <newznab:attr name="usenetdate" value="Tue, 17 Nov 2026 19:37:51 +0000"/>
+   <newznab:attr name="group" value="alt.binaries.multimedia.anime.highspeed"/>
+  </item>
+
+ </channel>
+</rss>

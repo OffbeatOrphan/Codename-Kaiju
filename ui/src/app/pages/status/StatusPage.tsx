@@ -1,0 +1,344 @@
+// The Status page: the verdict strip with its one action, then Connections and Recent
+// plays in the main column, and Today and Codename: Kaiju in the rail, each rail block level with the main block beside
+// it. Below 1280px everything is one column (a phone opens on Status). Loading, signed out and error each say in words
+// what is going on.
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { CircleAlert, CircleCheck, CircleX, LoaderCircle, RotateCw } from 'lucide-react';
+import { Block, PageHead, row } from '@/components/layout';
+import { StateLine, type Tone as StateTone } from '@/components/form';
+import { useAuth } from '@/auth/auth';
+import { SignInForm } from '@/auth/SignIn';
+import { cn } from '@/lib/utils';
+import { TvLinkWarning } from '@/pages/install/AddressWarning';
+import { CallError, clearCache, getStatus, type PlayRecord, type StatusData, type Verdict } from './api';
+
+const primary =
+  'inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm bg-accent px-3 text-[14px] font-semibold text-on-accent no-underline hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45';
+const quiet =
+  'inline-flex min-h-6 shrink-0 items-center gap-1.5 bg-transparent p-0 text-[14px] font-semibold text-accent-text underline decoration-1 underline-offset-[3px] hover:decoration-2 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer border-0';
+
+/** Main tables: a 128px label column, then the state, then the action at the right end. */
+const mainRow = cn(row, 'grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-[128px_minmax(0,1fr)_auto] sm:items-start');
+/** Rail rows: words on the left, the value or action at the right end. */
+const railRow = cn(row, 'flex items-start justify-between gap-4');
+const list = 'm-0 list-none p-0';
+
+/** No login made yet: a fresh install. */
+const SETUP_REQUIRED = 'setup-required';
+
+type Load = { phase: 'loading' } | { phase: 'ready'; data: StatusData } | { phase: 'failed'; error: CallError };
+
+function ago(iso: string, now: number): string {
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 60) return 'just now';
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+}
+
+/** When a play was: its time today, "Yesterday", or its date. */
+function when(iso: string, now: number): string {
+  const d = new Date(iso);
+  const today = new Date(now);
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(today) - day(d)) / 86_400_000);
+  if (diff === 0) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
+
+const seconds = (s: number) => `${s.toFixed(1)} s`;
+
+function Strip({ verdict, checking, onCheck }: { verdict: Verdict | 'loading' | { error: CallError }; checking: boolean; onCheck: () => void }) {
+  let tone: 'ok' | 'warn' | 'danger' | 'checking';
+  let text: string;
+  let reason: ReactNode;
+  let action: ReactNode = null;
+  const check = (label: string) => (
+    <button type="button" className={cn(primary, 'cursor-pointer border-0')} onClick={onCheck} disabled={checking}>
+      <RotateCw aria-hidden size={15} className={checking ? 'animate-spin' : ''} />
+      {checking ? 'Checking…' : label}
+    </button>
+  );
+  if (verdict === 'loading') {
+    tone = 'checking';
+    text = 'Checking…';
+    reason = 'Asking AltMount, your Usenet provider, each indexer and TMDB.';
+  } else if ('error' in verdict) {
+    if (verdict.error.message === SETUP_REQUIRED) {
+      tone = 'warn';
+      text = 'Codename: Kaiju is not set up yet.';
+      reason = 'Three short steps: create a login, connect, then install.';
+      action = <Link to="/setup/login" className={primary}>Start setup</Link>;
+    } else if (verdict.error.signedOut) {
+      tone = 'warn';
+      text = 'Sign in to see Status.';
+      reason = 'Status shows Codename: Kaiju\'s connections and plays to its login only.';
+    } else {
+      tone = 'danger';
+      text = 'Status could not be loaded.';
+      reason = verdict.error.message;
+      action = check('Try again');
+    }
+  } else {
+    tone = verdict.level;
+    text = verdict.text;
+    reason = verdict.reason;
+    const a = verdict.action;
+    if (a && 'to' in a) action = <Link to={a.to} className={primary}>{a.label}</Link>;
+    else if (a) action = check(a.label);
+  }
+  const Icon = { ok: CircleCheck, warn: CircleAlert, danger: CircleX, checking: LoaderCircle }[tone];
+  const box = { ok: 'border-l-ok bg-ok-soft', warn: 'border-l-warn bg-warn-soft', danger: 'border-l-danger bg-danger-soft', checking: 'border-l-border-strong bg-raised' }[tone];
+  const fg = { ok: 'text-ok', warn: 'text-warn', danger: 'text-danger', checking: 'text-text-muted' }[tone];
+  const said = { ok: 'All good', warn: 'Needs a look', danger: 'Not working', checking: 'Checking' }[tone];
+  return (
+    <section aria-label="Verdict" aria-busy={tone === 'checking'} className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-l-4 border-border py-2.5 pr-3 pl-4', box)}>
+      <Icon aria-hidden size={20} strokeWidth={2.5} className={cn('shrink-0 self-start mt-0.5 sm:self-center sm:mt-0', fg, tone === 'checking' && 'animate-spin')} />
+      <div role="status" aria-live="polite" className="flex min-w-0 flex-[1_1_220px] flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <p className="font-display m-0 text-[17px] leading-6 font-bold">
+          <span className="sr-only">{said}: </span>
+          {text}
+        </p>
+        {reason && <span className="min-w-0 text-[13px] text-text-muted">{reason}</span>}
+      </div>
+      {action && <div className="ml-auto flex gap-2">{action}</div>}
+    </section>
+  );
+}
+
+function Two({ top, sub, tone }: { top: ReactNode; sub?: ReactNode; tone?: StateTone }) {
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      {tone ? <StateLine tone={tone}>{top}</StateLine> : <span className="font-semibold">{top}</span>}
+      {sub && <span className="text-[13px] text-text-muted [overflow-wrap:anywhere]">{sub}</span>}
+    </span>
+  );
+}
+
+const NAMES = ['AltMount', 'Usenet provider', 'Indexers', 'Title lookups'];
+
+function Connections({ data, now, checking, onCheck }: { data: StatusData | null; now: number; checking: boolean; onCheck: () => void }) {
+  const c = data?.connections;
+  const rows: { name: string; tone: StateTone; state: string; detail?: string; to?: { label: string; path: string }; }[] = c
+    ? [
+        { name: 'AltMount', ...c.altmount },
+        { name: 'Usenet provider', ...c.provider, to: c.provider.tone === 'ok' ? undefined : { label: c.provider.tone === 'off' ? 'Add provider' : 'Fix provider', path: '/usenet' } },
+        { name: 'Indexers', ...c.indexers, to: c.indexers.tone === 'ok' ? undefined : { label: c.indexers.tone === 'off' ? 'Add an indexer' : 'Open indexers', path: '/indexers' } },
+        {
+          name: 'Title lookups', ...c.lookups,
+          to: c.lookups.tmdb === 'off' ? { label: 'Add TMDB key', path: '/indexers' }
+            : c.lookups.tmdb === 'danger' ? { label: 'Update TMDB key', path: '/indexers' }
+            : c.lookups.tvdb === 'off' ? { label: 'Set up TVDB', path: '/indexers' }
+            : c.lookups.tvdb === 'danger' ? { label: 'Update TVDB key', path: '/indexers' }
+            : undefined,
+        },
+      ]
+    : NAMES.map((name) => ({ name, tone: 'checking' as const, state: 'Checking…' }));
+  return (
+    <Block
+      title="Connections"
+      note={
+        c && (
+          <span className="inline-flex flex-wrap items-baseline gap-x-3">
+            <span>{checking ? 'Checking…' : `Checked ${ago(c.checkedAt, now)}`}</span>
+            <button type="button" data-search-target="check-connections" className={cn(quiet, 'text-[13px]')} onClick={onCheck} disabled={checking}>
+              Check again
+            </button>
+          </span>
+        )
+      }
+      className="xl:col-start-1 xl:row-start-1"
+    >
+      <ul className={list} aria-busy={!c}>
+        {rows.map((r) => (
+          <li key={r.name} className={mainRow}>
+            <span className="font-semibold">{r.name}</span>
+            <Two tone={r.tone} top={r.state} sub={r.detail} />
+            <span className="sm:justify-self-end">
+              {r.to && (
+                <Link to={r.to.path} className={quiet} aria-label={`${r.to.label}, ${r.name}`}>
+                  {r.to.label}
+                </Link>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Block>
+  );
+}
+
+function playDetail(p: PlayRecord): string {
+  if (p.result === 'failed') return p.reason || 'No Source in the list could play';
+  // The title is the release name when Codename: Kaiju did not know the title's own name: then only where it came from.
+  const what = p.release && p.release !== p.title ? p.release : '';
+  const from = [what, p.indexer ? `${what ? 'from' : 'From'} ${p.indexer}` : ''].filter(Boolean).join(' ') || 'Played';
+  return p.failedSources ? `${from}, after ${p.failedSources} Source${p.failedSources === 1 ? '' : 's'} failed` : from;
+}
+
+function RecentPlays({ data, now }: { data: StatusData | null; now: number }) {
+  const plays = data?.plays;
+  const failed = plays?.filter((p) => p.result === 'failed').length ?? 0;
+  return (
+    <Block title="Recent plays" note={plays?.length ? `Newest first${failed ? `, ${failed} did not play` : ''}` : undefined} className="xl:col-start-1 xl:row-start-2">
+      {!plays ? (
+        <p className={cn(row, 'm-0 flex items-center')} aria-busy>
+          <StateLine tone="checking">Loading plays…</StateLine>
+        </p>
+      ) : plays.length === 0 ? (
+        <p className={cn(row, 'm-0 flex items-center text-text-muted')}>Nothing played yet. Choose Pulse Hunt in your player to play a title.</p>
+      ) : (
+        <ol className={list}>
+          {plays.map((p) => (
+            <li key={p.at + p.title} className={cn(mainRow, p.result === 'failed' && 'bg-danger-soft')}>
+              <span className="text-[13px] leading-5 text-text-muted tabular-nums">{when(p.at, now)}</span>
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="[overflow-wrap:anywhere]">
+                  <span className="font-semibold">{p.title}</span>
+                  {p.by === 'try-it' && <span className="text-[13px] whitespace-nowrap text-text-muted"> · Try it</span>}
+                </span>
+                <span className={cn('text-[13px] [overflow-wrap:anywhere]', p.result === 'failed' ? 'text-danger' : 'text-text-muted')}>{playDetail(p)}</span>
+              </span>
+              <span className="sm:justify-self-end">
+                {p.result === 'played' ? (
+                  <StateLine tone="ok">Played in {seconds(p.seconds ?? 0)}</StateLine>
+                ) : (
+                  <StateLine tone="danger">Did not play</StateLine>
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Block>
+  );
+}
+
+function Today({ data }: { data: StatusData | null }) {
+  const t = data?.today;
+  const items = t
+    ? [
+        { k: 'Plays', note: 'Started from a player or Try it', v: String(t.plays) },
+        { k: 'Did not play', note: t.failed ? 'See Recent plays for why' : 'None today', v: String(t.failed) },
+        { k: 'Title to video', note: 'Median of today\'s plays', v: t.medianSeconds === null ? '–' : seconds(t.medianSeconds) },
+      ]
+    : null;
+  return (
+    <Block title="Today" note={t ? 'Since midnight' : undefined} className="xl:col-start-2 xl:row-start-1">
+      {!items ? (
+        <p className={cn(row, 'm-0 flex items-center')} aria-busy>
+          <StateLine tone="checking">Loading…</StateLine>
+        </p>
+      ) : (
+        <dl className="m-0">
+          {items.map((x) => (
+            <div key={x.k} className={railRow}>
+              <dt className="flex min-w-0 flex-col gap-0.5">
+                <span className="font-semibold">{x.k}</span>
+                <span className="text-[13px] text-text-muted">{x.note}</span>
+              </dt>
+              <dd className="font-display m-0 text-[20px] leading-6 font-bold tabular-nums">{x.v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Block>
+  );
+}
+
+function ThisApp({ version }: { version: string | null }) {
+  const [clear, setClear] = useState<{ phase: 'idle' } | { phase: 'busy' } | { phase: 'done'; ok: boolean; text: string }>({ phase: 'idle' });
+  const run = async () => {
+    setClear({ phase: 'busy' });
+    try {
+      const r = await clearCache();
+      setClear({ phase: 'done', ok: true, text: r.message });
+    } catch (e) {
+      setClear({ phase: 'done', ok: false, text: `Not cleared. ${(e as Error).message}.` });
+    }
+  };
+  return (
+    <Block title="Codename: Kaiju" className="xl:col-start-2 xl:row-start-2">
+      <ul className={list}>
+        <li className={railRow}>
+          <Two top={<>Version <span className="tabular-nums">{version ?? '…'}</span></>} />
+        </li>
+        <li className={railRow}>
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="font-semibold">Cache</span>
+            <span role="status" aria-live="polite" className="text-[13px] text-text-muted">
+              {clear.phase === 'busy' ? (
+                <StateLine tone="checking" className="text-[13px]">Clearing…</StateLine>
+              ) : clear.phase === 'done' ? (
+                <StateLine tone={clear.ok ? 'ok' : 'danger'} className="text-[13px]">{clear.text}</StateLine>
+              ) : (
+                'Saved searches and Source memory. Settings stay.'
+              )}
+            </span>
+          </span>
+          <button type="button" data-search-target="clear-cache" className={quiet} onClick={run} disabled={clear.phase === 'busy'}>
+            Clear cache
+          </button>
+        </li>
+      </ul>
+    </Block>
+  );
+}
+
+export function StatusPage() {
+  const { status } = useAuth();
+  const [load, setLoad] = useState<Load>({ phase: 'loading' });
+  const [checking, setChecking] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  const fetchStatus = useCallback(async (fresh: boolean) => {
+    try {
+      const data = await getStatus(fresh);
+      setLoad({ phase: 'ready', data });
+    } catch (e) {
+      setLoad({ phase: 'failed', error: e instanceof CallError ? e : new CallError(String(e)) });
+    }
+    setNow(Date.now());
+  }, []);
+
+  useEffect(() => {
+    if (status === 'login_required' || status === 'setup_required') {
+      setLoad({ phase: 'failed', error: new CallError(status === 'setup_required' ? SETUP_REQUIRED : 'Not signed in', true) });
+      return;
+    }
+    if (status !== 'authenticated') return;
+    void fetchStatus(false);
+    const tick = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(tick);
+  }, [fetchStatus, status]);
+
+  const recheck = async () => {
+    setChecking(true);
+    await fetchStatus(true);
+    setChecking(false);
+  };
+
+  const data = load.phase === 'ready' ? load.data : null;
+  const verdict = load.phase === 'ready' ? load.data.verdict : load.phase === 'failed' ? { error: load.error } : 'loading';
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHead title="Status" sub="Whether everything plays, at a glance." />
+      <Strip verdict={verdict} checking={checking} onCheck={recheck} />
+      {status === 'authenticated' && <TvLinkWarning />}
+      {load.phase === 'failed' && load.error.signedOut && status !== 'setup_required' && (
+        <Block title="Sign in" note="The login made when Codename: Kaiju was set up" className="max-w-[640px]">
+          <SignInForm />
+        </Block>
+      )}
+      {load.phase !== 'failed' && (
+        <div className="grid grid-cols-1 gap-y-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:grid-rows-[auto_auto] xl:gap-x-10">
+          <Connections data={data} now={now} checking={checking} onCheck={recheck} />
+          <RecentPlays data={data} now={now} />
+          <Today data={data} />
+          <ThisApp version={data?.version ?? null} />
+        </div>
+      )}
+    </div>
+  );
+}

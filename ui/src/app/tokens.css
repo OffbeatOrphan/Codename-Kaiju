@@ -1,0 +1,72 @@
+/* Codename: Kaiju's role tokens. The one file in the app that holds raw colours:
+   components use only these roles, through the Tailwind names app.css maps them to (`bg-surface`, `text-text-muted`…),
+   and `ui/scripts/check-colours.mjs` refuses a palette class or a raw colour anywhere else.
+   The colours are cyan on blue-grey: Radix Colors steps where one is named beside the value, the rest picked to
+   match, with the contrast measured.
+   Light is the default; dark is its own block, rebuilt from the dark scales, not inverted, and follows the system.
+   A third theme later is one more block. */
+
+:root {
+  --bg: #f9f9fb;            /* slate-2 */
+  --surface: #fcfcfd;       /* slate-1 */
+  --raised: #f0f0f3;        /* slate-3 */
+  --sunken: #e8e8ec;        /* slate-4 */
+  --text: #1c2024;          /* slate-12 */
+  --text-muted: #60646c;    /* slate-11, 5.8:1 on surface */
+  --border: #d9d9e0;        /* slate-6, decorative dividers */
+  --border-strong: #8b8d98; /* slate-9, 3.2:1: control borders */
+  --accent: #00a2c7;        /* cyan-9 */
+  --accent-soft: #def7f9;   /* cyan-3 */
+  --accent-text: #0d7490;   /* cyan-11 darkened, 5.2:1 */
+  --on-accent: #1c2024;     /* ink on cyan, 5.5:1 */
+  --ok: #1f7a3a;            /* leaf green, well away from the cyan, 4.8:1 on its soft */
+  --ok-soft: #e8f5ec;       /* the softs are faint tints over the surface */
+  --warn: #7c6500;          /* pure yellow darkened, no orange, 5.1:1 on its soft */
+  --warn-soft: #fbf5d6;
+  --danger: #c4234d;        /* rose-leaning red, 4.9:1 on its soft */
+  --danger-soft: #fdebef;
+  --focus: #0d7490;
+  --pop-shadow: 0 12px 32px rgb(0 0 0 / 0.2);
+  --scrim: rgb(16 18 17 / 0.45); /* behind a dialog */
+  --radius: 10px;
+  --radius-sm: 6px;
+  /* The neutral player mock: plain greys, no Codename: Kaiju colour, so only the words are judged. */
+  --mock-bg: #e8e8e8;
+  --mock-row: #f5f5f5;
+  --mock-text: #202020;
+  --mock-muted: #555555;     /* 6.9:1 on the row */
+  --mock-line: #cfcfcf;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0e11;            /* near-black, a little bluer than slate-1 dark */
+    --surface: #141619;
+    --raised: #1d2024;
+    --sunken: #24272b;
+    --text: #edeef0;          /* slate-12 dark */
+    --text-muted: #b0b4ba;    /* slate-11 dark, 8.7:1 on surface */
+    --border: #2a2e33;
+    --border-strong: #6b717b; /* 3.7:1: control borders */
+    --accent: #00a2c7;        /* cyan-9 */
+    --accent-soft: #082c36;   /* cyan-3 dark */
+    --accent-text: #4ccce6;   /* cyan-11 dark, 9.6:1 */
+    --on-accent: #0c0e11;     /* ink on cyan, 6.4:1 */
+    --ok: #6fd38a;            /* 8.3:1 on its soft */
+    --ok-soft: #1c2723;
+    --warn: #f2dd5c;          /* 10.8:1 on its soft */
+    --warn-soft: #28281f;
+    --danger: #ff8fa3;        /* 7.2:1 on its soft */
+    --danger-soft: #292125;
+    --focus: #4ccce6;
+    --pop-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+    --scrim: rgb(0 0 0 / 0.6);
+    --mock-bg: #1c1c1c;
+    --mock-row: #262626;
+    --mock-text: #ededed;
+    --mock-muted: #b0b0b0;   /* 7.4:1 on the row */
+    --mock-line: #3a3a3a;
+    color-scheme: dark;
+  }
+}

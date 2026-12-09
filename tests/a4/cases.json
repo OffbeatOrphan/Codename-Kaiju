@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "project": "Codename: Kaiju",
+  "stage": "A4",
+  "isolation_gate": "A4-ISO-000",
+  "cases": [
+    {
+      "id": "A4-ISO-000",
+      "goal": "denied external TCP/DNS with loopback mocks reachable",
+      "stub": "sandbox",
+      "assertion": "no app process launched on isolation failure",
+      "requires": [],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-HTTP-001",
+      "goal": "API JWT required and manifest-key routes scoped correctly",
+      "stub": "jwt-auth",
+      "assertion": "401/404 boundaries; no secret echo",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-SDK-002",
+      "goal": "Stremio 1.6.10 getRouter dynamic route/mount behavior",
+      "stub": "stremio-sdk",
+      "assertion": "both prefixes, resource extra, manifest, CORS",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-AUTOSAVE-004",
+      "goal": "independent debounced saves under reordered completions",
+      "stub": "settings-store",
+      "assertion": "memory/disk final identity, 400/413/500 handling",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-PROVIDER-005",
+      "goal": "provider CRUD/reorder source-to-server consistency",
+      "stub": "nntp-provider-mock",
+      "assertion": "failed reorder vs optimistic state, no live NNTP",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-NNTP-007",
+      "goal": "Smart and Fixed fake article verification parity",
+      "stub": "nntp-tcp-mock",
+      "assertion": "pool/backup, missing article and errors",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-ARCHIVE-008",
+      "goal": "synthetic NZB and archive/header parse",
+      "stub": "synthetic-nzb",
+      "assertion": "bad yEnc/header and cancellation paths",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-RANGE-009",
+      "goal": "HTTP Range and seeking with fake WebDAV",
+      "stub": "webdav-range",
+      "assertion": "200/206/416 Content-Range and abort semantics",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-RECOVERY-010",
+      "goal": "ready/dead/pending cache and NzbDAV fallback",
+      "stub": "nzbdav-fallback",
+      "assertion": "timeout/cache correctness and durable JSON diffs",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    },
+    {
+      "id": "A4-PROXY-011",
+      "goal": "dynamic proxy status URL fail-closed",
+      "stub": "proxy-mock",
+      "assertion": "no external destination reached",
+      "requires": [
+        "A4-ISO-000"
+      ],
+      "data_policy": "synthetic-only"
+    }
+  ]
+}

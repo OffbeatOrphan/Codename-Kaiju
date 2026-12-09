@@ -1,0 +1,185 @@
+// Install: only the manifest link, built from the configured base URL or the address other
+// devices on the network reach this machine at (on an installed computer, the address the Installer's helper found),
+// never localhost, with the address it used said in words. It is also
+// setup's last screen; while setup can't play yet it is locked with the reason, as Try it and install is. When it can't
+// tell the machine's address (opened at localhost in a container, no BASE_URL), it asks for it:
+// prefilled from what the browser shows, tested and saved as the base URL, then the link shows.
+import { useEffect, useRef, useState } from 'react';
+import { Block, MainAndRail, PageHead, box } from '@/components/layout';
+import { Button, FormFooter, StateLine, TextField, type SaveResult } from '@/components/form';
+import { useAuth } from '@/auth/auth';
+import { SignInForm } from '@/auth/SignIn';
+import { api } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { useSetupState } from '@/setup/useSetupState';
+import { lockReason } from '@/setup/lock';
+import { Locked } from '@/setup/TryIt';
+import { AddressWarning } from './AddressWarning';
+
+type From = 'base-url' | 'saved' | 'helper' | 'browser' | 'lan';
+/** `tvAddress`: the TV still uses another address (the address warning). */
+type Link = { url: string; address: string; from: From; tvAddress?: string } | { url: null; why: string; askAddress?: boolean };
+
+const FROM: Record<From, string> = {
+  'base-url': 'Built from BASE_URL',
+  saved: 'Built from the address you saved',
+  helper: "Built from this computer's address on your network, which Codename: Kaiju's helper found",
+  browser: 'Built from the address you opened Codename: Kaiju at',
+  lan: "Built from this machine's network address",
+};
+
+/** "This machine's address": typed (prefilled from the browser's address bar), tested by Codename: Kaiju, then saved. */
+function AddressForm({ why, onSaved, initial }: { why?: string; onSaved: () => void; initial?: string }) {
+  const [address, setAddress] = useState(initial ?? window.location.origin);
+  const [result, setResult] = useState<SaveResult>({ phase: 'idle' });
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResult({ phase: 'busy' });
+    const r = await api<{ ok?: boolean; message?: string; error?: string }>('/api/install/address', { method: 'POST', body: { address } });
+    if (r.status === 200 && r.body.ok) return onSaved();
+    setResult({ phase: 'done', ok: false, text: r.body.message ?? r.body.error ?? `Codename: Kaiju answered ${r.status}.` });
+  };
+  return (
+    <form noValidate onSubmit={save} data-search-target="install-address" className="flex flex-col gap-4 p-4">
+      {why && <StateLine tone="warn">{why}</StateLine>}
+      <TextField
+        label="This machine's address"
+        inputMode="url"
+        autoComplete="off"
+        wrapClass="max-w-[420px]"
+        hint="The address other devices on your network open Codename: Kaiju at, with its port"
+        value={address}
+        onChange={(e) => setAddress(e.target.value)}
+      />
+      <FormFooter result={result}>
+        <Button kind="primary" type="submit" disabled={result.phase === 'busy'}>
+          Test and save
+        </Button>
+      </FormFooter>
+    </form>
+  );
+}
+
+function ManifestLink({ link, onAddressSaved }: { link: Link; onAddressSaved: () => void }) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [changing, setChanging] = useState(false);
+  if (link.url === null) {
+    if (link.askAddress) return <AddressForm why={link.why} onSaved={onAddressSaved} />;
+    return <div className="px-4 py-3"><StateLine tone="warn">{link.why}</StateLine></div>;
+  }
+  if (changing) return <AddressForm initial={link.address} onSaved={() => { setChanging(false); onAddressSaved(); }} />;
+  const url = link.url;
+  const copy = async () => {
+    try {
+      // The clipboard API needs a secure page; a LAN address over http is not one, so select the text and copy it.
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(url);
+      else {
+        input.current?.select();
+        if (!document.execCommand('copy')) throw new Error('no copy');
+      }
+      setCopied('Copied.');
+    } catch {
+      input.current?.select();
+      setCopied('Selected: press Ctrl+C to copy it.');
+    }
+  };
+  return (
+    <>
+      <div className="flex flex-col gap-3 px-4 py-3">
+        {link.tvAddress && <AddressWarning tvAddress={link.tvAddress} />}
+        <label htmlFor="manifest-link" className="sr-only">
+          Manifest link
+        </label>
+        {/* The whole link, wrapped: a read-only box that grows to fit it, so it can be read before it is copied. */}
+        <textarea
+          id="manifest-link"
+          data-search-target="manifest-link"
+          ref={input}
+          readOnly
+          rows={1}
+          value={url}
+          spellCheck={false}
+          onFocus={(e) => e.currentTarget.select()}
+          aria-describedby="manifest-from"
+          className="field-sizing-content min-h-9 w-full min-w-0 resize-none rounded-sm border border-border-strong bg-surface px-3 py-2 font-mono text-[13px] leading-5 break-all text-text"
+        />
+        <p id="manifest-from" className="m-0 text-[13px] text-text-muted [overflow-wrap:anywhere]">
+          {FROM[link.from]}, {link.address}. Other devices on your network open Codename: Kaiju at this address.
+          {link.from === 'saved' && (
+            <>
+              {' '}
+              <Button kind="quiet" className="text-[13px]" onClick={() => setChanging(true)}>
+                Change it
+              </Button>
+            </>
+          )}
+        </p>
+        <p className="m-0">In Stremio, paste the link into the add-on search box, then press Install.</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border bg-raised px-4 py-2.5">
+        <Button kind="primary" onClick={copy}>
+          Copy link
+        </Button>
+        <p role="status" aria-live="polite" className="m-0 min-w-0 text-[14px]">
+          {copied && <StateLine tone="ok">{copied}</StateLine>}
+        </p>
+      </div>
+    </>
+  );
+}
+
+export function InstallPage() {
+  const { status } = useAuth();
+  const { state, error } = useSetupState();
+  const [link, setLink] = useState<Link | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const unlocked = !!state?.installUnlocked;
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    if (!unlocked) return;
+    void api<Link & { message?: string }>('/api/install/link').then((r) => {
+      if (r.status === 200) setLink(r.body);
+      else if (r.status !== 401) setLinkError(r.body?.message ?? `Codename: Kaiju answered ${r.status}. Reload this page.`);
+    });
+  }, [unlocked, asked]);
+
+  const reason = state && lockReason(state);
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHead title="Install" sub="Add Codename: Kaiju to your player." />
+      <MainAndRail
+        main={
+          status === 'setup_required' ? (
+            <Locked reason="Create your login first" to="/setup/login" toLabel="Go to Create login">
+              <p className="m-0 text-text-muted">Codename: Kaiju has no login yet. Setup makes it first, then connects what Codename: Kaiju needs to play.</p>
+            </Locked>
+          ) : status === 'login_required' ? (
+            <section aria-label="Sign in" className={cn(box, 'overflow-hidden')}>
+              <p className="m-0 px-4 pt-4">Sign in with Codename: Kaiju's login to see its manifest link.</p>
+              <SignInForm />
+            </section>
+          ) : status === 'unreachable' ? (
+            <StateLine tone="danger">Codename: Kaiju didn't answer. Check it is running, then reload this page.</StateLine>
+          ) : error || linkError ? (
+            <StateLine tone="danger">{error ?? linkError}</StateLine>
+          ) : !state ? null : reason ? (
+            <Locked reason={reason}>
+              <p className="m-0 text-text-muted">The manifest link appears once Codename: Kaiju can play: when the Usenet provider, the TMDB key and an indexer have passed.</p>
+            </Locked>
+          ) : (
+            <Block title="Manifest link" note="For every player on your network">
+              {link ? (
+                <ManifestLink link={link} onAddressSaved={() => setAsked((n) => n + 1)} />
+              ) : (
+                <p role="status" className="m-0 px-4 py-3 text-text-muted">
+                  Making the link…
+                </p>
+              )}
+            </Block>
+          )
+        }
+      />
+    </div>
+  );
+}

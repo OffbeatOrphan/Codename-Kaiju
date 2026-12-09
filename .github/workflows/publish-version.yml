@@ -1,0 +1,74 @@
+# Publish a Version. Only the owner publishes a
+# Version: this runs on the owner's Version tag and on the owner's publish of its draft
+# Release, never by hand, and refuses anyone else. It only checks out, builds, pushes and calls
+# release/publishversion.py, which does the rest and is tested with a fake GitHub (npm run check:release).
+name: Publish a Version
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-test.[0-9]+']  # a Version's tag, a Test Version's
+  release:
+    types: [published]
+
+permissions:
+  contents: write  # the draft Release
+  packages: write  # the image in ghcr.io/offbeatorphan/codename-kaiju
+
+concurrency:
+  group: publish-a-version-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    name: Build the Version's image once and make its draft Release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refuse a tag that must not make a Version, or say what to build
+        id: version
+        run: python3 release/publishversion.py tag
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build the image once, for linux/amd64, and push it under its candidate tag
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: VERSION=${{ steps.version.outputs.number }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.number }}
+          tags: ${{ steps.version.outputs.candidate }}
+          provenance: false
+          push: true
+      - name: Make the draft Release (the Version file, the compose file, the Installer's and the rescue program, the written notes)
+        run: python3 release/publishversion.py draft
+
+  publish:
+    name: Tag the published Version's image with its number
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Add the Version's number as a tag to the image its Release names (nothing is built)
+        run: python3 release/publishversion.py publish

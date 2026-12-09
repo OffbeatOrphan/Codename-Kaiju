@@ -1,0 +1,58 @@
+# Developing Codename: Kaiju
+
+How Codename: Kaiju is built and tested, and the settings only development uses (the dev switch and the tuning numbers). Using Codename: Kaiju is the [README](README.md)'s part.
+
+## Building it
+
+Use an isolated development environment with the Node.js version the [Dockerfile](Dockerfile) builds on, from the committed lockfiles.
+
+```sh
+npm ci
+npm run build
+cd ui
+npm ci
+npm run build
+```
+
+## Testing it
+
+```sh
+npm run check              # what CI runs: build, the upstream guard, unit tests, typecheck of the tests, the Installer
+npm run test:unit
+npm run test:integration   # commit first: it rebuilds dist/ from committed code
+npm run test:a4            # the built app in a sealed network namespace, on synthetic data only, and its cache across a restart
+npm run check:release      # the Installer and what publishes a Version: compile, lint, tests
+```
+
+Use fabricated credentials and synthetic fixtures for testing.
+
+## The dev switch
+
+One setting, `devDiagnostics` in `config/config.json`, turns on what only development needs:
+
+- the extra log lines and fields: with it on, every step line ends with `dev: true`, so a log made without it is never read as complete;
+- the tuning numbers below.
+
+It is off by default, so it is off in a Version. It has no switch in the settings app; set it in `config.json`:
+
+```json
+{ "devDiagnostics": true }
+```
+
+## The tuning numbers
+
+The tuning numbers are env-only values that change how Codename: Kaiju plays. They live in one list, [src/config/tuning.ts](src/config/tuning.ts), and work only with the dev switch on: with it off each gives its default, and one startup line names those that were set and ignored (`Tuning numbers set but ignored, since the dev switch is off: …`). With it on the startup line names those in use. They are left out of `.env.example`, since a user who set one would change how Codename: Kaiju plays.
+
+| Env | What it sets | Default |
+|---|---|---|
+| `PLAY_MOVIES_TIMEOUT` | How long the Play entry waits for the Backend to prepare a film's Source, in seconds (0 to 90; 0 waits without a limit) | 30 |
+| `PLAY_TV_TIMEOUT` | The same for an episode | 15 |
+| `PLAY_SEASON_PACK_TIMEOUT` | The same for an episode in a season pack | 30 |
+| `PLAY_CANDIDATE_COUNT` | The Sources the Play-time check checks at once, from the top of the list down (1 to 10) | 3 |
+| `PLAY_WHEN_TO_RESOLVE` | When the Play entry begins: `on-results` (the Head start: as soon as a player asks for the list) or `on-tile-selection` (on a press of the Play entry). It overrides the Playback page's Head start setting; with the dev switch off that setting applies | the saved setting, else `on-results` |
+| `ALTMOUNT_PREPARE_TIMEOUT` | The AltMount prepare cap: how long AltMount may take to prepare a Source, in seconds (at least 1) | 300 |
+| `PLAY_FIRST_SOURCE_SWITCH_MS` | The switch to the next Source: a clicked list entry still loading after this long gets the next Source prepared beside it, and whichever is ready first plays, in milliseconds (0 turns it off) | 25000 |
+| `PLAY_STREAM_MAX_RECONNECTS` | The reconnect limit of a play: how many reconnects in a row with no film between them Codename: Kaiju makes to the Backend before it gives up a stream (one after film came through does not count; `STREAM_MAX_RECONNECTS` works too) | 30 |
+| `PLAY_MAX_SELF_REDIRECTS` | The self-redirect limit of a play: how often Codename: Kaiju answers a waiting player with a redirect to itself before it stops redirecting | 500 |
+
+The settings env can set for a user are not tuning numbers and work with the dev switch off: the indexers' search timeout (`SEARCH_TIMEOUT`), the proxy (`PROXY_MODE`, `PROXY_URL`), the health-check provider (`HEALTH_CHECK_NNTP_*`), AltMount's address (`ALTMOUNT_URL`, `ALTMOUNT_API_KEY`, `ALTMOUNT_CATEGORY`) and the User-Agent override (`CODENAME_KAIJU_USER_AGENT`). They are in [.env.example](.env.example).

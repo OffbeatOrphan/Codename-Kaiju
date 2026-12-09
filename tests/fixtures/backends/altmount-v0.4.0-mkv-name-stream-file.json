@@ -1,0 +1,25 @@
+{
+  "_source": "Real AltMount v0.4.0 (port 8087), captured 2026-11-10 from the Oppenheimer FLUX NZB whose release name ends in .mkv (NZB from the 2026-11-10 recording, uploaded the way Codename: Kaiju does: POST /api/nzb/streams, category codename-kaiju). Host and download_key replaced. Note: the copy already held this item from an earlier run, so the streams reply is the reused one (_cached true, completed); a first import was not captured. GET /api/files/stream with the file inside the folder (folder path + / + file name).",
+  "request": {
+    "method": "GET",
+    "path": "/api/files/stream",
+    "query": {
+      "path": "/complete/codename-kaiju/Oppenheimer.2023.2160p.MA.WEB-DL.DTS-HD.MA.5.1.DV.H.265-FLUX.mkv/Oppenheimer.2023.2160p.MA.WEB-DL.DTS-HD.MA.5.1.DV.H.265-FLUX.mkv",
+      "download_key": "REDACTED"
+    },
+    "headers": {
+      "Range": "bytes=0-0"
+    }
+  },
+  "reply": {
+    "status": 206,
+    "headers": {
+      "Accept-Ranges": "bytes",
+      "Content-Disposition": "inline; filename=\"Oppenheimer.2023.2160p.MA.WEB-DL.DTS-HD.MA.5.1.DV.H.265-FLUX.mkv\"",
+      "Content-Length": "1",
+      "Content-Range": "bytes 0-0/38443164538",
+      "Content-Type": "video/x-matroska"
+    },
+    "first_byte_hex": "1a"
+  }
+}

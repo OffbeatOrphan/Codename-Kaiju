@@ -1,0 +1,17 @@
+# An allow-list: the image is built from the source, the settings app, the package files and the start-up script,
+# and nothing else. A new file stays out of the image until it is named here (and in the Dockerfile's COPY lines).
+# A test holds this list in line with the files the image is built from.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+!ui/
+!scripts/docker-entrypoint.sh
+
+# A local build's leftovers inside the allowed folders
+**/node_modules
+**/dist
+**/*.log
+**/.env
+**/.env.*

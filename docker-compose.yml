@@ -1,0 +1,56 @@
+# Codename: Kaiju with its built-in AltMount: `docker compose up -d`, then open http://<this machine>:1337.
+# Codename: Kaiju sets AltMount up by itself on first start (its user and key, its Stremio integration, your Usenet provider
+# once you enter it in Codename: Kaiju); you never open AltMount's own UI. AltMount is not published to your network: only
+# Codename: Kaiju reaches it, on this file's own network.
+# Settings live in ./config (Codename: Kaiju) and ./altmount (AltMount); keep both folders when you upgrade.
+# This is the development copy, built from this folder: project codename-kaiju-dev, image codename-kaiju:dev, so it is
+# never taken for the everyday Codename: Kaiju (project codename-kaiju), whose compose file comes with a Version.
+# A Version's compose file is made from this one, and its folder's .env (CODENAME_KAIJU_PORT, CODENAME_KAIJU_UID,
+# CODENAME_KAIJU_GID, written by the Installer) sets what this file leaves at today's values: port 1337, Codename:
+# Kaiju's user root, AltMount's user 1000.
+name: codename-kaiju-dev
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  codename-kaiju:
+    build: .
+    image: codename-kaiju:dev
+    # Codename: Kaiju's files belong to the folder's user too: an installed folder's .env sets them, root without one
+    user: "${CODENAME_KAIJU_UID:-0}:${CODENAME_KAIJU_GID:-0}"
+    ports: ["${CODENAME_KAIJU_PORT:-1337}:1337"]
+    volumes: ["./config:/app/config"]
+    environment:
+      PORT: "1337"
+      ALTMOUNT_BUILT_IN: "true"
+      ALTMOUNT_URL: http://altmount:8080
+    depends_on:
+      altmount: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *logging
+
+  # AltMount's official image, pinned by tag and fingerprint to the one Codename: Kaiju is tested with.
+  # dev: moving it is Codename: Kaiju's job: the same AltMount as the tests', and a Version's compose file copies it
+  # dev:. A line starting "# dev:" is left out of a Version's compose file.
+  altmount:
+    image: ghcr.io/kipsilabs/altmount:v0.4.0@sha256:2cf1660dcd19a453608a5111edb9dcbe3f7071c4f2d8b018bc3c685f9e89bcf3
+    # AltMount refuses to start without JWT_SECRET: one is made on first start and kept in ./altmount.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        f=/config/.codename-kaiju-jwt-secret;
+        [ -s "$$f" ] || (umask 077; head -c 48 /dev/urandom | base64 | tr -d '\n' > "$$f");
+        JWT_SECRET="$$(cat "$$f")"; export JWT_SECRET; exec /init
+    environment:
+      PORT: "8080"
+      # AltMount's files belong to the folder's user: an installed folder's .env sets them, 1000 without one
+      PUID: "${CODENAME_KAIJU_UID:-1000}"
+      PGID: "${CODENAME_KAIJU_GID:-1000}"
+      # AltMount v0.4.0 crashes on start without it (an insecure CORS setup); its value does not matter here.
+      COOKIE_DOMAIN: localhost
+    volumes: ["./altmount:/config"]
+    restart: unless-stopped
+    logging: *logging

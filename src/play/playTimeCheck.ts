@@ -1,0 +1,94 @@
+/**
+ * Play-time check.
+ *
+ * The health check runs when a Source is about to be played, never before the
+ * stream list is sent (the list-time Smart and Fixed checks were deleted):
+ * the list goes out at once, unchecked, with the Play entry on top.
+ * It is the Play entry's engine; a list entry is checked when it is clicked
+ * (`prepareStream`). Codename: Kaiju never hands the Backend an
+ * Unchecked Source: a Source this check did not find healthy is not handed over.
+ */
+
+import { config as globalConfig } from '../config/index.js';
+import { userAgent } from '../userAgent.js';
+import { performHealthCheck } from '../health/healthCheckPipeline.js';
+import { connectionPeak, type NntpConnectionPool } from '../health/nntpConnection.js';
+import type { HealthCheckResult } from '../health/types.js';
+import type { UsenetProvider } from '../types.js';
+import { logStep, devSwitchOn } from '../utils/stepTiming.js';
+import { sourceFailure } from '../backends/types.js';
+
+/** The health-check providers switched on: the only ones a Play-time check asks. */
+export function enabledHealthCheckProviders(): UsenetProvider[] {
+  return (globalConfig.healthChecks?.providers ?? []).filter(p => p.enabled);
+}
+
+/** The Source to check. */
+export interface SourceToCheck {
+  nzbUrl: string;
+  title?: string;
+  indexerName?: string;
+  /** Proxy exit IP hash from search time, checked when grabbing the NZB. */
+  searchExitIp?: string;
+  /** The episode selector AltMount is sent: the check samples the file it picks. */
+  episodePattern?: string;
+}
+
+/** True for a result the Backend may be handed (the statuses the health check calls healthy). */
+export function isHealthy(result: HealthCheckResult): boolean {
+  return result.status === 'verified' || result.status === 'verified_stored' || result.status === 'verified_archive';
+}
+
+/**
+ * Check one Source before it is played: the health check with the pass rule
+ * (archive inspection always on). No setting turns it off; with no
+ * enabled health-check provider nothing can be checked, so the answer is an
+ * error and the Source is not played.
+ * `pool`: share NNTP connections across the checks of one Play entry press. A check whose pool was stopped (its Walk
+ * ended, or its checks were stopped for an Unscramble retry) answered nothing: it writes no
+ * play_check line.
+ */
+export async function checkSource(source: SourceToCheck, pool?: NntpConnectionPool): Promise<HealthCheckResult> {
+  const t0 = Date.now();
+  const peak = connectionPeak();
+  const providers = enabledHealthCheckProviders();
+  let result: HealthCheckResult;
+  try {
+    result = providers.length === 0
+      ? { status: 'error', message: 'No health-check provider: a Source is checked before it is played', playable: false }
+      : await performHealthCheck(
+        source.nzbUrl, providers, userAgent(),
+        { archiveInspection: true, sampleCount: 3, episodePattern: source.episodePattern, releaseName: source.title },
+        pool, source.indexerName, source.searchExitIp,
+      );
+  } catch (err) {
+    peak.close();
+    throw err;
+  }
+  // With the dev switch on, the line names the video file inside the NZB (`video`, Search Flow's extra proof).
+  const video = devSwitchOn() && result.videoName ? { video: result.videoName } : {};
+  // With it on, the most health-check connections held at once while this check ran, every check's counted, and the cap
+  // (`conns`, `conns_cap`), so the log shows the largest per play.
+  const { peak: conns, cap: conns_cap } = peak.close();
+  const peaks = devSwitchOn() ? { conns, conns_cap } : {};
+  if (!pool?.stopped) logStep({ step: 'play_check', source: source.indexerName, title: source.title, ok: isHealthy(result), status: result.status, ...video, ...peaks, ms: Date.now() - t0 });
+  return result;
+}
+
+/**
+ * Check a Source the player clicked, right before it is handed to the Backend.
+ * Returns when it is healthy. Throws a Source failure (it is marked dead) when the
+ * check blocks it, and a plain error (not dead) when the check could not
+ * answer, for example the indexer or the news server did not.
+ */
+export async function requireHealthySource(source: SourceToCheck, logPrefix = ''): Promise<void> {
+  const result = await checkSource(source);
+  if (isHealthy(result)) {
+    console.log(`${logPrefix}✅ Play-time check: healthy (${result.message})`);
+    return;
+  }
+  console.log(`${logPrefix}❌ Play-time check: ${result.status} (${result.message}) — not handed to the Backend`);
+  // A pack blocked on its wanted episode is dead for that episode only.
+  if (result.status === 'blocked') throw sourceFailure(`Play-time check: ${result.message}`, false, result.episodeOnly === true);
+  throw new Error(`Play-time check could not check the Source: ${result.message}`);
+}

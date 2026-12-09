@@ -1,0 +1,15 @@
+{
+  "_source": "Real AltMount v0.4.0 POST /api/nzb/streams reply, captured 2026-11-09 (host and download_key replaced). Layout fixture for tests/unit/fake-backend-shape.test.ts.",
+  "reply": {
+    "streams": [
+      {
+        "url": "http://altmount:8080/api/files/stream?path=%2Fcomplete%2Fcodename-kaiju%2FInterstellar.2014.2160p.WEB-DL.DTS-HD.MA.5.1.DV.HEVC-NOSiViD.ordertest%2FInterstellar.2014.2160p.WEB-DL.DTS-HD.MA.5.1.DV.HEVC-NOSiViD.ordertest.mkv&download_key=REDACTED",
+        "title": "Interstellar.2014.2160p.WEB-DL.DTS-HD.MA.5.1.DV.HEVC-NOSiViD.ordertest.mkv",
+        "name": "Interstellar.2014.2160p.WEB-DL.DTS-HD.MA.5.1.DV.HEVC-NOSiViD.ordertest.mkv"
+      }
+    ],
+    "_queue_item_id": 22,
+    "_queue_status": "streamable",
+    "_cached": false
+  }
+}
