@@ -9,6 +9,6 @@
     "rootDir": ".",
     "types": ["node"]
   },
-  "include": ["src/**/*", "tests/unit/**/*.ts"],
+  "include": ["src/**/*", "tests/unit/**/*.ts", "tests/long/**/*.ts"],
   "exclude": ["node_modules", "dist", "ui"]
 }

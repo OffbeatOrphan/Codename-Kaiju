@@ -27,7 +27,8 @@ import { SEARCH_CACHE_TTL_SECONDS } from '../config/fixedValues.js';
 import { SEARCH_SWITCHES } from '../config/searchSwitches.js';
 import { clearRegenerationGroups, addToRegenerationGroup, clearTimeoutEntries, headStart, listAsked, isPlayEntryActive, clearResolvedSessions, offerBackups, clearBackupAsks, type RegenerationCandidate } from '../play/index.js';
 import { sessionKeyOf, type PlayContext } from '../play/playContext.js';
-import { resolveTitle, type ResolvedTitleInfo } from './titleResolver.js';
+import { resolveTitle, LOOKUP_LIMIT_MS, type ResolvedTitleInfo } from './titleResolver.js';
+import { within } from '../lookups/nameLookup.js';
 import { kaijuSearch, backupFields, type BackupFields, type SearchContext } from './searchOrchestrator.js';
 import { listRuleForTitle, titleFactsOf, type ListRule, type TitleFacts, type TitleRule } from './listRule.js';
 import { waysOf } from './kaijuSearch.js';
@@ -38,7 +39,7 @@ import { requestContext } from '../requestContext.js';
 import { parseAnimeId, resolveAnimeId } from '../anime/animeIdResolver.js';
 import { isDatabaseLoaded, lookupByImdbId } from '../anime/animeDatabase.js';
 import { animeNumbers } from '../anime/animeNumbering.js';
-import { resolveEpisodeCountFromTvdbId, resolveTmdbExternalIds } from '../idResolver.js';
+import { resolveEpisodeCountFromTvdbId, resolveTmdbExternalIds, resolveEpisodeRuntimeFromTmdb } from '../idResolver.js';
 
 // Create cache for search results
 // Use stdTTL: 0 (no expiry) and manage TTL per-entry via cache.set() so runtime changes take effect
@@ -336,8 +337,9 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
     // their places) and returned for the running Walk. The list's own candidates when the answer failed.
     const lateCandidates = (late: Promise<Releases | undefined>, rule: ListRule,
       regenerationGroupId: string | undefined, regenerationCandidates: RegenerationCandidate[] | undefined): Promise<RegenerationCandidate[]> =>
-      late.then(found => {
+      late.then(async found => {
         if (!found) return regenerationCandidates ?? [];
+        await rule.lookUp(found); // the late Sources' odd names
         const candidates = rule.candidates(found);
         if (regenerationGroupId) addToRegenerationGroup(regenerationGroupId, candidates);
         return candidates;
@@ -364,8 +366,10 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
       if (cached) {
         console.log(`💾 Cache hit for ${type} ${imdbId}`);
 
-        // The list's whole order again, with the current dead marks and settings, and streams built
+        // The list's whole order again, with the current dead marks and settings, and streams built; its odd names'
+        // answers are remembered, so the name lookup asks nothing again within the day
         const titleRule = ruleFor(cached.facts);
+        await titleRule.rule.lookUp(cached.found);
         const { streams, regenerationCandidates, regenerationGroupId } = listFrom(cached.found, titleRule);
 
         // The cache holds only the fast indexer's answer while a slower one is still out: its Sources join this
@@ -394,6 +398,11 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
     });
 
     const facts = titleFactsOf(titleInfo, searchCtx);
+    // An episode's own length on TMDB: asked now, while the search runs, and read once it has answered, waiting
+    // at most the title lookup's 2 s from now (the search nearly always takes longer). None: no length check.
+    const lengthAskedAt = Date.now();
+    const episodeLength = type === 'series' && season !== undefined && episode !== undefined
+      ? resolveEpisodeRuntimeFromTmdb(imdbId, season, episode).catch(() => undefined) : undefined;
     // A source of the title lookup that missed its limit is kept for the title's next request, a replay of this
     // episode too: once its facts are in, this list, asked without them, leaves the cache and is not
     // cached again (an empty one would stay 2.5 h).
@@ -421,11 +430,15 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
     const titleRule = ruleFor(facts);
     const { play, rule } = titleRule;
     const answer = await kaijuSearch(searchCtx, rule);
+    const length = episodeLength && await within(episodeLength, Math.max(0, LOOKUP_LIMIT_MS - (Date.now() - lengthAskedAt)), undefined);
+    if (length) { facts.tmdbLength = length; play.length = length; }
 
     // === STEP 3: WHAT THE LIST KEEPS, BUILT (no health check) ===
     console.log('');
     console.log('═══ Results Processing ' + '═'.repeat(40));
     console.log(`📊 Found ${answer.indexer.length} Release(s) on the indexers`);
+    // The name lookup: the list waits for its odd names' answers, the title's 2 s at most
+    await rule.lookUp(answer.indexer);
     const { streams, regenerationCandidates, regenerationGroupId } = listFrom(answer.indexer, titleRule);
     cacheList(answer.indexer);
 
@@ -433,8 +446,9 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
     // Their answer is every indexer's, kept for the title's next list request and joined to the list's Regeneration group.
     const askBackups = answer.askBackups;
     if (askBackups) {
-      offerBackups(play.sessionKey, () => askBackups().then(whole => {
+      offerBackups(play.sessionKey, () => askBackups().then(async whole => {
         cacheList(whole.indexer);
+        await rule.lookUp(whole.indexer);
         console.log(`🛟 Backup indexers' answer for ${type} ${imdbId}: ${whole.indexer.length} indexer Release(s), the list had ${answer.indexer.length}`);
         const candidates = rule.candidates(whole.indexer);
         if (regenerationGroupId) addToRegenerationGroup(regenerationGroupId, candidates, { backups: true });
@@ -489,7 +503,8 @@ export async function findSources(type: 'movie' | 'series', imdbId: string, mani
   const answer = first.late ? await first.late : first;
   // The backups were not needed: the showing's hunt asks them once every sure Source failed, as a Player's does.
   const askBackups = answer.askBackups;
-  if (askBackups) offerBackups(play.sessionKey, () => askBackups().then(whole => rule.candidates(whole.indexer)));
+  if (askBackups) offerBackups(play.sessionKey, () => askBackups().then(async whole => { await rule.lookUp(whole.indexer); return rule.candidates(whole.indexer); }));
+  await rule.lookUp(answer.indexer); // the name lookup, as a Player's list
   return { title: titleInfo.title, year: titleInfo.year, sources: rule.candidates(answer.indexer), play };
 }
 

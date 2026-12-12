@@ -21,10 +21,12 @@ const report = { id: 'INT-SEARCH-MEMORY-001', backend: 'altmount', stage, bounda
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 
-/** Run `fn` with the TMDB and TVDB keys set, as a usual setup has them: Frieren's other names come from both. */
-async function withKeys(w, fn) {
+/** Run `fn` with the TMDB and TVDB keys set, as a usual setup has them: Frieren's other names come from both. With
+ *  `{ tmdb: false }`, TVDB's key alone, a setup without TMDB: a foreign show is not known to be one there, so its other
+ *  names are not asked at once, and a remembered name is asked beside them, its finds sure by Search memory. */
+async function withKeys(w, fn, { tmdb = true } = {}) {
   const saved = w.configData.searchConfig;
-  w.configData.searchConfig = { ...saved, tmdbApiKey: w.tmdb.key, tvdbApiKey: w.tvdb.key };
+  w.configData.searchConfig = { ...saved, tmdbApiKey: tmdb ? w.tmdb.key : '', tvdbApiKey: w.tvdb.key };
   try { return await fn(); } finally { w.configData.searchConfig = saved; }
 }
 
@@ -165,8 +167,9 @@ const scenarios = [
     }),
   },
   {
-    // Every show, not only anime: Money Heist (tt6468322, with TVDB) plays from a release named by a TVDB alias the
-    // search does not ask by; its next episode is asked by that alias, and what it finds is sure by Search memory.
+    // Every show, not only anime: Money Heist (tt6468322, with TVDB; no TMDB key, so its other names are not asked at
+    // once) plays from a release named by a TVDB alias the search does not ask by; its next episode is asked by that
+    // alias, and what it finds is sure by Search memory.
     name: 'a show that is not anime is asked the remembered way too, and what it finds is sure',
     run: async w => withKeys(w, async () => {
       // The searcher asks by a name without its accents ("Papirovy dum"); found-by names it as TVDB writes it.
@@ -190,12 +193,13 @@ const scenarios = [
       assert.deepEqual(seen.ways[`memory:tvdb:season "${alias}"`], [[next.title, 'sure', 'search memory']], JSON.stringify(seen.ways));
       assertBytes(seen.answer.body, next.media, 'its find plays');
       return seen;
-    }),
+    }, { tmdb: false }),
   },
   {
     // A find of the remembered way is sure only when its name says no other season or episode, the remembered name
     // one of the title's names. Money Heist's alias query for episode 5 also brings back episode 3 (the bigger, listed
     // first): a maybe, which the Walk does not try before episode 5's Source, so nothing fails and the memory stays.
+    // (No TMDB key, as above.)
     name: 'what the remembered way finds is never sure when its name says another episode, and the Walk does not try it first',
     run: async w => withKeys(w, async () => {
       const wrong = heistSource(w, 3, 'CKSMH5W', 5), right = heistSource(w, 5, 'CKSMH5', 2);
@@ -208,7 +212,7 @@ const scenarios = [
       assert.deepEqual(seen.failed, [], 'the Walk tried no Source of another episode');
       assertBytes(seen.answer.body, right.media, 'episode 5 plays its Source');
       return seen;
-    }),
+    }, { tmdb: false }),
   },
   {
     // An indexer that does not answer is no miss. With the one indexer refusing connections (episode 6), then

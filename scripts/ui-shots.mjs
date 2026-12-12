@@ -63,7 +63,7 @@ try {
     await signIn(page);
     await call('/api/lookups/tmdb', { key: 'synthetic-tmdb-key' }); // the world's fake TMDB key (ui/world.mjs TMDB_KEY)
   };
-  const before = { '/setup/connect': signIn, '/results': signIn, '/account': signIn, '/usenet': signIn, '/setup/try': signIn, '/install': withTmdb, '/indexers': signIn };
+  const before = { '/setup/connect': signIn, '/results': signIn, '/account': signIn, '/usenet': signIn, '/setup/try': signIn, '/install': withTmdb, '/indexers': signIn, '/playback': signIn };
   // A page's extra states, each shot after the page itself as `<page>-<state>-<theme>-<width>`.
   // Indexers: a second indexer that refuses its key (the world's key-checking indexer), added once.
   let refusing = false;
@@ -156,6 +156,18 @@ try {
     'go-back-repair-first': updateSays('0.1.2', { before: '0.1.1', helperLine: PASTE }),
   };
   const states = {
+    // The name check switched off: its save answered here, so the server keeps the default for the next shot.
+    '/playback': {
+      'names-at-play': async (page) => {
+        await page.route('**/api/settings', (r) => r.fulfill({ json: { play: { whenToResolve: 'on-results', oddNamesLookedUp: 'at-play' }, headStartDownloads: 3 } }));
+        const sw = page.getByRole('switch', { name: 'Check Source names before showing the list' });
+        await sw.click();
+        await page.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+        // Drawn off before the shot: its state gone and its transitions (the track's colour, the thumb) finished.
+        await page.waitForFunction((el) => el.getAttribute('aria-checked') === 'false' && !el.hasAttribute('data-checked')
+          && el.getAnimations({ subtree: true }).every((a) => a.playState === 'finished'), await sw.elementHandle());
+      },
+    },
     '/status': { 'new-version': async (page) => { await signIn(page); await newVersion(page); }, // signed out, there is no line
       'what-changed': whatChanged,
       'new-version-and-repair': both,

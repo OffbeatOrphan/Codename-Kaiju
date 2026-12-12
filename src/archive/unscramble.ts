@@ -32,7 +32,8 @@ import type { UsenetProvider } from '../types.js';
 import { extractFilename } from '../health/fileClassifier.js';
 import { NntpConnectionPool, DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../health/nntpConnection.js';
 import { downloadSegment, ArticleAnswerError } from './nntpSegmentDownloader.js';
-import { readRar5VolumeNumber } from './rar5Parser.js';
+import { readRar5VolumeNumber, parseRAR5 } from './rar5Parser.js';
+import { videoLengthInArchive } from '../health/videoLength.js';
 
 /** Why the NZB came back unchanged. */
 export type UnscrambleReason =
@@ -59,6 +60,9 @@ export interface UnscrambleResult {
   why?: string;
   /** Parts renamed when `changed`; else parts in number-named groups (0 when there is none). */
   parts: number;
+  /** When `changed`: the file volume 0 holds first, from its first article: its name and, for a video whose
+   *  first bytes give it, its length in seconds. Absent when that article gave neither. */
+  first?: FirstFile;
   /** Time taken, in ms, the wait for the turn included. */
   ms: number;
   /** Part of `ms` spent waiting for the turn (0 when there was no wait). */
@@ -76,6 +80,20 @@ export interface UnscrambleOptions {
   budgetMs?: number;
   /** Stops the call when it aborts, in the wait for the turn or mid-read: the original comes back with reason `stopped`. */
   stop?: AbortSignal;
+}
+
+/** The file a set's volume 0 holds first: its name, and its video's length in seconds when its first bytes give it. */
+export interface FirstFile {
+  name?: string;
+  length?: number;
+}
+
+/** The first file of volume 0's first article (`data`), read with the article: nothing more is fetched. */
+function firstFileOf(data: Buffer): FirstFile | undefined {
+  let name: string | undefined;
+  try { name = parseRAR5(data).files[0]?.name; } catch { name = undefined; }
+  const length = videoLengthInArchive(data);
+  return name !== undefined || length !== undefined ? { ...(name !== undefined ? { name } : {}), ...(length !== undefined ? { length } : {}) } : undefined;
 }
 
 /** A number-named file's name and the message id of its first article (its lowest-numbered segment). */
@@ -171,6 +189,7 @@ export async function unscrambleNzb(
       // a Scrambled RAR set stays as it is, and the RAR set is still renamed.
       const renames = new Map<Part, string>();
       let first: SetFailed | undefined;
+      let firstFile: FirstFile | undefined;
       for (const set of sets) {
         const outcome = await Promise.race([unscrambleSet(set, reader), timedOut, stopped]);
         if (outcome === 'timeout') {
@@ -180,11 +199,13 @@ export async function unscrambleNzb(
           return done({ nzb, changed: false, reason: outcome, ...(why ? { why } : {}), parts });
         }
         if (outcome === 'stopped') return done({ nzb, changed: false, reason: outcome, parts });
-        if (outcome instanceof Map) for (const [part, name] of outcome) renames.set(part, name);
-        else first ??= outcome;
+        if ('renames' in outcome) {
+          for (const [part, name] of outcome.renames) renames.set(part, name);
+          firstFile ??= recallFirstFile(outcome.volumeZero.firstArticleId);
+        } else first ??= outcome;
       }
       if (renames.size === 0) return done({ nzb, changed: false, reason: first?.reason, ...(first?.why ? { why: first.why } : {}), parts });
-      return done({ nzb: applyRenames(nzb, renames), changed: true, parts: renames.size });
+      return done({ nzb: applyRenames(nzb, renames), changed: true, parts: renames.size, ...(firstFile ? { first: firstFile } : {}) });
     } finally {
       clearTimeout(timer);
       reader.stop();
@@ -241,14 +262,15 @@ interface SetFailed {
  * every part was read, every part is RAR5, and the volume numbers are unique
  * and cover 0..N-1.
  */
-async function unscrambleSet(set: ScrambledSet, reader: FirstArticleReader): Promise<Map<Part, string> | SetFailed> {
+async function unscrambleSet(set: ScrambledSet, reader: FirstArticleReader): Promise<{ renames: Map<Part, string>; volumeZero: Part } | SetFailed> {
   const read = await reader.readAll(set.parts);
   if (!(read instanceof Map)) return { reason: read.failure, why: read.why };
   const volumes = set.parts.map(p => read.get(p)!);
   if (new Set(volumes).size !== volumes.length) return { reason: 'duplicate-volume' };
   if (volumes.some(v => v < 0 || v >= volumes.length)) return { reason: 'volume-gap' };
   const width = Math.max(2, String(set.parts.length).length);
-  return new Map(set.parts.map((p, i) => [p, `${set.base}.part${String(volumes[i] + 1).padStart(width, '0')}.rar`]));
+  const renames = new Map(set.parts.map((p, i) => [p, `${set.base}.part${String(volumes[i] + 1).padStart(width, '0')}.rar`]));
+  return { renames, volumeZero: set.parts[volumes.indexOf(0)] };
 }
 
 /** Number-named files of the NZB text grouped by base name (a 7z set's parts left out); groups of at least two parts. */
@@ -289,7 +311,7 @@ function articleKey(id: string): string {
  */
 const VOLUME_MEMORY_MS = 10 * 60 * 1000;
 const VOLUME_MEMORY_MOST = 20000;
-const volumesRead = new Map<string, { volume: number; at: number }>();
+const volumesRead = new Map<string, { volume: number; at: number; first?: FirstFile }>();
 
 function recallVolume(messageId: string): number | undefined {
   const kept = volumesRead.get(messageId);
@@ -298,9 +320,16 @@ function recallVolume(messageId: string): number | undefined {
   return undefined;
 }
 
-function rememberVolume(messageId: string, volume: number): void {
+/** Volume 0's first file, as its first article gave it when read. */
+function recallFirstFile(messageId: string): FirstFile | undefined {
+  return recallVolume(messageId) === 0 ? volumesRead.get(messageId)?.first : undefined;
+}
+
+/** A first article's volume, and for volume 0 its first file (its bytes, `data`, read for the volume). */
+function rememberVolume(messageId: string, volume: number, data?: Buffer): void {
   volumesRead.delete(messageId);
-  volumesRead.set(messageId, { volume, at: Date.now() });
+  const first = volume === 0 && data ? firstFileOf(data) : undefined;
+  volumesRead.set(messageId, { volume, at: Date.now(), ...(first ? { first } : {}) });
   if (volumesRead.size > VOLUME_MEMORY_MOST) volumesRead.delete(volumesRead.keys().next().value!);
 }
 
@@ -311,7 +340,7 @@ function rememberVolume(messageId: string, volume: number): void {
  */
 export function noteFirstArticle(messageId: string, data: Buffer): void {
   const volume = readRar5VolumeNumber(data);
-  if (volume !== null) rememberVolume(articleKey(messageId), volume);
+  if (volume !== null) rememberVolume(articleKey(messageId), volume, data);
 }
 
 /** Message id of the lowest-numbered segment in a <file> body. */
@@ -500,7 +529,7 @@ class FirstArticleReader {
         if ('missing' in got) { missing = `${provider.name}: ${got.missing}`; continue; }
         const volume = readRar5VolumeNumber(got.data);
         if (volume === null) return { failure: 'not-rar5', why: 'not a RAR5 volume' };
-        rememberVolume(messageId, volume);
+        rememberVolume(messageId, volume, got.data);
         return volume;
       } catch (err) {
         this.closeUnlessAnswered(held, err);

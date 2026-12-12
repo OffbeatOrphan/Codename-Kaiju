@@ -97,10 +97,10 @@ try {
 
   // The settings API holds the reduced settings shape: it never sends the browser hidden
   // credentials (AltMount's among them) or the old card order.
-  await check('the config the UI reads holds only what the pages show: the Results settings and the Head start', async () => {
+  await check('the config the UI reads holds only what the pages show: the Results settings, the Head start and the Playback page\'s name check', async () => {
     const { json } = await call('GET', '/api/config');
     assert.deepEqual(Object.keys(json).sort(), ['entryStyle', 'filters', 'headStartDownloads', 'play']);
-    assert.deepEqual(Object.keys(json.play), ['whenToResolve']);
+    assert.deepEqual(Object.keys(json.play), ['whenToResolve', 'oddNamesLookedUp']);
   });
 
   await check('a page\'s save stores only those: connection settings (keys, providers, AltMount) are never saved untested through it', async () => {

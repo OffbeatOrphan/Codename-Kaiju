@@ -7,4 +7,8 @@ export const entries: SearchEntry[] = [
     id: 'setting-head-start', group: 'Settings', label: 'Head start', detail: 'Playback',
     words: 'start checking when a title is opened downloads play entry', to: '/playback', target: 'head-start',
   },
+  {
+    id: 'setting-name-lookup', group: 'Settings', label: 'Check Source names before showing the list', detail: 'Playback',
+    words: 'name lookup check imposter different title wrong film show odd names list', to: '/playback', target: 'name-lookup',
+  },
 ];

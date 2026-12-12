@@ -19,7 +19,7 @@ jobs:
   build-and-unit-test:
     name: Small tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40  # npm run check is long: the build and all the small tests
     steps:
       - uses: actions/checkout@v4
         with:

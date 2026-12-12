@@ -81,13 +81,15 @@ for scenario in "${scenarios[@]}"; do
   name="$(basename "$scenario" .mjs)"
   rm -rf "$A4_RUN_DIR/work/config"; mkdir -p "$A4_RUN_DIR/work/config"; chown nobody:nogroup "$A4_RUN_DIR/work/config"
   rc=0
+  began=$SECONDS
   with_memory_cap "$name" runuser -u nobody -- env -i PATH="$PATH" HOME="$A4_RUN_DIR/home" TMPDIR="$A4_RUN_DIR/tmp" \
     NODE_ENV=test A4_APP_ROOT="$A4_RUN_DIR/work" INTEGRATION_RESULTS="$A4_RUN_DIR/results-$name.json" PLAYWRIGHT_BROWSERS_PATH="$A4_RUN_DIR/browsers" \
     timeout 120 node "$scenario" || rc=$?
   if [[ "$rc" -eq 137 || "$rc" -eq 143 ]]; then
     echo "INTEGRATION MEMORY $name killed: over the $SCENARIO_MEMORY_MAX memory cap; look for a runaway buffer or assertion diff"
   fi
-  echo "INTEGRATION SCENARIO $name exit=$rc"
+  # Its seconds, by which a whole run's suites can be shared out between computers.
+  echo "INTEGRATION SCENARIO $name exit=$rc took=$((SECONDS-began))s"
   [[ "$rc" -eq 0 ]] || overall=1
 done
 exit "$overall"

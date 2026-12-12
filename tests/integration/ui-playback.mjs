@@ -4,6 +4,8 @@
 // once, set here to 4 by its env with the dev switch on), each change saves at once and says Saved, reaches Codename: Kaiju's config and survives a
 // reload; a save that doesn't reach Codename: Kaiju says so in words and the switch goes back; the page shows the Play entry
 // as a player lists it; signed out it asks to sign in, in place; the search box finds the switch. Plus axe, keyboard and overflow on this page, signed in.
+// The name check switch: on by default, saves at once, reaches the config (play.oddNamesLookedUp), refuses a value
+// Codename: Kaiju doesn't have, and the search finds it. What each setting does to a list and a play: odd-names.mjs.
 // What a list request does with the switch off or on is tested in parity/play-time-scenarios.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,6 +32,10 @@ const check = async (id, fn) => {
 
 const COST = 'Start checking when a title is opened: about 4 indexer downloads each time';
 const diskWhen = () => JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).play?.whenToResolve;
+// The name check: when odd names are looked up, before the list (the switch on, the default) or at play.
+const NAME_CHECK = 'Check Source names before showing the list';
+const NAME_COST = "The list can take up to 2 seconds longer when a title is first opened each day, or while TMDB or TVDB doesn't answer";
+const diskNames = () => JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).play?.oddNamesLookedUp;
 
 let world, browser;
 try {
@@ -50,6 +56,84 @@ try {
     return { ctx, page };
   };
   const headStart = (page) => page.getByRole('switch', { name: 'Head start' });
+  const nameCheck = (page) => page.getByRole('switch', { name: NAME_CHECK });
+
+  await check('the name check switch is on by default, below the Head start, and says what it costs and does', async () => {
+    const { ctx, page } = await open();
+    const sw = nameCheck(page);
+    await sw.waitFor();
+    assert.equal(await sw.getAttribute('aria-checked'), 'true');
+    const described = await sw.evaluate((e) => e.getAttribute('aria-describedby').split(' ').map((id) => document.getElementById(id)?.textContent));
+    assert.equal(described[0], NAME_COST, 'described by its cost');
+    assert.match(described[1], /left out\. Sources whose name can't be confirmed are marked “CAUTION: Possible Imposter Title” and tried last\./, 'and by what it does, the mark quoted');
+    const [head, names] = [await headStart(page).boundingBox(), await sw.boundingBox()];
+    assert.ok(names.y > head.y, 'below the Head start');
+    await ctx.close();
+  });
+
+  await check('switching the name check off and on saves at once, says Saved, reaches Codename: Kaiju and leaves the Head start', async () => {
+    const { ctx, page } = await open();
+    const headStartBefore = diskWhen();
+    const sw = nameCheck(page);
+    await sw.click();
+    await page.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+    assert.equal(await sw.getAttribute('aria-checked'), 'false');
+    assert.equal(diskNames(), 'at-play', 'looked up at play, on disk');
+    assert.equal((await apiConfig()).play.oddNamesLookedUp, 'at-play', 'in the settings API');
+    assert.equal(diskWhen(), headStartBefore, 'the Head start is as it was');
+    await page.getByText("The list shows at once, and every Source whose name doesn't fit the title shows “CAUTION: Possible Imposter Title”.", { exact: false }).waitFor();
+    await page.reload();
+    await sw.waitFor();
+    assert.equal(await sw.getAttribute('aria-checked'), 'false', 'still off after a reload');
+    await sw.click();
+    await page.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+    assert.equal(diskNames(), 'before-list', 'before the list again, on disk');
+    await ctx.close();
+  });
+
+  await check('on a desktop neither switch moves when its result appears, and the line beside it does not wrap again', async () => {
+    for (const width of [1440, 1280]) {
+      const { ctx, page } = await open({ width });
+      for (const sw of [headStart(page), nameCheck(page)]) {
+        await sw.waitFor();
+        const costOf = () => sw.evaluate((e) => document.getElementById(e.getAttribute('aria-describedby').split(' ')[0]).getBoundingClientRect().height);
+        const box = sw.locator('xpath=ancestor::div[.//*[@role="status"]][1]'); // this switch's own SavingSwitch
+        const was = await sw.getAttribute('aria-checked');
+        const [before, costBefore] = [await sw.boundingBox(), await costOf()];
+        await sw.click();
+        await box.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+        const [after, costAfter] = [await sw.boundingBox(), await costOf()];
+        assert.deepEqual([after.x, after.y], [before.x, before.y], `${width}: the switch stayed put (${before.x} -> ${after.x})`);
+        assert.equal(costAfter, costBefore, `${width}: the line beside it kept its lines`);
+        await sw.click(); // back as it was
+        await page.waitForFunction(([el, v]) => el.getAttribute('aria-checked') === v && !el.hasAttribute('data-disabled'), [await sw.elementHandle(), was]);
+        await box.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+      }
+      await ctx.close();
+    }
+  });
+
+  await check('a name check value Codename: Kaiju does not have is refused in words, and nothing changes', async () => {
+    const r = await fetch(base + '/api/settings', { method: 'PUT', headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ play: { oddNamesLookedUp: 'sometimes' } }) });
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).error, /before the list \(before-list\) or at play \(at-play\)/);
+    assert.equal(diskNames(), 'before-list');
+  });
+
+  await check('the search box finds the name check, and Enter puts focus on its switch', async () => {
+    const { ctx, page } = await open();
+    await page.goto(base + '/status');
+    await page.locator('main h1').filter({ hasText: 'Status' }).waitFor();
+    await page.keyboard.press('/');
+    await page.keyboard.type('imposter');
+    const option = page.getByRole('listbox', { name: 'Search results' }).getByRole('option', { name: /Check Source names/ });
+    await option.waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('main h1').filter({ hasText: 'Playback' }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'switch');
+    assert.equal(await nameCheck(page).evaluate((e) => e === document.activeElement), true, 'focus on the name check switch');
+    await ctx.close();
+  });
 
   await check('the Head start switch is on by default and says what it costs', async () => {
     const { ctx, page } = await open();

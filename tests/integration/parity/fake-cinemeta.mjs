@@ -3,6 +3,7 @@
 // reply captured from Cinemeta (tests/fixtures/cinemeta/), the title's own fields replaced; any other ID gets 404
 // with Cinemeta's HTML page, so a title no scenario adds stays unnamed, as before there was a fake. A show is
 // answered from the captured show reply, its videos made the show's episodes in Cinemeta's layout.
+// Its catalog search by name answers the added titles of exactly that name (the name lookup's).
 // It also answers the 15 proof titles (films and shows) with Cinemeta's own replies, captured for them
 // (tests/fixtures/cinemeta/proof-titles.json, `{ path: reply }`), unless a scenario adds the same ID.
 
@@ -12,8 +13,22 @@
 export async function createFakeCinemeta(listen, capture, showCapture, proofTitles = {}) {
   const titles = new Map();
   const shows = new Map();
+  const searched = []; // each catalog search's name, as asked
   const url = await listen((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1').pathname;
+    // A search by name (the name lookup, when no TMDB or TVDB key is set): the added titles of exactly that name,
+    // as Cinemeta's catalog lists them. Written from the fields a trial recorded of real
+    // answers (id, imdb_id, name, releaseInfo); no capture holds a whole reply.
+    const search = /^\/catalog\/(movie|series)\/top\/search=([^/]+)\.json$/.exec(path);
+    if (search) {
+      searched.push(decodeURIComponent(search[2]));
+      const query = decodeURIComponent(search[2]).toLowerCase();
+      const metas = [...(search[1] === 'movie' ? titles : shows)].filter(([, t]) => t.name.toLowerCase() === query)
+        .map(([id, t]) => ({ id, imdb_id: id, type: search[1], name: t.name, releaseInfo: t.year }));
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ metas }));
+      return;
+    }
     const m = /^\/meta\/(movie|series)\/([^/]+)\.json$/.exec(path);
     const t = m && (m[1] === 'movie' ? titles : shows).get(m[2]);
     if (!t && proofTitles[path]) {
@@ -38,6 +53,7 @@ export async function createFakeCinemeta(listen, capture, showCapture, proofTitl
   });
   return {
     url,
+    searched,
     add(imdbId, { name, year }) { titles.set(imdbId, { name, year }); },
     addShow(imdbId, { name, year, episodes, country, genres }) { shows.set(imdbId, { name, year, episodes, country, genres }); },
   };

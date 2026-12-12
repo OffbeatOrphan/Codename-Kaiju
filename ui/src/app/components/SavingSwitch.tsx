@@ -1,7 +1,7 @@
-// A switch that saves at once and shows Saved beside it. It shows what
+// A switch that saves at once and shows Saved under it. It shows what
 // Codename: Kaiju has saved: a change is sent, and only a save that comes back moves the switch; a failed one leaves it where
-// it was and says why in words. The result is in a polite status region beside the switch. Its own file, so
-// every page uses the same one.
+// it was and says why in words. The result is in a polite status region on a row of its own under the switch, so the
+// switch and the lines beside it never move when it appears. Its own file, so every page uses the same one.
 import { useId, useState } from 'react';
 import { Switch } from '@base-ui/react/switch';
 import { CircleCheck, CircleX, LoaderCircle } from 'lucide-react';
@@ -45,8 +45,8 @@ export function SavingSwitch({
           {cost}
         </span>
       </span>
-      {/* The switch first and the result after it, so the switch never moves when the result appears. */}
-      <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+      {/* The switch, then the result on a row of its own: the switch never moves when the result appears. */}
+      <span className="inline-flex items-center gap-x-3">
         <span className="inline-flex items-center gap-2 text-[13px] font-medium text-text-muted">
           <Switch.Root
             checked={checked}
@@ -60,7 +60,8 @@ export function SavingSwitch({
           </Switch.Root>
           <span aria-hidden className="w-6">{checked ? 'On' : 'Off'}</span>
         </span>
-        <span role="status" aria-live="polite" className="inline-flex min-h-6 items-center text-[13px] font-medium">
+      </span>
+      <span role="status" aria-live="polite" className="flex basis-full justify-end text-[13px] font-medium">
           {saving.phase === 'busy' && (
             <span className="inline-flex items-center gap-1.5 text-text-muted">
               <LoaderCircle aria-hidden size={16} strokeWidth={2.25} className="animate-spin" />
@@ -79,7 +80,6 @@ export function SavingSwitch({
               <span>Not saved: {saving.why}</span>
             </span>
           )}
-        </span>
       </span>
     </div>
   );

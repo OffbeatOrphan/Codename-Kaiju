@@ -8,12 +8,14 @@
  *   limit, an outage, refused credentials) is named in the answer, so the Walk skips it for the rest of the walk; a link
  *   the indexer took down (a 404 or code 300, LinkGoneError) is that Source's alone (a `linkOnly` dead mark,
  *   sourceMemory.ts). A bad NZB is the upload's: the Release is bad, and no other indexer is asked for it.
+ * - An NZB the check found a hole in is that indexer's Source's alone too (`markSourceAlone`): the caller grabs
+ *   the Release again, which passes that Source by.
  * - The grab counts once against the Walk's 30, however many indexers it asks: the caller counts it.
  */
 
 import { config as globalConfig } from '../config/index.js';
 import { walkGrab, LinkGoneError } from '../backends/nzbGrab.js';
-import { isSourceFailure } from '../backends/types.js';
+import { isSourceFailure, type sourceFailure } from '../backends/types.js';
 import { recentNzbDownloadMs } from '../statsTracker.js';
 import { ProxyCircuitAbortError } from '../proxy.js';
 import { recall, remember, sourcesOf, type RememberedSource } from './sourceMemory.js';
@@ -115,6 +117,15 @@ export async function grabRelease(
   // A gone Source beside a refusal, or beside one passed by, is no bad Release.
   const bad = badNzb || (last !== undefined && refused.length === 0 && !passedBy);
   throw new ReleaseGrabError(last?.message ?? 'every Source of the Release was passed by: its indexers refused earlier in this Walk', refused, bad, bad && !badNzb);
+}
+
+/**
+ * The check blocked one indexer's NZB of a Release for a fault of that NZB alone (`dead`, for one episode or for all):
+ * remember that Source dead, not the Release's others. Returns the indexers whose Sources of the Release are not dead.
+ */
+export function markSourceAlone(release: GrabbedRelease, source: RememberedSource, play: PlayContext | undefined, dead: ReturnType<typeof sourceFailure>): string[] {
+  remember({ source, play, dead, everyEpisode: !dead.isEpisodeSpecific, linkOnly: true });
+  return sourcesOf(release).filter(s => !recall({ nzbUrl: s.nzbUrl, title: s.title }, play).dead).map(s => s.indexerName ?? '');
 }
 
 /** A grab's error says every Source tried had its link gone, each marked dead on its own (grabRelease). */

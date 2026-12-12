@@ -415,7 +415,8 @@ function endLateCopy(w, name) {
  * Offer movie Releases for a new title on the suite's indexer and on the second one, in list order (same
  * quality, sizes going down). Each spec: { tag, on: 'both' | 'one' | 'second' (the second indexer only), apart? (the
  * second indexer's size, off by this fraction), dead? (its articles are missing: the check blocks it), refused? (the
- * second indexer refuses its grabs so, e.g. { status: 429 }) }. The second indexer's copy has its own link
+ * second indexer refuses its grabs so, e.g. { status: 429 }), hole? (a RAR set, the suite's indexer's NZB of it leaving
+ * this article out of its volume 2; the second indexer's is whole) }. The second indexer's copy has its own link
  * (`<tag>-second`) and serves the same NZB. Returns { id, releases: [{ tag, title, size, media, link, copy }] }.
  */
 function offerReleases({ backend, indexer, second }, specs) {
@@ -425,7 +426,9 @@ function offerReleases({ backend, indexer, second }, specs) {
     const title = `Codename.Kaiju.PlayTime.${spec.tag}.2026.2160p.WEB-DL.H265-GRP`;
     const size = sizeDown(20, i);
     const media = mediaFor(spec.tag);
-    const link = backend.addMovie(spec.tag, title, media, spec.dead ? { dead: true } : {});
+    const link = spec.hole ? backend.addArchive(spec.tag, title, media, IVY_PARTS.map((fixture, p) => ({ fixture, name: `${title}.part0${p + 1}.rar` })))
+      : backend.addMovie(spec.tag, title, media, spec.dead ? { dead: true } : {});
+    if (spec.hole) backend.leaveOut(spec.tag, '.part02.rar', spec.hole);
     const copy = second.copy(`${spec.tag}-second`, link, { refuse: spec.refused });
     if (spec.on !== 'second') first.push({ title, size, link });
     if (spec.on === 'both' || spec.on === 'second') other.push({ title, size: Math.round(size * (1 + (spec.apart ?? 0.004))), link: copy });
@@ -557,6 +560,88 @@ export const playTimeScenarios = [
       await playEntryPlays(w, other, ok);
       assert.deepEqual(fetchedFrom(w, dead.tag), grabbed, 'never grabbed again, from either indexer');
     }),
+  },
+  // A Source whose NZB leaves out an article of a RAR volume (the volume's start, as in The Walking Dead S05E13's
+  // NOGRP post, or one in its middle) fails its check before Usenet is asked, is never handed to AltMount and is
+  // dead for good, whatever title it is found for; the next Source plays.
+  ...[['start', 1], ['middle', 2]].map(([where, article]) => ({
+    id: `a-source-whose-nzb-leaves-out-a-rar-volumes-${where}-is-dead`,
+    async run(w) {
+      const { id, releases: [cut, ok] } = offerReleases(w, [{ tag: `cut-${where}`, on: 'one', hole: article }, { tag: `cut-${where}-ok`, on: 'one' }]);
+      const lines = await playEntryPlays(w, id, ok);
+      assert.equal(checksOf(lines, cut.title), 1, 'checked once');
+      assert.ok(lines.some(l => l.includes(`The NZB leaves out article ${article} of ${cut.title}.part02.rar`)), 'the log names the file and the missing number');
+      assert.deepEqual([...w.news.state.stats, ...w.news.state.reads].filter(a => a.startsWith(`${cut.tag}-p`)), [], 'Usenet was not asked');
+      assert.equal(w.backend.submitsFor(cut.tag), 0, 'never handed to AltMount');
+      assert.ok(!(await offered(w, id, cut)), 'gone from the next list');
+      const other = `tt${nextImdb++}`;
+      w.indexer.offer(other, [cut, ok].map(({ title, size, link }) => ({ title, size, link })));
+      assert.ok(!(await offered(w, other, cut)), 'dead for another title too');
+      assert.equal(fetchedFrom(w, cut.tag).Parity, 1, 'grabbed once');
+    },
+  })),
+  // The gap is in one indexer's NZB: the Release plays from the other indexer's whole NZB in the same play, by the Play
+  // entry and by a clicked list entry, and only the first indexer's Source is dead.
+  ...[['play-entry', playEntryPlays], ['list-entry', entryPlays]].map(([how, plays]) => ({
+    id: `a-release-whose-nzb-has-a-hole-on-one-indexer-plays-from-the-other-${how}`,
+    run: w => withIndexer(w, w.second.entry, async () => {
+      w.stats.resetAllStats(); // a tie: the suite's indexer is asked first
+      const { id, releases: [rel, below] } = offerReleases(w, [{ tag: `cutone-${how}`, on: 'both', hole: 1 }, { tag: `cutone-${how}-below`, on: 'one' }]);
+      const lines = await plays(w, id, rel);
+      assert.deepEqual(fetchedFrom(w, rel.tag), { Parity: 1, Second: 1 }, 'the suite\'s NZB has the hole, the second\'s plays');
+      assert.equal(checksOf(lines, rel.title), 2, 'each NZB checked once');
+      assert.equal(w.backend.submitsFor(rel.tag), 1, 'handed to AltMount once');
+      assert.ok(await offered(w, id, rel), 'the Release stays in the list');
+      const only = async (indexer, link) => {
+        const other = `tt${nextImdb++}`;
+        w.indexer.offer(other, [{ title: below.title, size: below.size, link: below.link }]);
+        indexer.offer(other, [{ title: rel.title, size: rel.size, link }, ...(indexer === w.indexer ? [{ title: below.title, size: below.size, link: below.link }] : [])]);
+        return offered(w, other, rel);
+      };
+      assert.equal(await only(w.indexer, rel.link), false, 'the Source with the hole is dead');
+      assert.equal(await only(w.second, rel.copy), true, 'the other indexer\'s is not');
+    }),
+  })),
+  {
+    // The other indexer refused a grab earlier in the same walk: it is not asked again for the Release, which stays alive.
+    id: 'a-hole-on-one-indexer-does-not-ask-one-that-refused-earlier-in-the-walk',
+    run: w => withIndexer(w, w.second.entry, async () => {
+      w.stats.resetAllStats(); // a tie: the suite's indexer is asked first
+      const { id, releases: [refused, cut, ok] } = offerReleases(w, [{ tag: 'cutref-refused', on: 'second', refused: { status: 429 } }, { tag: 'cutref', on: 'both', hole: 1 }, { tag: 'cutref-ok', on: 'one' }]);
+      await entryPlays(w, id, refused, ok);
+      assert.deepEqual(fetchedFrom(w, cut.tag), { Parity: 1, Second: 0 }, 'the indexer that refused is not asked');
+      assert.ok(await offered(w, id, cut), 'the other indexer\'s Source is alive');
+    }),
+  },
+  // A Release known only on the indexer with the hole: the play goes on to the one below, and the same upload found on
+  // the other indexer later is listed and plays.
+  ...[['play-entry', (w, id, cut, ok) => playEntryPlays(w, id, ok)], ['list-entry', entryPlays]].map(([how, plays]) => ({
+    id: `a-hole-on-one-indexer-leaves-a-copy-found-later-on-another-alive-${how}`,
+    run: w => withIndexer(w, w.second.entry, async () => {
+      const { id, releases: [cut, ok] } = offerReleases(w, [{ tag: `cutlater-${how}`, on: 'one', hole: 2 }, { tag: `cutlater-${how}-ok`, on: 'one' }]);
+      await plays(w, id, cut, ok);
+      assert.equal(w.backend.submitsFor(cut.tag), 0, 'never handed to AltMount');
+      assert.ok(!(await offered(w, id, cut)), 'gone from the next list');
+      const later = `tt${nextImdb++}`;
+      w.indexer.offer(later, [cut, ok].map(({ title, size, link }) => ({ title, size, link })));
+      w.second.offer(later, [{ title: cut.title, size: cut.size, link: cut.copy }]);
+      await playEntryPlays(w, later, cut);
+      assert.deepEqual(fetchedFrom(w, cut.tag), { Parity: 1, Second: 1 }, 'the NZB with the hole is not grabbed again');
+    }),
+  })),
+  {
+    // In a pack of loose videos only the asked episode's file has the hole: the pack is dead for that episode alone.
+    id: 'a-hole-in-one-episode-of-a-loose-pack-is-that-episodes',
+    async run(w) {
+      const { id, pack, single } = offerPackThenEpisode(w, 'cutpack', []);
+      w.backend.leaveOut(pack.tag, 'S01E02.mkv', 2);
+      const lists = async episode => (await w.list('series', id.replace(/2$/, episode))).some(s => !isPlayEntry(s) && entryTitle(s) === pack.title);
+      const r = await play((await w.list('series', id))[0].url);
+      assertBytes(r.body, single.media, 'S01E02 plays from the single episode');
+      assert.equal(w.backend.submitsFor(pack.tag), 0, 'the pack never reaches AltMount for it');
+      assert.equal(await lists(2), false, 'the pack is gone from that episode\'s list');
+      assert.equal(await lists(3), true, 'and still in another\'s');
+    },
   },
   {
     // A dead mark written on one indexer's Source, before the upload was found on the other indexer too, covers

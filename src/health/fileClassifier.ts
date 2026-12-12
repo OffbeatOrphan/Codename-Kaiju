@@ -68,6 +68,14 @@ const altMountKeeps = (name: string, bytes: number): boolean =>
   !SAMPLE_WORD.test(baseName(name)) || bytes > ALTMOUNT_SAMPLE_BYTES;
 
 /**
+ * The video a Source plays, by its name: a video file and, for an episode (`episodePattern`, the episode
+ * selector AltMount is sent), the episode's own file. Its length is the one compared with the title's.
+ */
+export function isWantedVideo(name: string, episodePattern?: string): boolean {
+  return isVideoFile(name) && (!episodePattern || new RegExp(episodePattern, 'i').test(name));
+}
+
+/**
  * Check if a file is a video file based on its name alone: one named as a sample is not
  * (`videoFilesOf` tells a film or episode with "Sample" in its own title from a clip).
  */

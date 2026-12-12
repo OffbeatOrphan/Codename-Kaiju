@@ -33,35 +33,38 @@ export function groupArchiveParts(archiveFiles: NzbFile[]): NzbFile[][] {
     .map(g => g.sort((a, b) => a.order - b.order).map(e => e.file));
 }
 
+/** How a split set names its parts: `.partNN.rar`; `.rar`, `.rNN`, `.sNN`; `.7z.NNN`; `.zip.NNN`; or a number alone. */
+export type PartNaming = 'part.rar' | 'rar' | '7z' | 'zip' | 'number';
+
 /**
- * The set a (lower-cased) archive file name is a part of, and its place in it, or null for a name with no part suffix
- * (a single `.7z`, `.zip`).
+ * The set a (lower-cased) archive file name is a part of, its place in it and how it is named, or null for a name with no
+ * part suffix (a single `.7z`, `.zip`).
  */
-function archivePartOf(filename: string): { set: string; order: number } | null {
+export function archivePartOf(filename: string): { set: string; order: number; naming: PartNaming } | null {
   // .part001.rar, .part002.rar, etc.
   const partRar = filename.match(/^(.+)\.part(\d+)\.rar$/);
-  if (partRar) return { set: partRar[1], order: parseInt(partRar[2]) };
+  if (partRar) return { set: partRar[1], order: parseInt(partRar[2]), naming: 'part.rar' };
 
   // .rar + .r00, .r01, .r02, etc. (old-style)
   const rNN = filename.match(/^(.+)\.r(\d{2,3})$/);
-  if (rNN) return { set: rNN[1], order: parseInt(rNN[2]) + 1 }; // +1 so .rar is part 0
+  if (rNN) return { set: rNN[1], order: parseInt(rNN[2]) + 1, naming: 'rar' }; // +1 so .rar is part 0
   // Past .r99 the set goes on as .s00, .s01 ...
   const sNN = filename.match(/^(.+)\.s(\d{2})$/);
-  if (sNN) return { set: sNN[1], order: parseInt(sNN[2]) + 101 };
-  if (filename.endsWith('.rar')) return { set: filename.replace(/\.rar$/, ''), order: 0 };
+  if (sNN) return { set: sNN[1], order: parseInt(sNN[2]) + 101, naming: 'rar' };
+  if (filename.endsWith('.rar')) return { set: filename.replace(/\.rar$/, ''), order: 0, naming: 'rar' };
 
   // .7z.001, .7z.002, etc.
   const sevenZ = filename.match(/^(.+)\.7z\.(\d{3})$/);
-  if (sevenZ) return { set: sevenZ[1], order: parseInt(sevenZ[2]) };
+  if (sevenZ) return { set: sevenZ[1], order: parseInt(sevenZ[2]), naming: '7z' };
 
   // .zip.001, .zip.002, etc.
   const zipSplit = filename.match(/^(.+)\.zip\.(\d{3})$/);
-  if (zipSplit) return { set: zipSplit[1], order: parseInt(zipSplit[2]) };
+  if (zipSplit) return { set: zipSplit[1], order: parseInt(zipSplit[2]), naming: 'zip' };
 
   // Generic split: .001, .002, etc. (including obfuscated hex names), and a Scrambled RAR set's two- and three-digit
   // names (.10 to .148) as one set: with three digits only, its .10 to .99 made no group
   const generic = filename.match(/^(.+)\.(\d{2,3})$/);
-  if (generic) return { set: generic[1], order: parseInt(generic[2]) };
+  if (generic) return { set: generic[1], order: parseInt(generic[2]), naming: 'number' };
 
   return null;
 }
@@ -75,14 +78,14 @@ const RANDOM_NAME = new RegExp(`^${RANDOM_STEM}(?:\\.(?:7z|zip))?$`);
 
 const bytesOf = (files: NzbFile[]) => files.reduce((sum, f) => sum + f.segments.reduce((s, seg) => s + seg.bytes, 0), 0);
 
-interface ArchiveSet { files: NzbFile[]; /** files with a random name each: their names can't tell one set from several */ random?: boolean }
+export interface ArchiveSet { files: NzbFile[]; /** files with a random name each: their names can't tell one set from several */ random?: boolean }
 
 /**
  * The archive sets the NZB's archive files make: a split set is one, each single archive one, and all files with a
  * random name of their own together one (a 96-part set; its par2 files can be among them). Subtitle, proof and
  * sample sets, told by their names, are left out when together they are small beside the rest.
  */
-function archiveSets(archiveFiles: NzbFile[]): ArchiveSet[] {
+export function archiveSets(archiveFiles: NzbFile[]): ArchiveSet[] {
   const named = new Map<string, NzbFile[]>();
   for (const file of archiveFiles) {
     const name = extractFilename(file.subject).toLowerCase();

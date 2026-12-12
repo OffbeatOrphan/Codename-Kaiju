@@ -75,10 +75,22 @@ export async function checkSource(source: SourceToCheck, pool?: NntpConnectionPo
   return result;
 }
 
+/** The Source failure of a check that blocked: the mark's reason, for one episode when the check says so. */
+export function blockedFailure(result: HealthCheckResult): ReturnType<typeof sourceFailure> {
+  // A pack blocked on its wanted episode is dead for that episode only.
+  return sourceFailure(`Play-time check: ${result.message}`, false, result.episodeOnly === true);
+}
+
+/** A clicked Source's check blocked this indexer's NZB alone: its Release's other Sources may still play. Not a
+ *  Source failure (isSourceFailure): that would mark the whole Release dead. `failure` is the Source's own. */
+export class SourceOnlyError extends Error {
+  constructor(readonly failure: ReturnType<typeof sourceFailure>) { super(failure.message); this.name = 'SourceOnlyError'; }
+}
+
 /**
  * Check a Source the player clicked, right before it is handed to the Backend.
  * Returns when it is healthy. Throws a Source failure (it is marked dead) when the
- * check blocks it, and a plain error (not dead) when the check could not
+ * check blocks it, a SourceOnlyError when only this indexer's NZB is at fault (its caller marks that Source alone), and a plain error (not dead) when the check could not
  * answer, for example the indexer or the news server did not.
  */
 export async function requireHealthySource(source: SourceToCheck, logPrefix = ''): Promise<void> {
@@ -88,7 +100,6 @@ export async function requireHealthySource(source: SourceToCheck, logPrefix = ''
     return;
   }
   console.log(`${logPrefix}❌ Play-time check: ${result.status} (${result.message}) — not handed to the Backend`);
-  // A pack blocked on its wanted episode is dead for that episode only.
-  if (result.status === 'blocked') throw sourceFailure(`Play-time check: ${result.message}`, false, result.episodeOnly === true);
+  if (result.status === 'blocked') throw result.sourceOnly ? new SourceOnlyError(blockedFailure(result)) : blockedFailure(result);
   throw new Error(`Play-time check could not check the Source: ${result.message}`);
 }

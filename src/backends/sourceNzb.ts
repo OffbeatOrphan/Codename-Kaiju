@@ -12,7 +12,8 @@ import { grabNzb } from './nzbGrab.js';
 import { unscrambleNzb, UNSCRAMBLE_TIME_LIMIT_MS, type UnscrambleResult } from '../archive/unscramble.js';
 import { DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../health/nntpConnection.js';
 import { devSwitchOn, logStep, timeStep } from '../utils/stepTiming.js';
-import { sourceFailure, type BackendSource } from './types.js';
+import { sourceFailure, GoesLastError, type BackendSource } from './types.js';
+import { isWantedVideo } from '../health/fileClassifier.js';
 
 export interface SourceNzb {
   /** The NZB text to upload to the Backend. */
@@ -30,15 +31,17 @@ export interface SourceNzb {
  * is uploaded then. A part's first article missing (`missing-article`) is a
  * Source failure, and nothing is uploaded either. `stopChecks` stops
  * the Walk's other checks for that retry and returns the function that starts
- * them again. `stop` (the Walk's, when it
+ * them again. `goesLast` (the hunt's): asked with a Scrambled RAR set's video length, read after Unscramble
+ * from volume 0's first article (for an episode, only when that file is the episode's); when it says so a GoesLastError is
+ * thrown and nothing uploaded. `stop` (the Walk's, when it
  * ends) cuts the grab or the Unscramble under way off: their connections close
  * at once and the original NZB comes back unchanged (the caller stops then).
  */
 export async function grabSourceNzb(
   source: BackendSource,
-  opts: { budgetMs?: number; logPrefix?: string; stopChecks?: () => () => void; stop?: AbortSignal } = {},
+  opts: { budgetMs?: number; logPrefix?: string; stopChecks?: () => () => void; stop?: AbortSignal; goesLast?: (length: number) => boolean } = {},
 ): Promise<SourceNzb> {
-  const { budgetMs = 0, logPrefix = '', stopChecks, stop } = opts;
+  const { budgetMs = 0, logPrefix = '', stopChecks, stop, goesLast } = opts;
   // The grab keeps its own download timeout and, as before this step existed,
   // its time doesn't come out of the Backend's wait.
   const nzb = await timeStep(
@@ -70,6 +73,15 @@ export async function grabSourceNzb(
     // AltMount refuses its original as it does every Scrambled RAR set. Nothing is uploaded. A missing article is a fact
     // about the post: a Source failure, the same dead mark AltMount's refusal gave it after a wasted import.
     throw sourceFailure('Unscramble found a part\'s first article missing (missing-article): not uploaded', false, true);
+  }
+  // A Scrambled RAR set's length, known only now its parts are in order: the video volume 0 holds first, for an
+  // episode the episode's own file.
+  const first = r?.changed ? r.first : undefined;
+  const wanted = first?.name !== undefined && isWantedVideo(first.name, source.episodePattern);
+  const length = wanted ? first?.length : undefined;
+  if (length !== undefined) {
+    console.log(`${logPrefix}  \u{1F9E9} Unscrambled RAR set: its video runs ${(length / 60).toFixed(1)} min`);
+    if (goesLast?.(length)) throw new GoesLastError(length);
   }
   const remainingMs = budgetMs > 0 ? Math.max(1, budgetMs - (Date.now() - afterGrab)) : 0;
   return { nzb: r ? r.nzb : nzb, remainingMs };

@@ -8,6 +8,13 @@
  * It passes only what AltMount streams (`altmountPassRule.ts`):
  * plain video, stored RAR5, a stored RAR4 set properly named and stored 7z.
  * Everything else is blocked before a segment is sampled.
+ *
+ * First, before it asks Usenet anything, it blocks a Source whose NZB leaves out an article of a file the video needs
+ * (`nzbHoles.ts`), for this indexer's Source only.
+ *
+ * Before it samples, it reads the video's length from the file's first bytes (`videoLength`): a plain video's
+ * first article (one read more), or the archive header it read anyway (a stored RAR or 7z whose video comes first).
+ * Unknown when they do not give it; an unknown length never counts against a Source.
  */
 
 import * as net from 'net';
@@ -16,9 +23,11 @@ import { downloadArchiveHeader, inspectArchive, download7zEndMetadata, isDiscIma
 import type { UsenetProvider } from '../types.js';
 import type { HealthCheckResult, HealthCheckOptions } from './types.js';
 import { downloadAndParseNzb, CircuitChangedError } from './nzbParser.js';
-import { extractFilename, videoFilesOf, isCompressedArchive, containerTypeOf, videosInArchive, postedBytes } from './fileClassifier.js';
+import { extractFilename, isWantedVideo, videoFilesOf, isCompressedArchive, containerTypeOf, videosInArchive, postedBytes } from './fileClassifier.js';
 import { findFirstArchivePart, selectMultiPartSamples, collectAllArchiveSegments, listsWholeRelease } from './archiveGrouper.js';
-import { NntpConnectionPool } from './nntpConnection.js';
+import { holeInArchive, holeInVideo } from './nzbHoles.js';
+import { NntpConnectionPool, closeGracefully, connectToUsenet } from './nntpConnection.js';
+import { videoLengthOf, videoLengthInArchive } from './videoLength.js';
 import { noteFirstArticle } from '../archive/unscramble.js';
 import { checkArticlesMultiProvider } from './articleChecker.js';
 import { whyAltMountCannotStream, whyAltMountCannotFindEpisode, altMountEpisodeNames, whyReleaseLacksEpisode, archiveVideoNames } from './altmountPassRule.js';
@@ -54,10 +63,72 @@ export async function performHealthCheck(
   searchExitIp?: string,
   onCircuitAbort?: () => void
 ): Promise<HealthCheckResult> {
-  // The video file the check picked, named on every answer (Search Flow's extra proof reads it).
-  const seen: { videoName?: string } = {};
+  // The video file the check picked, named on every answer (Search Flow's extra proof reads it), and its length once read.
+  const seen: Seen = {};
   const result = await checkNzb(nzbUrl, providers, userAgent, options, seen, pool, indexerName, searchExitIp, onCircuitAbort);
-  return seen.videoName ? { ...result, videoName: seen.videoName } : result;
+  return {
+    ...result,
+    ...(seen.videoName ? { videoName: seen.videoName } : {}),
+    ...(seen.videoLength !== undefined ? { videoLength: seen.videoLength } : {}),
+  };
+}
+
+/** What the check saw on its way, named on its answer: the video file it picked and the video's length. */
+interface Seen { videoName?: string; videoLength?: number }
+
+/** The providers in the order the check reads an article from them: the pool ones first, then the backups. */
+function readOrder(providers: UsenetProvider[]): UsenetProvider[] {
+  return [...providers.filter(p => p.enabled && p.type === 'pool'), ...providers.filter(p => p.enabled && p.type !== 'pool')];
+}
+
+/** The most a plain video's length read may take before the check goes on without it: the slowest read measured
+ *  with three Sources checked at once, 3.0 s (the middle one 0.14 s). A read cut off closes its connection politely,
+ *  its slot under the cap kept until the server has seen it go. */
+export const LENGTH_READ_MOST_MS = 3000;
+
+/**
+ * A plain video's length from its first article: each provider in turn until one sends it, within LENGTH_READ_MOST_MS.
+ * Undefined when none does in time or its bytes do not give it (the samples still say whether the article is there).
+ */
+async function readPlainVideoLength(messageId: string, providers: UsenetProvider[], pool?: NntpConnectionPool): Promise<number | undefined> {
+  let socket: net.Socket | tls.TLSSocket | undefined;
+  let cutOff = false;
+  const read = async (): Promise<number | undefined> => {
+    for (const provider of readOrder(providers)) {
+      if (cutOff) return undefined;
+      const server = { host: provider.host, port: provider.port, useTLS: provider.useTLS, username: provider.username, password: provider.password };
+      try {
+        // The pool's connection, or without a pool one of its own, closed after the read.
+        const got = pool ? await pool.acquire(provider) : await connectToUsenet(server);
+        // Cut off while it waited for a connection under the cap: the connection goes back unused.
+        if (cutOff) { if (pool) pool.release(provider, got); else closeGracefully(got); return undefined; }
+        socket = got;
+        const data = await downloadArchiveHeader([messageId], server, undefined, socket);
+        // Given back only after a clean read: a failed one may leave partial data on the connection.
+        if (pool) pool.release(provider, socket); else closeGracefully(socket);
+        socket = undefined;
+        return videoLengthOf(data);
+      } catch {
+        if (socket) { try { socket.destroy(); } catch {} socket = undefined; }
+      }
+    }
+    return undefined;
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => {
+      cutOff = true;
+      const under = socket;
+      socket = undefined;
+      if (under) closeGracefully(under);
+      resolve(undefined);
+    }, LENGTH_READ_MOST_MS);
+  });
+  try {
+    return await Promise.race([read(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function checkNzb(
@@ -65,7 +136,7 @@ async function checkNzb(
   providers: UsenetProvider[],
   userAgent: string,
   options: HealthCheckOptions,
-  seen: { videoName?: string },
+  seen: Seen,
   pool?: NntpConnectionPool,
   indexerName?: string,
   searchExitIp?: string,
@@ -85,7 +156,8 @@ async function checkNzb(
 
   try {
     // Download and parse NZB
-    const { files, password } = await downloadAndParseNzb(nzbUrl, userAgent, indexerName, searchExitIp);
+    const { files, password: nzbPassword } = await downloadAndParseNzb(nzbUrl, userAgent, indexerName, searchExitIp);
+    const password = nzbPassword?.value;
 
     if (files.length === 0) {
       return {
@@ -127,6 +199,8 @@ async function checkNzb(
     let fileType = '';
     // A pack of loose videos checked on the wanted episode's file: a verdict for that episode only.
     let episodeOnly = false;
+    // An article this indexer's NZB leaves out of a file the video needs, and whether only the asked episode needs it.
+    let hole: ReturnType<typeof holeInArchive>;
 
     if (videoFiles.length > 0) {
       // The pack is judged by the names AltMount gets: a pack naming the asked episode only as S0407 (no E) goes up
@@ -146,9 +220,11 @@ async function checkNzb(
       fileToCheck = videoFiles[wanted >= 0 ? wanted : 0];
       fileType = 'video';
       seen.videoName = names[wanted >= 0 ? wanted : 0];
+      hole = holeInVideo(videoFiles, names, files, options.episodePattern);
     } else if (archiveFiles.length > 0) {
       fileToCheck = findFirstArchivePart(archiveFiles) || archiveFiles[0];
       fileType = 'archive';
+      hole = holeInArchive(archiveFiles, files, options.episodePattern);
     } else {
       // No file named as video or archive: blocked, a disc image with its own message.
       const largest = files.reduce((a, b) => {
@@ -175,6 +251,12 @@ async function checkNzb(
       };
     }
 
+    if (hole) {
+      const message = `The NZB leaves out article ${hole.article} of ${hole.file}`;
+      log(`→ Blocked: ${message}`);
+      return { status: 'blocked', message, playable: false, password, containerType, sourceOnly: true, ...(hole.episodeOnly ? { episodeOnly: true } : {}) };
+    }
+
     log(`Checking ${fileType}: ${extractFilename(fileToCheck.subject)}`);
 
     // For archives, inspect the header to determine compression and contents
@@ -184,10 +266,7 @@ async function checkNzb(
     // The bytes the header was read from: the checked part's first article and the next ones (Unscramble reuses them).
     let inspectedHeader: Buffer | undefined;
     if (fileType === 'archive' && fileToCheck.segments.length > 0) {
-      const inspectionProviders = [
-        ...providers.filter(p => p.enabled && p.type === 'pool'),
-        ...providers.filter(p => p.enabled && p.type !== 'pool'),
-      ];
+      const inspectionProviders = readOrder(providers);
 
       for (const inspectionProvider of inspectionProviders) {
         try {
@@ -287,7 +366,7 @@ async function checkNzb(
     // Pass only what AltMount streams; decided before any segment is sampled
     if (fileType === 'archive') {
       const names = { checked: extractFilename(fileToCheck.subject), parts: archiveFiles.map(f => extractFilename(f.subject)) };
-      const blockedBecause = whyAltMountCannotStream(archiveInfo, names, release, password);
+      const blockedBecause = whyAltMountCannotStream(archiveInfo, names, release, nzbPassword?.from);
       if (blockedBecause) {
         log(`→ Blocked: ${blockedBecause}`);
         return {
@@ -311,10 +390,21 @@ async function checkNzb(
       // it again. The check reads no other part's first article: a Scrambled RAR set's are read
       // once, by Unscramble, for the Source being prepared, which refuses the set when one is missing.
       if (archiveInfo?.format === 'rar5' && inspectedHeader) noteFirstArticle(fileToCheck.segments[0].messageId, inspectedHeader);
+      // The video's length, from the header read: when the archive holds the video first (for an episode, the asked
+      // episode's file), it starts within it. Another file first (a pack's first episode, a sample) gives none.
+      const first = archiveInfo?.files[0]?.name;
+      const wantedFirst = first !== undefined && isWantedVideo(first, options.episodePattern);
+      if (wantedFirst && inspectedHeader) seen.videoLength = videoLengthInArchive(inspectedHeader);
     }
 
     // Sample articles from the selected file
     const segments = fileToCheck.segments;
+
+    // A plain video's length, from its first article, before the samples.
+    if (fileType === 'video' && segments.length > 0) {
+      seen.videoLength = await readPlainVideoLength(segments[0].messageId, providers, pool);
+      if (seen.videoLength !== undefined) log(`Length: ${(seen.videoLength / 60).toFixed(1)} min`);
+    }
 
     if (segments.length === 0) {
       return {

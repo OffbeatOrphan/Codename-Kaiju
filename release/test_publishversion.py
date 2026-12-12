@@ -229,11 +229,11 @@ class PublishCase(unittest.TestCase):
         self.out_dir = tempfile.mkdtemp(prefix='publishversion-out-')
         self.addCleanup(shutil.rmtree, self.out_dir, True)
 
-    def run_step(self, step, tag, github, actor='OffbeatOrphan', event='push'):
+    def run_step(self, step, tag, github, actor='OffbeatOrphan', event='push', repo=REPO):
         """The script's step as the workflow runs it: (exit code, what it printed, its step outputs)."""
         output = os.path.join(self.out_dir, 'github_output')
         open(output, 'w').close()
-        env = {'GITHUB_REPOSITORY': REPO, 'GITHUB_REPOSITORY_OWNER': 'OffbeatOrphan', 'GITHUB_ACTOR': actor,
+        env = {'GITHUB_REPOSITORY': repo, 'GITHUB_REPOSITORY_OWNER': 'OffbeatOrphan', 'GITHUB_ACTOR': actor,
                'GITHUB_TRIGGERING_ACTOR': actor, 'GITHUB_EVENT_NAME': event, 'GITHUB_REF_NAME': tag,
                'GITHUB_REF': 'refs/tags/' + tag, 'GITHUB_SHA': self.repo.head(), 'GITHUB_OUTPUT': output,
                'RUNNER_TEMP': self.out_dir}
@@ -338,6 +338,15 @@ class TagTest(PublishCase):
             self.assertEqual(github.calls, [])
             with open(output) as f:
                 self.assertEqual(f.read(), '')
+
+    def test_another_repo_makes_no_version(self):
+        """A repo that holds a copy of the workflow, with a Version tag in it, builds and publishes nothing."""
+        for step in ('tag', 'draft', 'publish'):
+            github = FakeGitHub()
+            code, said, outputs = self.run_step(step, 'v0.1.0', github, repo='OffbeatOrphan/another')
+            self.assertEqual(code, 1, step)
+            self.assertIn(f'A Version is made only in {REPO}', said)
+            self.assertEqual((github.calls, outputs), ([], {}), step)
 
     def test_a_version_tag_says_what_to_build(self):
         code, said, outputs = self.run_step('tag', 'v0.1.0', FakeGitHub())

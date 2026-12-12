@@ -22,6 +22,7 @@ npm run test:unit
 npm run test:integration   # commit first: it rebuilds dist/ from committed code
 npm run test:a4            # the built app in a sealed network namespace, on synthetic data only, and its cache across a restart
 npm run check:release      # the Installer and what publishes a Version: compile, lint, tests
+npm run check:upstream     # the upstream guard alone: nothing of the upstream project is left, in the files or in the build
 ```
 
 Use fabricated credentials and synthetic fixtures for testing.

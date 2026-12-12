@@ -11,6 +11,9 @@ export interface ArchiveInfo {
   files: ArchiveFile[];
   hasNestedArchive: boolean;
   hasISO: boolean;
+  /** The archive's encrypted header was decrypted with the password given and its checksum matched: the password
+   *  is the archive's (7z). Names readable while the contents are encrypted prove nothing, so leave it unset there. */
+  passwordProven?: boolean;
 }
 
 export interface ArchiveFile {
@@ -38,6 +41,7 @@ export interface EncodedHeaderInfo {
   coderProps: Buffer;    // Codec properties (LZMA1: 5 bytes, LZMA2: 1 byte)
   codecType: 'none' | 'lzma1' | 'lzma2';  // Detected compression codec
   encrypted: boolean;    // Whether AES encryption was detected
+  unpackCRC?: number;    // CRC32 of the unpacked header, when the archive gives one
   aesProps?: {           // AES-256 coder properties (for decryption)
     numCyclesPower: number;
     salt: Buffer;

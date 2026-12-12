@@ -11,8 +11,8 @@
  * Releases: a Source given with its Release's `sources` is the Release. A dead mark on it is
  * written on every one of its Sources, and a Release is dead when one of them carries a mark of the Release's, so a bad
  * upload is not tried again from another indexer, a mark written before the upload was found there included. A link
- * the indexer took down (a 404 or code 300, LinkGoneError) is that indexer's own (`linkOnly`): it marks that Source
- * alone, and the Release is dead by it only once every Source's link is. A bad NZB is the upload's: the Release's mark.
+ * the indexer took down (a 404 or code 300, LinkGoneError), or a hole in that indexer's NZB, is that indexer's own
+ * (`linkOnly`): it marks that Source alone, and the Release is dead by it only once every Source is marked. A bad NZB is the upload's: the Release's mark.
  */
 
 import fs from 'fs';
@@ -102,7 +102,7 @@ function titleOfKey(key: string): string {
 // ── State ─────────────────────────────────────────────────────────────
 
 interface ReadyEntry { data: StreamData; indexerName?: string; createdAt: number; expiresAt: number; backend?: string }
-/** A dead mark. `linkOnly`: one indexer's link taken down, not the Release's. */
+/** A dead mark. `linkOnly`: one indexer's Source's own (its link taken down, a hole in its NZB), not the Release's. */
 interface DeadNzbEntry { title: string; indexerName?: string; size?: number; error: Error; linkOnly?: boolean; createdAt: number; expiresAt: number }
 const readyCache = new Map<string, ReadyEntry>();
 const deadMarks = new Map<string, DeadNzbEntry>();

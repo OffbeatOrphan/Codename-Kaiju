@@ -17,19 +17,20 @@ import { NntpConnectionPool } from '../health/nntpConnection.js';
 import { logPrepareStart } from './streamCache.js';
 import { remember, recall, sourcesOf } from './sourceMemory.js';
 import { logPlayFailed } from '../utils/stepTiming.js';
-import { grabRelease, refusedBy, linkGone } from './releaseGrab.js';
+import { grabRelease, markSourceAlone, refusedBy, linkGone } from './releaseGrab.js';
 import { mergeLate, shiftPlaces } from './lateSources.js';
 import { getActiveBackend, PrepareCancelledError } from '../backends/index.js';
-import { sourceFailure, isSourceFailure } from '../backends/types.js';
+import { sourceFailure, isSourceFailure, GoesLastError } from '../backends/types.js';
 import { selectTimeoutMs, formatTimeoutSeconds, type TimeoutSet } from './timeoutDefaults.js';
 import type { RegenerationCandidate, ReleaseSource, StreamData } from './types.js';
 import type { PlayConfig } from '../types.js';
 import { formatBytes } from '../parsers/metadataParsers.js';
-import { checkSource, isHealthy, enabledHealthCheckProviders } from './playTimeCheck.js';
+import { blockedFailure, checkSource, isHealthy, enabledHealthCheckProviders } from './playTimeCheck.js';
 import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, type WalkDecision, type WalkEvent } from './walk.js';
 import { isGemini } from './gemini.js';
 import { episodeOf, type PlayContext } from './playContext.js';
 import { sureFirst, videoProof } from '../parsers/searchFlow.js';
+import { lookUpOdd, TITLE_LOOKUP_CAP_MS, type NameAnswer } from '../lookups/nameLookup.js';
 import { failedFor } from './searchMemory.js';
 import { backupsOf } from './backupAsk.js';
 
@@ -295,6 +296,11 @@ interface SourceRun {
   grabbedOf?: number;
   video?: StreamData;
   prepareError?: Error;
+  /** The name lookup in the hunt: `lookedUp`, its odd name was looked up before its grab; `namedSure`, the lookup
+   *  made it sure; `skipped`, its name is another title's, so it is never grabbed. */
+  lookedUp?: boolean;
+  namedSure?: boolean;
+  skipped?: boolean;
 }
 
 
@@ -384,6 +390,7 @@ export async function playEntryFromCandidates(
       isGemini: (ready, above) => isGemini(list[ready], list[above]),
       isListedLast: index => list[index].listedLast === true,
       backups: backups !== undefined,
+      ...(play.length ? { length: play.length } : {}),
     });
     const runs = new Map<number, SourceRun>();
     const runOf = (index: number): SourceRun => { let r = runs.get(index); if (!r) runs.set(index, r = {}); return r; };
@@ -427,11 +434,23 @@ export async function playEntryFromCandidates(
           const proved = play.flow ? videoProof(list[index], result.videoName, play.flow) : undefined;
           if (proved) {
             Object.assign(list[index], { flow: proved.flow, flowWhy: proved.flowWhy, proof: proved.proof });
+            delete list[index].nameCheck; // an odd name proved so is sure from then on, not looked up again
             console.log(`${tag} ✔️ #${index + 1} sure by extra proof: ${proved.flowWhy}`);
           }
           // A check whose pool was stopped (its Walk ended) was not answered: no verdict to log.
           if (!isHealthy(result) && !used?.stopped) console.log(`${tag} ❌ #${index + 1} not healthy (${result.message}) — ${list[index].title}`);
-          verdict({ type: 'checked', index, verdict: isHealthy(result) ? 'healthy' : result.status === 'blocked' ? 'blocked' : 'error', episodeOnly: result.episodeOnly === true, ...(proved ? { sure: true } : {}) });
+          // This indexer's NZB alone is at fault: its Source is marked dead here, and the Walk grabs the Release from
+          // another indexer when one is left.
+          let alone: { left?: string[] } = {};
+          if (result.sourceOnly) {
+            const left = markSourceAlone(list[index], played(index), play, blockedFailure(result));
+            if (left.length === 0) failedFor(play, list[index]);
+            else console.log(`${tag} ↪️ #${index + 1} ${played(index).indexerName}'s NZB is at fault alone: the Release's other Sources are kept`);
+            alone = { left };
+          }
+          const sure = proved || runOf(index).namedSure;
+          const length = result.videoLength !== undefined ? { length: result.videoLength } : {};
+          verdict({ type: 'checked', index, verdict: isHealthy(result) ? 'healthy' : result.status === 'blocked' ? 'blocked' : 'error', episodeOnly: result.episodeOnly === true, ...(sure ? { sure: true } : {}), ...length, ...alone });
         }, () => verdict({ type: 'checked', index, verdict: 'error' }));
     };
     // Stop the Walk's other checks for an Unscramble retry: their connections close at once (a fresh pool for later).
@@ -466,6 +485,8 @@ export async function playEntryFromCandidates(
             isCancelled: () => r.cancelled === true,
             stopChecks,
             stop: controller.signal,
+            // A Scrambled RAR set's length, read after Unscramble: one clearly too short is given back and goes last.
+            goesLast: length => walk.goesLast(index, length),
           },
         );
         if (r.cancelled) return;
@@ -477,6 +498,11 @@ export async function playEntryFromCandidates(
         post({ type: 'prepared', index, videoPath: video.videoPath });
       } catch (err) {
         if (err instanceof PrepareCancelledError || r.cancelled) return;
+        if (err instanceof GoesLastError) {
+          // Nothing was uploaded and nothing failed: the hunt puts it last (its `last` line says beside what).
+          post({ type: 'tooShort', index, length: err.length });
+          return;
+        }
         if (r.nzoId) backend.cancel(r.nzoId, 'pipeline failure').catch(() => {});
         r.prepareError = err as Error;
         console.log(`${logPrefix}❌ Failed: ${(err as Error).message}`);
@@ -487,10 +513,49 @@ export async function playEntryFromCandidates(
       }
     };
 
+    // The name lookup in the hunt: every odd name still unsure is looked up before its grab, in either setting
+    // (at play its first lookup; before the list, an answer that came after the list's 2 s). Each lookup starts when the
+    // hunt does, or when its Source joins it, and has its own TITLE_LOOKUP_CAP_MS. Another title's: skipped, never
+    // grabbed and not marked dead; one a service gives for the title: sure from now on; else unsure, grabbed, last.
+    const lookups = new Map<RegenerationCandidate, Promise<NameAnswer>>();
+    const lookUpIn = (c: RegenerationCandidate): Promise<NameAnswer> | undefined => {
+      if (c.nameCheck !== 'unsure' || !play.flow || !play.imdbId) return undefined;
+      let p = lookups.get(c);
+      if (!p) lookups.set(c, p = lookUpOdd(c.title, play.flow, play.imdbId, { capMs: TITLE_LOOKUP_CAP_MS }));
+      return p;
+    };
+    for (const c of list) lookUpIn(c);
+    const lookUpAtGrab = async (index: number): Promise<void> => {
+      const c = list[index];
+      const answer = await (lookUpIn(c) ?? Promise.resolve<NameAnswer>({ verdict: 'unsure' }));
+      if (controller.signal.aborted) return;
+      if (answer.verdict === 'another') {
+        runOf(index).skipped = true;
+        console.log(`${tag} ⏭️ ${name(index)} skipped: its name is another title's, "${answer.other}" (${answer.service})`);
+        post({ type: 'grabFailed', index, badSource: false, refused: [] });
+        return;
+      }
+      if (answer.verdict === 'asked') {
+        const why = `${answer.service} gives its name, "${answer.name}", for the title`;
+        Object.assign(c, { flow: 'sure', proof: 'name lookup', flowWhy: `${why}; by its name alone: ${c.flowWhy ?? ''}` });
+        delete c.nameCheck;
+        runOf(index).namedSure = true;
+        console.log(`${tag} ✔️ #${index + 1} sure by the name lookup: ${why}`);
+        post({ type: 'madeSure', index });
+        return;
+      }
+      console.log(`${tag} ❔ ${name(index)}: its name stays unsure (no lookup placed it), tried last`);
+    };
+
     const run = (d: WalkDecision): void => {
       switch (d.type) {
         case 'grab': {
           const c = list[d.index];
+          if (c.nameCheck === 'unsure' && !runOf(d.index).lookedUp && lookUpIn(c)) {
+            runOf(d.index).lookedUp = true;
+            void lookUpAtGrab(d.index).then(() => { if (!controller.signal.aborted && !runOf(d.index).skipped) run(d); });
+            return;
+          }
           deferred.lastVettedUrl = c.nzbUrl;
           runOf(d.index).grabbedOf = sourcesOf(c).length;
           // Asked for: a ready Source below it waits this long for its NZB.
@@ -560,6 +625,11 @@ export async function playEntryFromCandidates(
             .catch(err => console.error(`${tag} The backup indexers' Sources not taken:`, err))
             .finally(() => { if (!walk.done) post({ type: 'closed' }); });
           return;
+        case 'last': {
+          const min = (s: number) => `${(s / 60).toFixed(1)} min`;
+          console.log(`${tag} ⏬ ${name(d.index)} goes last: its video runs ${min(d.length)}, #${d.longer.index + 1}'s ${min(d.longer.length)}, TMDB says ${min(play.length!)} (not marked dead)`);
+          return;
+        }
         case 'skipIndexer':
           console.log(`${tag} ⏭️ ${d.indexer} refused a grab: skipped for the rest of the Walk, its Sources kept`);
           return;
@@ -599,6 +669,7 @@ export async function playEntryFromCandidates(
     const takeLate = (whole: RegenerationCandidate[], from = 'a slower indexer') => {
       if (walk.done) return;
       const fresh = mergeLate(list, sureFirst(eligible(whole)));
+      for (const c of fresh) lookUpIn(c); // their odd names' lookups start as they join
       // A late copy of a Release the Walk grabbed joined its Sources (here, or already in the list's Regeneration group,
       // whose candidates these are): one whose links were all gone is grabbed again.
       for (const [index, r] of runs) {
@@ -642,6 +713,7 @@ export async function playEntryFromCandidates(
         : m.grab === 'failed' ? 'grab-failed'
         : m.check === 'blocked' ? 'dead'
         : m.check === 'error' ? 'check-error'
+        : m.short && m.check === 'healthy' ? 'last (short)'
         : m.check === 'healthy' ? 'standby'
         : 'unfinished';
       const ct = r?.containerType ? `[${r.containerType}${r.video?.videoSize ? ` · ${formatBytes(r.video.videoSize)}` : ''}] ` : '';

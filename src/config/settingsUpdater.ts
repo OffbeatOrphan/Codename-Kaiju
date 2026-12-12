@@ -32,6 +32,7 @@ function applySettings(settings: {
   play?: {
     whenToResolve?: 'on-results' | 'on-tile-selection';
     healthCheckIndexers?: Record<string, boolean>;
+    oddNamesLookedUp?: 'before-list' | 'at-play';
   };
 }): void {
   // The Results settings: an old page's save keeps the three and loses the rest (its movie and TV overrides

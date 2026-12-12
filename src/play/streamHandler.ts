@@ -22,15 +22,16 @@ import { backupsOf } from './backupAsk.js';
 import { getDeliveryLog, WebDav404Error, isPlayEntryActive } from './utils.js';
 import { episodeOf, episodeForTile, playContextOfTile, type PlayContext } from './playContext.js';
 import { claimSession, getSessionPromise, getSessionBackups, playEntryFromCandidates, walkFoundNothing, type PlayBackupStream } from './playEntry.js';
-import { requireHealthySource } from './playTimeCheck.js';
+import { requireHealthySource, SourceOnlyError } from './playTimeCheck.js';
 import { WalkLimits, WALK_MAX_GRABS } from './walk.js';
-import { grabRelease, refusedBy } from './releaseGrab.js';
+import { grabRelease, markSourceAlone, refusedBy } from './releaseGrab.js';
 import { encodeTileEnvelope, parseTilePayload } from './redirectHelpers.js';
 import { serveVideo } from './delivery.js';
 import { keepAlive } from './keepAlive.js';
 import { ProxyCircuitAbortError } from '../proxy.js';
 import { resolveBaseUrl } from '../utils/urlHelpers.js';
 import { tuningInt } from '../config/tuning.js';
+import { lookUpOdd, TITLE_LOOKUP_CAP_MS } from '../lookups/nameLookup.js';
 import type { StreamData, RegenerationCandidate, RegenerationGroup, ReleaseSource } from './types.js';
 
 const pipelineAsync = promisify(pipeline);
@@ -256,7 +257,7 @@ async function grabForWalk(release: PlaySource, walk: WalkLimits | undefined, pl
  * Complete stream preparation pipeline:
  * 0. Already prepared on the Backend, or remembered ready (and its first byte still served)?
  * 1. The grab, under the walk's limits (`walk`, a clicked list entry's walk-on)
- * 2. Play-time check: only a healthy Source goes on
+ * 2. Play-time check: only a healthy Source goes on (one indexer's NZB at fault alone: back to 1 for another indexer's)
  * 3. Hand the Source to the Backend and wait for its video
  * 4. Probe the first byte
  */
@@ -304,11 +305,23 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
   // (AltMount's prepare timeout is the limit; keep-alive answers the player meanwhile).
   // The grab sorts the indexer's answer as the Play entry's Walk does; the check and the Backend use its NZB.
   // A Release: the Source whose NZB was fetched is the one checked and handed over.
-  const grabbed = await grabForWalk(playSource, walk, play, logPrefix);
-  const fetched: BackendSource = { ...source, nzbUrl: grabbed.nzbUrl, indexerName: grabbed.indexerName, searchExitIp: grabbed.searchExitIp ?? searchExitIp };
-  // Play-time check: a Source is checked before the Backend gets it, never handed over unchecked.
-  // It is the only health check, so it runs whatever the Regeneration setting.
-  await requireHealthySource(fetched, logPrefix);
+  let fetched: BackendSource;
+  for (;;) {
+    const grabbed = await grabForWalk(playSource, walk, play, logPrefix);
+    fetched = { ...source, nzbUrl: grabbed.nzbUrl, indexerName: grabbed.indexerName, searchExitIp: grabbed.searchExitIp ?? searchExitIp };
+    // Play-time check: a Source is checked before the Backend gets it, never handed over unchecked.
+    // It is the only health check, so it runs whatever the Regeneration setting.
+    try {
+      await requireHealthySource(fetched, logPrefix);
+      break;
+    } catch (err) {
+      if (!(err instanceof SourceOnlyError)) throw err;
+      // This indexer's NZB alone is at fault: its Source is dead, and the Release is grabbed from another indexer.
+      const left = markSourceAlone(playSource, grabbed, play, err.failure);
+      if (left.every(i => walk?.skips(i))) throw err;
+      console.log(`${logPrefix}↪️ ${grabbed.indexerName}'s NZB is at fault alone: trying the Release's other Sources`);
+    }
+  }
 
   const video = await backend.prepare(fetched, { logPrefix });
 
@@ -905,11 +918,23 @@ export async function handleStream(
     // This request's time is up before the next Source starts: start it, so it is warming while the
     // player follows the self-redirect, which resumes at this Source (ci).
     if (keep.timeUp() && !req.socket.destroyed) {
-      if (!isPreparing(candidate, play)) {
+      // An unsure odd name is not started before its lookup: the resumed request looks it up first.
+      if (!isPreparing(candidate, play) && candidate.nameCheck !== 'unsure') {
         getOrCreateStream(candidate, play, { verbose, walk }).catch(() => {});
       }
       selfRedirect(i);
       return;
+    }
+
+    // An odd name still unsure is looked up before it is tried, however it is reached: the clicked entry, the walk
+    // down the list after it, the Play entry's fall-through. Another title's is skipped, never grabbed.
+    if (candidate.nameCheck === 'unsure' && play?.flow && play.imdbId) {
+      const answer = await lookUpOdd(candidate.title, play.flow, play.imdbId, { capMs: TITLE_LOOKUP_CAP_MS });
+      if (req.socket.destroyed) return;
+      if (answer.verdict === 'another') {
+        console.log(`\u23ED\uFE0F Skipped [${i + 1}/${maxCandidates}]: its name is another title's, "${answer.other}" (${answer.service}) — ${candidate.title}`);
+        continue;
+      }
     }
 
     try {

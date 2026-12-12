@@ -21,9 +21,15 @@ export interface HealthCheckResult {
   /** The check sampled the wanted episode's file of a pack of loose videos: its verdict holds for that episode
    *  only, so a blocked pack is remembered dead for that episode, not for the others. */
   episodeOnly?: boolean;
+  /** Blocked for a fault of this indexer's NZB alone (a hole in it): only this Source is dead, and the Release's
+   *  Source on another indexer is still tried. */
+  sourceOnly?: boolean;
   /** The name of the video file the check picked inside the NZB (loose videos; none for an archive): Search Flow's
    *  extra proof reads it. */
   videoName?: string;
+  /** The video's length in seconds, read from the file's first bytes before the segments are sampled; absent
+   *  when they do not give it. An unknown length never counts against a Source. */
+  videoLength?: number;
 }
 
 export interface NzbFile {
@@ -31,9 +37,20 @@ export interface NzbFile {
   segments: Array<{ messageId: string; bytes: number; number: number }>;
 }
 
+/** Where the NZB's password was found: in the NZB's own metadata (a password meta, read as AltMount reads it:
+ *  nzbParser.ts), or only in its URL
+ *  (`{{…}}` or `password=`). AltMount reads the password from the NZB itself. */
+export type PasswordSource = 'nzb' | 'url';
+
+/** The NZB's password, and where it was found. */
+export interface NzbPassword {
+  value: string;
+  from: PasswordSource;
+}
+
 export interface NzbParseResult {
   files: NzbFile[];
-  password?: string;
+  password?: NzbPassword;
 }
 
 export interface HealthCheckOptions {

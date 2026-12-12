@@ -109,6 +109,13 @@ def refuse_all_but_the_owner(env):
                       f"{' and '.join(sorted(a or 'nobody' for a in actors))}'s, not the repo owner's ({owner}).")
 
 
+def refuse_another_repo(env):
+    """Refused unless this run is in the app's own repo: the workflow's file is in every copy of it."""
+    repo = env.get('GITHUB_REPOSITORY')
+    if repo != versionfile.REPO:
+        raise Refused(f'A Version is made only in {versionfile.REPO}, and this run is in {repo}. Delete the tag here.')
+
+
 def write_outputs(env, **outputs):
     with open(env['GITHUB_OUTPUT'], 'a') as f:
         for key, value in outputs.items():
@@ -302,6 +309,7 @@ def main(argv=None, env=None, command=run):
     args = parser.parse_args(argv)
     env = os.environ if env is None else env
     try:
+        refuse_another_repo(env)
         refuse_all_but_the_owner(env)
         STEPS[args.step](env, args.root, command)
     except Refused as e:

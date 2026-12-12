@@ -11,7 +11,9 @@
 
 import { logStep } from '../utils/stepTiming.js';
 import { deduplicateAndPreFilter, applyUserFilters } from './resultProcessor.js';
-import { markSources, flowTitleOf, type FlowTitle } from '../parsers/searchFlow.js';
+import { markSources, flowTitleOf, oddNameQuery, type FlowTitle } from '../parsers/searchFlow.js';
+import { TITLE_LOOKUP_CAP_MS, sharedNameLookup, lookUpOdd, within, type NameAnswer, type NameLookup } from '../lookups/nameLookup.js';
+import { config } from '../config/index.js';
 import { releaseSourcesOf } from './kaijuSearch.js';
 import { candidatesOf } from './streamBuilder.js';
 import { recall } from '../play/sourceMemory.js';
@@ -37,22 +39,32 @@ export interface ListRule {
   holdsSure(found: any[]): boolean;
   /** The Hunt's candidates of what the list keeps. */
   candidates(found: any[]): RegenerationCandidate[];
+  /** Look up the odd names among these Releases (the name lookup), waiting at most `capMs` for the answers;
+   *  what the list keeps reads them. A later answer is still read by the list's later passes (late Sources). Nothing
+   *  when odd names are looked up at play (`PlayConfig.oddNamesLookedUp`). */
+  lookUp(found: any[], capMs?: number): Promise<void>;
 }
 
 /** A title's facts as its search keeps them: what the list's order reads (`ListFacts`), and what the list's
  *  Streams and play context read. */
-export type TitleFacts = ListFacts & { episodesInSeason?: number; episodeAired?: string; runtime?: number };
+export type TitleFacts = ListFacts & {
+  episodesInSeason?: number; episodeAired?: string; runtime?: number;
+  /** The title's length on TMDB in seconds: a film's, or the episode's own; TMDB's only, beside `runtime`
+   *  (any source's, for the bitrate). The play context carries it as its `length`. */
+  tmdbLength?: number;
+};
 
 /** A title's facts from its title lookup and its search context: its Search Flow title, the remake filter's, and
  *  what the list's Streams read. */
 export function titleFactsOf(
-  titleInfo: Pick<ResolvedTitleInfo, 'hasRemake' | 'episodeName' | 'year' | 'titleYear' | 'episodesInSeason' | 'episodeAired' | 'runtime'>,
+  titleInfo: Pick<ResolvedTitleInfo, 'hasRemake' | 'episodeName' | 'year' | 'titleYear' | 'episodesInSeason' | 'episodeAired' | 'runtime' | 'tmdbLength'>,
   searchCtx: SearchContext,
 ): TitleFacts {
   return {
     flow: flowTitleOf(searchCtx),
     hasRemake: titleInfo.hasRemake, episodeName: titleInfo.episodeName, year: titleInfo.year, titleYear: titleInfo.titleYear,
     episodesInSeason: titleInfo.episodesInSeason, episodeAired: titleInfo.episodeAired, runtime: titleInfo.runtime,
+    ...(titleInfo.tmdbLength ? { tmdbLength: titleInfo.tmdbLength } : {}),
   };
 }
 
@@ -64,22 +76,41 @@ export interface AskedTitle { manifestKey: string; type: string; imdbId: string;
  *  count; the list's Regeneration group keeps it, every play of the list reads it). */
 export interface TitleRule { facts: TitleFacts; play: PlayContext; rule: ListRule }
 
-/** The list's rule for a title: the one maker the list path, Try it and the tests share. */
-export function listRuleForTitle(asked: AskedTitle, facts: TitleFacts): TitleRule {
+/** The list's rule for a title: the one maker the list path, Try it and the tests share. `names`: the name lookup (a
+ *  test's stand-in; the services' by default). */
+export function listRuleForTitle(asked: AskedTitle, facts: TitleFacts, { names = sharedNameLookup }: { names?: NameLookup } = {}): TitleRule {
   const play = makePlayContext({
     manifestKey: asked.manifestKey, type: asked.type, imdbId: asked.imdbId, season: asked.season, episode: asked.episode,
-    aired: facts.episodeAired, episodesInSeason: facts.episodesInSeason, flow: facts.flow, show: asked.show,
+    aired: facts.episodeAired, episodesInSeason: facts.episodesInSeason, flow: facts.flow, show: asked.show, length: facts.tmdbLength,
   });
-  return { facts, play, rule: listRule(facts, play) };
+  return { facts, play, rule: listRule(facts, play, asked.imdbId, names) };
 }
 
 /** The list's rule for a title's facts and a play context (whose dead marks count). */
-function listRule(facts: ListFacts, play: PlayContext): ListRule {
+function listRule(facts: ListFacts, play: PlayContext, imdbId: string, names: NameLookup): ListRule {
+  // The name lookup's answers for this list's odd names, by release name.
+  const answers = new Map<string, NameAnswer>();
+  const mark = (sources: any[]) => markSources(sources, facts.flow, release => answers.get(release));
+  const lookUp = async (found: any[], capMs = TITLE_LOOKUP_CAP_MS): Promise<void> => {
+    // Looked up at play (the Playback setting): the list goes out at once, every odd name unsure; the Hunt looks them up
+    if (config.play?.oddNamesLookedUp === 'at-play') return;
+    const waits = mark(found).filter(r => r.nameCheck === 'unsure' && !answers.has(r.title) && oddNameQuery(r.title, facts.flow))
+      .map(r => lookUpOdd(r.title, facts.flow, imdbId, { names }).then(answer => { answers.set(r.title, answer); }));
+    if (waits.length > 0) await within(Promise.all(waits).then(() => undefined), capMs, undefined);
+  };
   const keeps = (found: any[], { logged = false } = {}): any[] => {
     // Tag each Source with its origin (searchers don't emit it natively).
     const tagged = found.map(r => (r.origin ? r : { ...r, origin: 'indexer' }));
     const deduped = deduplicateAndPreFilter(tagged, facts.hasRemake, facts.episodeName, facts.year, facts.titleYear);
-    const main = markSources(deduped.results, facts.flow), packs = markSources(deduped.deprioritizedPacks, facts.flow);
+    // Search Flow's marks; an odd name the name lookup says is another title's leaves the list, with why
+    const another = (r: any) => r.nameCheck === 'another';
+    const marked = mark(deduped.results), markedPacks = mark(deduped.deprioritizedPacks);
+    const main = marked.filter(r => !another(r)), packs = markedPacks.filter(r => !another(r));
+    const dropped = [...marked, ...markedPacks].filter(another);
+    if (dropped.length > 0 && logged) {
+      console.log(`🚫 Dropped ${dropped.length} Source(s) whose name is another title's (${main.length + packs.length} remaining)`);
+      for (const r of dropped) console.log(`   ✂️  "${r.title}" [${r.indexerName || r.origin}]: ${r.flowWhy}`);
+    }
     // Dead marks on both the main Sources and the deprioritized packs: yearless season packs of remade shows take the
     // deprioritized path (applyRemakeFilter) and would otherwise bypass them.
     const filterStart = performance.now();
@@ -97,6 +128,7 @@ function listRule(facts: ListFacts, play: PlayContext): ListRule {
     keeps,
     holdsSure: found => keeps(found).some(s => s.flow === 'sure'),
     candidates: found => candidatesOf(keeps(found)),
+    lookUp,
   };
 }
 

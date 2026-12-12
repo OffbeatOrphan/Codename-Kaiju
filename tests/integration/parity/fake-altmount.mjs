@@ -115,7 +115,8 @@ export async function createFakeAltmount(listen) {
       if (!sources.has(tag)) { res.writeHead(404); res.end(); return; }
       if (indexerDown && !req.headers['x-fake-copy']) { res.writeHead(indexerDown, { 'Retry-After': '60' }); res.end('indexer unavailable'); return; }
       res.writeHead(200, { 'Content-Type': 'application/x-nzb' });
-      const nzb = sources.get(tag).nzb ?? `<nzb><file subject="${tag}"/></nzb>`;
+      const listed = req.headers['x-fake-copy'] ? undefined : sources.get(tag).listed;
+      const nzb = listed ?? sources.get(tag).nzb ?? `<nzb><file subject="${tag}"/></nzb>`;
       const stalled = stalledGrabs.get(tag);
       if (stalled) { res.write(nzb.slice(0, nzb.length / 2)); await stalled; res.end(nzb.slice(nzb.length / 2)); return; }
       res.end(nzb);
@@ -334,6 +335,14 @@ export async function createFakeAltmount(listen) {
         files.join('') + `</nzb>\n`;
       sources.get(tag).noEpisodeFile = opts.noEpisodeFile === true;
       return nzb;
+    },
+    /** The suite's indexer leaves article `number` of the file whose name ends in `file` out of its NZB of this Source;
+     *  another indexer's copy of it stays whole. */
+    leaveOut(tag, file, number) {
+      const source = sources.get(tag);
+      source.listed = source.nzb.replace(/<file .*?<\/file>/gs, f => !f.includes(`${file}&quot;`) ? f
+        : f.replace(new RegExp(`<segment [^>]*number="${number}">[^<]*</segment>`), ''));
+      if (source.listed === source.nzb) throw new Error(`no article ${number} of a file ${file} in ${tag}'s NZB`);
     },
     /** Why real AltMount v0.4.0 would fail this NZB's RAR set, or null if it would accept it. */
     rarVolumeCheck(nzbText) { return rarVolumeCheck(nzbText, volumeOf); },

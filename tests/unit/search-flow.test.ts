@@ -43,6 +43,13 @@ test('the loose rule gives every row of the shared table its answer', () => {
   for (const row of table()) assert.equal(looseMatch(row.release, titleOf(row)) ? 'keep' : 'drop', row.loose, `${row.release} as ${row.label}`);
 });
 
+test('the strict rule passes a release whose name was mis-decoded and its accents then dropped', () => {
+  // As seen in a real search: Kuruluş's UTF-8 read as Windows-1252 (KuruluÅŸ), then made plain
+  const title: FlowTitle = { type: 'series', name: 'Kuruluş Osman', season: 6, episode: 30, aired: '2025-06-04' };
+  assert.deepEqual(strictMatch('KuruluAY.Osman.S06E30.1080p.ATR.WEB-DL.AAC2.0.H.264-AJ', title),
+    { ok: true, why: '', fits: 'the name and episode fit' });
+});
+
 /** The first row of the table for this release and label. */
 function row(release: string, label: string): Row {
   const found = table().find(r => r.release === release && r.label === label);

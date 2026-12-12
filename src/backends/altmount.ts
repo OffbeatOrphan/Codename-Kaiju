@@ -243,7 +243,7 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
     },
 
     async prepare(source, opts = {}) {
-      const { logPrefix = '', timeoutMs = 0, onJob, stopChecks, stop } = opts;
+      const { logPrefix = '', timeoutMs = 0, onJob, stopChecks, stop, goesLast } = opts;
       const isCancelled = () => opts.isCancelled?.() === true || stop?.aborted === true;
       if (!settings.apiKey) throw configError('API key');
       const apiKey = settings.apiKey;
@@ -251,7 +251,7 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
       // tracking) through the shared step, and uploads it.
       let grabbed: Awaited<ReturnType<typeof grabSourceNzb>>;
       try {
-        grabbed = await grabSourceNzb(source, { budgetMs: timeoutMs, logPrefix, stopChecks, stop });
+        grabbed = await grabSourceNzb(source, { budgetMs: timeoutMs, logPrefix, stopChecks, stop, goesLast });
       } catch (err) {
         if (isCancelled()) throw new PrepareCancelledError();
         throw err;

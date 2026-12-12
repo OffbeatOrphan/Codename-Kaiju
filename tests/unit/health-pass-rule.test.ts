@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { performHealthCheck } from '../../src/health/index.ts';
 import { archiveFixture, nzbWithNews, type F } from './health-nzb.ts';
 
-type Opts = { served?: boolean; password?: string; missing?: string[]; archiveInspection?: boolean };
+type Opts = { served?: boolean; password?: string | string[]; heads?: string[]; encoding?: string; missing?: string[]; archiveInspection?: boolean; url?: (tag: string) => string };
 
 /** Health-check one NZB. */
 async function check(files: F[], { archiveInspection = true, ...opts }: Opts = {}) {
@@ -33,8 +33,18 @@ const plainVideo = Buffer.concat([Buffer.from('1a45dfa3a34286810142f7810142f2810
 const plainPieces = (ext: string): F[] => [0, 1, 2].map(i => ({ name: `Movie.${ext}.00${i + 1}`, segs: 1, data: plainVideo.subarray(i * 1000, (i + 1) * 1000) }));
 /** Number-named parts in an order that is not the volume order (a Scrambled set). */
 const scrambled = (parts: string[]): F[] => [2, 0, 3, 1].map((v, i) => fx(parts[v], `Movie.${10 + i}`));
+/** stored.zip marked encrypted (general purpose flag bit 0, in its local and central headers), as a ZIP encrypted with a
+ *  password is. */
+function encryptedZip(): F {
+  const data = Buffer.from(archiveFixture('stored.zip'));
+  for (const [signature, flagsAt] of [['504b0304', 6], ['504b0102', 8]] as const) {
+    const header = Buffer.from(signature, 'hex');
+    for (let i = data.indexOf(header); i >= 0; i = data.indexOf(header, i + 4)) data[i + flagsAt] |= 1;
+  }
+  return { name: 'stored.zip', segs: 3, data };
+}
 
-const verified: Array<[string, F[]]> = [
+const verified: Array<[string, F[], Opts?]> = [
   ['a stored RAR5 set in volume order', rar5Parts.map(p => fx(p))],
   ['a hash-named stored RAR5 set', rar5Parts.map((p, i) => fx(p, `a1b2c3d4e5f60718aa${i}`))],
   ['a Scrambled stored RAR5 set', scrambled(rar5Parts)],
@@ -48,11 +58,28 @@ const verified: Array<[string, F[]]> = [
   ['a hash-named stored RAR4 set named .partNNN.rar', rar4As(i => `1696c6a0b9e3f2d4c5.part00${i + 1}.rar`)],
   ['a stored RAR4 archive in one .rar', [fx('rar4-stored-single.rar', 'Movie.rar')]],
   ['a stored RAR4 set named old style in capitals', rar4As(i => (i ? `MOVIE.R0${i - 1}` : 'MOVIE.RAR'))],
+  // AltMount v0.4.0 streamed stored 7z with an encrypted header, taking the password from the NZB.
+  ['a stored 7z with an encrypted, packed header and its password in the NZB', [fx('encrypted-packed-header.7z')], { password: 'secret' }],
+  ['a stored 7z with an encrypted header not packed and its password in the NZB', [fx('encrypted-plain-header.7z')], { password: 'secret' }],
+  // AltMount v0.4.0 trims spaces off the NZB's password (parser.go, extractNzbPassword).
+  ['a stored 7z with an encrypted header and its password in the NZB with spaces around it', [fx('encrypted-packed-header.7z')], { password: ' secret\n\t' }],
+  ['a stored 7z with an encrypted header whose data IV holds bytes like a file list\'s start, and its password in the NZB', [fx('encrypted-iv-like-files-info.7z')], { password: 'secret' }],
+  // AltMount v0.4.0 takes the meta types password, pass, pwd and password_hash in any letter case (parser.go).
+  ...['Password', 'PASS', 'pwd', 'password_hash'].map((type): [string, F[], Opts] =>
+    [`a stored 7z with an encrypted header and its password in the NZB's meta type "${type}"`, [fx('encrypted-packed-header.7z')], { heads: [`<meta type="${type}">secret</meta>`] }]),
+  ['a stored 7z with an encrypted header, its password in the NZB and an entity in its title meta', [fx('encrypted-packed-header.7z')], { password: 'secret', heads: ['<meta type="title">Tom &amp; Jerry</meta>'] }],
+  // AltMount's library reads the metas of every <head>, the last of a type winning, and skips a password type that is
+  // only spaces.
+  ['a stored 7z with an encrypted header, a wrong password in the NZB\'s first head and its password in the second', [fx('encrypted-packed-header.7z')], { heads: ['<meta type="password">not-it</meta>', '<meta type="password">secret</meta>'] }],
+  ['a stored 7z with an encrypted header, its password in the NZB and a password type of spaces', [fx('encrypted-packed-header.7z')], { heads: ['<meta type="password">secret</meta><meta type="pwd"> </meta>'] }],
+  ['a stored 7z with an encrypted header and its password in the NZB under two password types', [fx('encrypted-packed-header.7z')], { heads: ['<meta type="password">secret</meta><meta type="PWD"> secret </meta>'] }],
+  ['a stored 7z with an encrypted header and its password, not all ASCII, in an NZB of UTF-8', [fx('encrypted-accent-password.7z')], { password: 'sécret' }],
+  ['a stored 7z with an encrypted header and its password in an NZB that names another encoding', [fx('encrypted-packed-header.7z')], { password: 'secret', encoding: 'iso-8859-1' }],
 ];
 
-for (const [what, files] of verified) {
+for (const [what, files, opts] of verified) {
   test(`${what} is verified as a stored archive`, async () => {
-    const { result, stats } = await check(files);
+    const { result, stats } = await check(files, opts);
     assert.equal(result.status, 'verified_stored', result.message);
     assert.equal(result.playable, true);
     assert.equal(result.containerType, 'MKV');
@@ -73,6 +100,31 @@ const blocked: Array<[string, F[], string, Opts?]> = [
   ['an encrypted 7z', [fx('encrypted.7z')], 'Encrypted archive (no password)'],
   ['an encrypted 7z with its password in the NZB', [fx('encrypted.7z')], 'Encrypted archive (password in NZB)', { password: 'secret' }],
   ['a 7z with encrypted names', [fx('encrypted-names.7z')], 'Encrypted archive (no password)'],
+  ['a stored 7z with an encrypted header and no password', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)'],
+  ['a stored 7z with an encrypted header and a wrong password in the NZB', [fx('encrypted-packed-header.7z')], 'Encrypted archive (password in NZB)', { password: 'not-it' }],
+  // AltMount reads the password from the NZB itself, not from its URL.
+  ['a stored 7z with an encrypted header and its password only in the URL (password=)', [fx('encrypted-packed-header.7z')], 'Encrypted archive (password only in the NZB URL)', { url: tag => `http://indexer.invalid/${tag}.nzb?password=secret` }],
+  ['a stored 7z with an encrypted header and its password only in the URL ({{…}})', [fx('encrypted-plain-header.7z')], 'Encrypted archive (password only in the NZB URL)', { url: tag => `http://indexer.invalid/${tag}{{secret}}.nzb` }],
+  // Its password is " secret": AltMount trims the NZB's to "secret", which does not open it.
+  ['a stored 7z with an encrypted header whose password starts with a space', [fx('encrypted-space-password.7z')], 'Encrypted archive (password in NZB)', { password: ' secret' }],
+  // AltMount reads the last password meta, and one that is empty or only spaces is none.
+  ['a stored 7z with an encrypted header and an empty last password meta', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)', { password: ['secret', ''] }],
+  ['a stored 7z with an encrypted header and a password meta of spaces', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)', { password: '  ' }],
+  // AltMount's NZB library reads a meta's type attribute only: a meta named password holds none.
+  ['a stored 7z with an encrypted header and its password in a meta named password', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)', { heads: ['<meta name="password">secret</meta>'] }],
+  // AltMount's NZB library takes a meta's raw inner XML: "secr&#101;t" or "<![CDATA[secret]]>" is not "secret" there.
+  ['a stored 7z with an encrypted header and its NZB password written with an entity', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)', { password: 'secr&#101;t' }],
+  ['a stored 7z with an encrypted header and its NZB password in CDATA', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)', { password: '<![CDATA[secret]]>' }],
+  ['a stored 7z with an encrypted header and its NZB password with a comment in it', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)', { password: 'sec<!-- -->ret' }],
+  ['a stored 7z with an encrypted header and its NZB password with an entity in its type', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)', { heads: ['<meta type="p&#97;ss">secr&#101;t</meta>'] }],
+  ['a stored 7z with an encrypted header, its password in the NZB\'s first head and a wrong one in the second', [fx('encrypted-packed-header.7z')], 'Encrypted archive (password in NZB)', { heads: ['<meta type="password">secret</meta>', '<meta type="password">not-it</meta>'] }],
+  // AltMount takes the first password type its map gives, in an order Go makes random: two different ones are none.
+  ['a stored 7z with an encrypted header and two password types in the NZB that differ', [fx('encrypted-packed-header.7z')], 'Encrypted archive (no password)', { heads: ['<meta type="pwd">not-it</meta><meta type="password">secret</meta>'] }],
+  // AltMount's NZB library reads the XML in the encoding it names; the health check reads it as UTF-8. A password
+  // outside ASCII may then be other letters for AltMount.
+  ['a stored 7z with an encrypted header and its password, not all ASCII, in an NZB that names another encoding', [fx('encrypted-accent-password.7z')], 'Encrypted archive (no password)', { password: 'sécret', encoding: 'iso-8859-1' }],
+  ['a compressed 7z with an encrypted header and its password in the NZB', [fx('encrypted-compressed.7z')], 'Compressed archive', { password: 'secret' }],
+  ['an encrypted ZIP with its password in the NZB', [encryptedZip()], 'Encrypted archive (password in NZB)', { password: 'secret' }],
   ['an encrypted RAR5', [fx('rar5-encrypted.rar')], 'Encrypted archive (no password)'],
   ['an encrypted RAR5 with its password in the NZB', [fx('rar5-encrypted.rar')], 'Encrypted archive (password in NZB)', { password: 'secret' }],
   ['a RAR5 with encrypted names', [fx('rar5-encrypted-names.rar')], 'Encrypted archive (no password)'],

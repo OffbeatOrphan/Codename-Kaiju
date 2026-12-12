@@ -1,6 +1,6 @@
 {
   "name": "codename-kaiju",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Self-hosted Usenet streaming for Stremio and other players",
   "main": "dist/server.js",
   "type": "module",

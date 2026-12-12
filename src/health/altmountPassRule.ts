@@ -4,7 +4,8 @@
  * AltMount is Codename: Kaiju's one Backend, and the health check passes a Source
  * only when AltMount is shown to stream it: plain video, stored RAR5 (in
  * volume order, hash-named, or put in order by Unscramble at play time), a
- * stored RAR4 set whose parts are properly named and stored 7z.
+ * stored RAR4 set whose parts are properly named and stored 7z (also one whose header is encrypted, when the
+ * NZB's own password opened it).
  * Everything else is blocked, each case with its own message. Nothing that was
  * not seen to play passes: "proven only".
  */
@@ -12,6 +13,7 @@
 import type { ArchiveInfo } from '../archive/index.js';
 import { hasVideoContent } from '../archive/index.js';
 import { VIDEO_EXTENSIONS, type ArchiveRelease } from './fileClassifier.js';
+import type { PasswordSource } from './types.js';
 
 /** The NZB's archive files, as the health check names them: the part whose header it read, and every archive file. */
 export interface ArchiveNames {
@@ -44,14 +46,30 @@ function isPlainPiece(name: string): boolean {
 }
 
 /**
+ * Why the encrypted archive can't be streamed, or null when it can: AltMount v0.4.0 streamed stored 7z with an
+ * encrypted header, taking the password from the NZB itself. So a 7z passes on when its header
+ * was opened and its checksum matched with the password of the NZB's own metadata; the other rules still apply
+ * (stored, a video). Every other encrypted archive was not seen to play.
+ */
+function whyEncryptedCannotStream(info: ArchiveInfo, passwordFrom?: PasswordSource): string | null {
+  if (!passwordFrom) return 'Encrypted archive (no password)';
+  if (passwordFrom === 'url') return 'Encrypted archive (password only in the NZB URL)';
+  if (info.format === '7z' && info.passwordProven) return null;
+  return 'Encrypted archive (password in NZB)';
+}
+
+/**
  * Why AltMount can't stream this archive, or null when it can. `info` is the
  * archive inspection (null when no provider could read the header); `names`
- * the NZB's archive files; `release` the release they are; `password` is the NZB's password, if it has one.
+ * the NZB's archive files; `release` the release they are; `passwordFrom` where the NZB's password was found, if
+ * it has one.
  */
-export function whyAltMountCannotStream(info: ArchiveInfo | null, names: ArchiveNames, release: ArchiveRelease, password?: string): string | null {
+export function whyAltMountCannotStream(info: ArchiveInfo | null, names: ArchiveNames, release: ArchiveRelease, passwordFrom?: PasswordSource): string | null {
   if (!info) return 'Archive header unreadable';
-  // Encrypted with or without a password: not seen to play.
-  if (info.encrypted) return password ? 'Encrypted archive (password in NZB)' : 'Encrypted archive (no password)';
+  if (info.encrypted) {
+    const whyEncrypted = whyEncryptedCannotStream(info, passwordFrom);
+    if (whyEncrypted) return whyEncrypted;
+  }
   if (info.hasNestedArchive) return 'Nested archive';
   if (info.format === 'zip') return 'ZIP archive';
   // AltMount v0.4.0 streams a stored RAR4 set named `.partNN.rar` and one named `.rar` + `.rNN`, and refuses a Scrambled one ("all files failed validation"); Unscramble reads RAR5 only.

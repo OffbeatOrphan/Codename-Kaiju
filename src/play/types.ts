@@ -48,6 +48,8 @@ export interface RegenerationCandidate {
   flowWhy?: string;
   /** The extra proof that made a maybe sure: at list time, or the Play-time check's (the NZB's video file). */
   proof?: string;
+  /** An odd name the name lookup left unsure: it is hunted after every other maybe, and its list entry says so. */
+  nameCheck?: 'unsure';
   /** The Release's Sources, one per indexer, in search order. Absent in a group saved by an older Version: then the
    *  candidate is its only Source. */
   sources?: ReleaseSource[];

@@ -299,6 +299,43 @@ export async function resolveRuntimeFromTmdb(imdbId: string): Promise<number | u
 }
 
 /**
+ * An episode's own length on TMDB in seconds (the runtime of `/tv/{id}/season/{s}/episode/{e}`), the one a Source
+ * clearly shorter goes last against, asked while the search runs. Undefined when TMDB has no number for that very
+ * episode (none given, or no such episode), has no key or fails: no length check then. The show's TMDB id is the one
+ * its /find recorded, else /find is asked.
+ */
+export async function resolveEpisodeRuntimeFromTmdb(imdbId: string, season: number, episode: number): Promise<number | undefined> {
+  const cacheKey = `episodeRuntime:tmdb:${imdbId}:${season}:${episode}`;
+  const cached = idCache.get<number>(cacheKey);
+  if (cached !== undefined) return cached;
+  const apiKey = config.searchConfig?.tmdbApiKey;
+  if (!apiKey || !/^tt\d+$/.test(imdbId)) return undefined;
+  try {
+    const id = idCache.get<{ idValue: string }>(`id:${imdbId}:tmdb`)?.idValue ?? (await findOnTmdb(imdbId, 'series'))?.id;
+    if (!id) return undefined;
+    const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
+    const response = await axios.get(`https://api.themoviedb.org/3/tv/${id}/season/${season}/episode/${episode}`, {
+      params: isReadAccessToken ? {} : { api_key: apiKey },
+      headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
+      timeout: 5000,
+    });
+    const runtime = response.data?.runtime;
+    if (typeof runtime === 'number' && runtime > 0) {
+      const seconds = runtime * 60;
+      idCache.set(cacheKey, seconds);
+      console.log(`🎯 TMDB episode runtime: ${imdbId} S${season}E${episode} → ${runtime}min`);
+      return seconds;
+    }
+  } catch (error) {
+    // A 404 is TMDB having no such episode: no number, said by nothing.
+    if ((error as { response?: { status?: number } }).response?.status !== 404) {
+      console.warn(`⚠️  Failed to resolve TMDB episode runtime for ${imdbId} S${season}E${episode}:`, (error as Error).message);
+    }
+  }
+  return undefined;
+}
+
+/**
  * A show's alternative titles on TMDB (`/tv/{id}/alternative_titles`), every one TMDB lists (a country may give a name
  * twice: as often as given, the most common counted so). Asked for a foreign show the title lookup may name by them;
  * the show's TMDB id is the one its /find recorded. [] when TMDB has none, has no key or fails.
@@ -829,7 +866,7 @@ let inFlightTokenRefresh: Promise<string | null> | null = null;
  * Get a TVDB bearer token, cached for 23 hours. Concurrent callers share a
  * single in-flight login when the cache is empty.
  */
-async function getTvdbToken(): Promise<string | null> {
+export async function getTvdbToken(): Promise<string | null> {
   const cached = idCache.get<string>('tvdb:token');
   if (cached) {
     console.log('🔗 Using cached TVDB token');

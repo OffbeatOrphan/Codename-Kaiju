@@ -173,6 +173,7 @@ export const config: Config = {
         seasonPack: wait('PLAY_SEASON_PACK_TIMEOUT', PLAY_WAIT_DEFAULTS.seasonPack),
       },
       healthCheckIndexers: saved?.healthCheckIndexers,
+      oddNamesLookedUp: saved?.oddNamesLookedUp === 'at-play' ? 'at-play' : 'before-list',
     };
   },
 };
