@@ -179,14 +179,19 @@ type program struct {
 	providerAddr    string // never to be seen in its log
 }
 
+// freeAddr is an address nobody listens on. Its port is below those the kernel gives out by itself, or a connection of
+// this very test could take it before the program does.
 func freeAddr(t testing.TB) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		addr := fmt.Sprintf("127.0.0.1:%d", 15000+rand.N(15000))
+		if ln, err := net.Listen("tcp", addr); err == nil {
+			_ = ln.Close()
+			return addr
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().String()
+	t.Fatal("no free port")
+	return ""
 }
 
 func startProgram(t testing.TB, ctx context.Context) *program {
@@ -433,6 +438,23 @@ func (p *program) opensGate(c api.CopyCheck) {
 	p.t.Helper()
 	if types, last := p.check(c).ends(); types != "send gate" {
 		p.t.Fatalf("check of %s: %q, the last %+v; want send, then gate", c.ID, types, last)
+	}
+}
+
+// idle waits until the provider has answered everything it was asked.
+func (p *program) idle() {
+	p.t.Helper()
+	for {
+		var h api.Health
+		p.call("GET", "/v1/health", nil, http.StatusOK, &h)
+		if h.Pool.Busy == 0 && h.Pool.Waiting == 0 {
+			return
+		}
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-p.ctx.Done():
+			p.t.Fatalf("still at work: %+v", h.Pool)
+		}
 	}
 }
 

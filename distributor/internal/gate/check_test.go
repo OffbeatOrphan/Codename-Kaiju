@@ -307,18 +307,27 @@ func TestACopyRefusedOrForgottenDuringItsCheckGetsNoMoreEvents(t *testing.T) {
 	})
 }
 
-// Two copies of one upload: the pieces are the later one's, and gone with it.
-func TestTheGateStaysShutWhenAFirstPieceIsNotHeld(t *testing.T) {
+// The bytes of a first piece may take as long as they like, or never come: that it is there opens the gate.
+func TestTheGateOpensWhileAFirstPieceIsStillFetched(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		pieces := makePieces("shared", 400)
-		reg := register("a", pieces, pieces[0])
-		reg.Register(copies.Copy{ID: "b", Pieces: pieces})
-		reg.Forget("b")
-		up := newFakeUpstream(func(ask *recordedAsk) { after(time.Millisecond, 1, ask, okAnswer(ask.req)) })
-		r := start(newGate(up, nil), reg, "a")
-		wantTypes(t, r, api.EventSend, api.EventIncomplete)
-		if r.events[1].Reason != "first_piece_not_held" {
-			t.Fatalf("reason %q", r.events[1].Reason)
+		pieces := makePieces("late", 400)
+		reg := register("late", pieces, pieces[0], "outside@example.invalid")
+		asked := map[string]bool{}
+		up := newFakeUpstream(func(ask *recordedAsk) {
+			if ask.req.Verb == nntp.STAT {
+				asked[ask.req.MsgID] = true
+				after(time.Millisecond, 1, ask, okAnswer(ask.req))
+			}
+		})
+		r := start(newGate(up, nil), reg, "late")
+		wantTypes(t, r, api.EventSend, api.EventGate)
+		if !asked["outside@example.invalid"] {
+			t.Error("a first piece outside the sample was not asked for")
+		}
+		for _, a := range up.snapshotAsks() {
+			if a.req.Verb == nntp.BODY && a.ctx.Err() == nil {
+				t.Errorf("%s is still fetched after the gate opened", a.req.MsgID)
+			}
 		}
 	})
 }

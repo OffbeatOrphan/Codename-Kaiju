@@ -29,10 +29,20 @@ export interface CopyCheck {
   id: string;
   /** Settles when enough pieces are there to hand the copy to AltMount, or the check ended before. */
   send: Promise<CheckVerdict>;
-  /** Settles when the gate may open (every asked piece there, the first pieces held), or the check ended before. */
+  /** Settles when the gate may open (every asked piece and every first piece there), or the check ended before. */
   gate: Promise<CheckVerdict>;
   /** Stop checking. The copy stays registered until `forget`. */
   stop(): void;
+}
+
+/** How AltMount's asks for a copy's pieces went while the copy did not play (GET /v1/copies/{id}). */
+export interface CopyAnswers {
+  /** It was left without an answer for a piece: what it made of the copy may be wrong. */
+  unanswered: boolean;
+  /** An answer came after its attempt had ended. It asks again itself, but may give up. */
+  late: boolean;
+  /** The provider does not have one of the copy's own pieces. */
+  missing: boolean;
 }
 
 export interface DistributorNotice { type: 'hole' | 'big_hole'; copy: string; missing: number; at: number; of: number }
@@ -65,6 +75,8 @@ export interface Distributor {
   refuse(id: string): Promise<void>;
   playing(id: string, playing: boolean): Promise<void>;
   forget(id: string): Promise<void>;
+  /** How AltMount's asks for the copy's pieces went; null when the program cannot say. Never rejects. */
+  answers(id: string): Promise<CopyAnswers | null>;
   /** The login and address AltMount is given instead of the provider's; null until `configure` worked once (the program
    *  says how many connections). */
   altmountDoor(): { host: string; port: number; username: string; password: string; connections: number } | null;

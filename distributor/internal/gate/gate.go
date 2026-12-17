@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -109,10 +110,12 @@ type check struct {
 
 	share      int // the STATs all checks together may keep waiting
 	yes, asked int
+	lost       chan struct{} // a first piece turned out gone while it was fetched
 }
 
 // Check runs the gate's check on the copy registered under id: SendThreshold pieces, then "send", then the rest of
-// GateThreshold and the first pieces, then "gate". emit is called from Check's goroutine, with one event that ends it.
+// GateThreshold and every first piece, then "gate". Until then first pieces are fetched for the backend too, but the gate
+// does not wait for them: in a set of hundreds of parts they are hundreds of MB. emit is called from Check's goroutine, with one event that ends it.
 // Without one it ends when ctx does, and when the copy is refused or forgotten meanwhile.
 func (g *Gate) Check(ctx context.Context, reg *copies.Registry, id string, emit func(api.Event)) {
 	if ctx.Err() != nil {
@@ -121,7 +124,7 @@ func (g *Gate) Check(ctx context.Context, reg *copies.Registry, id string, emit 
 	set := g.settings()
 	kaiju, _ := set.Split(g.up.Status().Plan)
 	c := &check{g: g, ctx: ctx, reg: reg, id: id, set: set, emit: emit, start: time.Now(),
-		share: max(leastConnections, kaiju) * set.StatInflight}
+		share: max(leastConnections, kaiju) * set.StatInflight, lost: make(chan struct{}, 1)}
 	cp, _, ok := reg.Get(id)
 	if !ok {
 		c.tell(api.EventIncomplete, "not_registered")
@@ -158,7 +161,9 @@ func (g *Gate) Check(ctx context.Context, reg *copies.Registry, id string, emit 
 		return
 	}
 	c.say(api.EventSend, "")
-	if !c.ask(rest, dedup(cp.FirstPieces), nil) {
+	firsts := dedup(cp.FirstPieces)
+	defer c.fetch(firsts)()
+	if !c.ask(rest, without(firsts, gateSample), nil) {
 		return
 	}
 	c.say(api.EventGate, "")
@@ -189,8 +194,44 @@ func (c *check) tell(typ, reason string) {
 // window is how many STATs this check may keep waiting now: an even part of what all checks may.
 func (c *check) window() int { return max(1, c.share/int(c.g.checks.Load())) }
 
-// ask STATs the pieces and fetches and holds the first pieces. True when every one is there; else the check is at its
-// end, and has said so.
+// fetch gets first pieces for the backend and holds them, until the function it gives is called. The check ends when one is
+// gone, whatever its STAT said. One that does not come for another reason is asked for by the backend itself.
+func (c *check) fetch(firsts []string) (stop func()) {
+	ctx, cancel := context.WithCancel(c.ctx)
+	next := make(chan string, len(firsts))
+	for _, m := range firsts {
+		next <- m
+	}
+	close(next)
+	var wg sync.WaitGroup
+	for range min(firstPiecesAtOnce, len(firsts)) {
+		wg.Go(func() {
+			for m := range next {
+				if ctx.Err() != nil || !c.stands() {
+					return
+				}
+				ans := nntp.Wait(ctx, c.g.up.Submit(ctx, nntp.Request{Verb: nntp.BODY, MsgID: m, Priority: nntp.Prepare, Side: nntp.KaijuSide}))
+				switch {
+				case ans.Missing():
+					c.reg.MarkMissing(m)
+					select {
+					case c.lost <- struct{}{}:
+					default:
+					}
+				case ans.Present() && ans.Body != nil:
+					c.reg.Hold(m, ans.Body)
+				}
+			}
+		})
+	}
+	return func() {
+		cancel()
+		wg.Wait()
+	}
+}
+
+// ask STATs the pieces and the first pieces, which are not counted. True when every one is there; else the check is at
+// its end, and has said so.
 func (c *check) ask(pieces, firsts []string, slow <-chan time.Time) bool {
 	type result struct {
 		msgid string
@@ -206,14 +247,10 @@ func (c *check) ask(pieces, firsts []string, slow <-chan time.Time) bool {
 	}
 	defer stop()
 
-	var out, firstsOut int
+	var out int
 	var missing, failed string // why, once a piece is not there or could not be had
 	take := func(r result) {
-		if r.first {
-			firstsOut--
-		} else {
-			out--
-		}
+		out--
 		switch {
 		case r.ans.Missing():
 			c.reg.MarkMissing(r.msgid)
@@ -221,13 +258,11 @@ func (c *check) ask(pieces, firsts []string, slow <-chan time.Time) bool {
 			if r.first {
 				missing = "first_piece_430"
 			}
-		case !r.ans.Present() || r.first && r.ans.Body == nil:
+		case !r.ans.Present():
 			failed = "provider_error"
 			if r.ans.Code == 0 && r.ans.Reason != "" {
 				failed = r.ans.Reason
 			}
-		case r.first && !c.reg.Hold(r.msgid, r.ans.Body):
-			failed = "first_piece_not_held"
 		default:
 			if !r.first {
 				c.yes++
@@ -241,20 +276,21 @@ func (c *check) ask(pieces, firsts []string, slow <-chan time.Time) bool {
 		if c.ctx.Err() != nil || !c.stands() {
 			return false
 		}
-		for ; out < c.window() && len(pieces) > 0; pieces = pieces[1:] {
+		for out < c.window() && len(firsts)+len(pieces) > 0 {
+			first := len(firsts) > 0
+			from := &pieces
+			if first {
+				from = &firsts
+			} else {
+				c.asked++
+			}
 			out++
-			c.asked++
-			msgid := pieces[0]
+			msgid := (*from)[0]
+			*from = (*from)[1:]
 			wait := c.g.stat(ctx, msgid, nntp.Check, c.set.RetryLate.D())
-			wg.Go(func() { results <- result{msgid: msgid, ans: wait()} })
+			wg.Go(func() { results <- result{msgid: msgid, first: first, ans: wait()} })
 		}
-		for ; firstsOut < firstPiecesAtOnce && len(firsts) > 0; firsts = firsts[1:] {
-			firstsOut++
-			msgid := firsts[0]
-			p := c.g.up.Submit(ctx, nntp.Request{Verb: nntp.BODY, MsgID: msgid, Priority: nntp.Prepare, Side: nntp.KaijuSide})
-			wg.Go(func() { results <- result{msgid: msgid, first: true, ans: nntp.Wait(ctx, p)} })
-		}
-		if out+firstsOut == 0 {
+		if out == 0 {
 			return true
 		}
 
@@ -266,6 +302,8 @@ func (c *check) ask(pieces, firsts []string, slow <-chan time.Time) bool {
 			continue
 		case <-slow:
 			late = true
+		case <-c.lost:
+			missing = "first_piece_430"
 		case r := <-results:
 			take(r)
 		}
@@ -362,6 +400,15 @@ func dedup(in []string) []string {
 		}
 	}
 	return out
+}
+
+// without is in, less what others holds too.
+func without(in, others []string) []string {
+	have := make(map[string]bool, len(others))
+	for _, s := range others {
+		have[s] = true
+	}
+	return slices.DeleteFunc(slices.Clone(in), func(s string) bool { return have[s] })
 }
 
 // pickSample chooses count (2 or more) of the pieces spread evenly, the first and the last among them; all when there

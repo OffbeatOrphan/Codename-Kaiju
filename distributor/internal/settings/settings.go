@@ -31,7 +31,8 @@ type Settings struct {
 	GateWait Seconds `json:"gate_wait_sec"`
 	// RetryLate: a STAT on the wire this long is asked again on another connection, the first answer wins.
 	RetryLate Seconds `json:"retry_late_sec"`
-	// SilentProvider: with no byte from the provider this long, AltMount is answered 436.
+	// SilentProvider: with no byte from the provider this long, AltMount is answered 436, and what waits on that connection
+	// may be asked on another too.
 	SilentProvider Seconds `json:"silent_provider_sec"`
 
 	// QuietZoneMS: no first byte of an answer goes out within this many ms of AltMount's 2 s attempt limit.

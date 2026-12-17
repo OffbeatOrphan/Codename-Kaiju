@@ -330,11 +330,19 @@ func slow(d time.Duration) func(*session, ask) string {
 
 var home = nntp.Provider{Host: "news.example", Port: 119, Username: testUser, Password: testPass}
 
-// start is a pool on this provider, without a network.
+// start is a pool on this provider, without a network, past its first login.
 func (p *provider) start(t *testing.T, plan int, set settings.Settings) *Pool {
 	pool := p.pool(t)
 	pool.Configure(home, plan, set)
+	pastFirstLogin(pool)
 	return pool
+}
+
+// pastFirstLogin: the pool opens what it needs at once, as after a good answer.
+func pastFirstLogin(pool *Pool) {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	pool.works = true
 }
 
 // pool is one without its settings yet.

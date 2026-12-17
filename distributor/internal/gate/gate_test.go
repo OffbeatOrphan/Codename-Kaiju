@@ -255,11 +255,6 @@ func TestFewerPiecesThanSendThreshold(t *testing.T) {
 	if events[1].Yes != 120 || events[1].Asked != 120 {
 		t.Fatalf("gate = %+v, want Yes=120 Asked=120", events[1])
 	}
-	for _, f := range firsts {
-		if p := reg.Piece(f); p.Held == nil {
-			t.Errorf("first piece %s not held", f)
-		}
-	}
 }
 
 func TestExactly300And750Pieces(t *testing.T) {
@@ -410,8 +405,8 @@ func TestDuplicateMessageIDListedTwiceIsAskedOnce(t *testing.T) {
 			t.Errorf("STAT %s asked %d times, want 1", mid, c)
 		}
 	}
-	if len(bodyCounts) != 2 {
-		t.Fatalf("unique BODYs = %d, want 2", len(bodyCounts))
+	if len(bodyCounts) > 2 {
+		t.Fatalf("unique BODYs = %d, want 2 at most", len(bodyCounts))
 	}
 	for mid, c := range bodyCounts {
 		if c != 1 {
@@ -495,119 +490,75 @@ func TestSlowCopyGivesWayAfterSlowCopySec(t *testing.T) {
 	})
 }
 
-func TestFirstPiecesFetchedAtPrepare8AtATimeAndHeldBeforeGate(t *testing.T) {
+func TestFirstPiecesAreFetched8AtATimeAtPrepareUntilTheGateOpens(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pieces := makePieces("vols", 400)
 		firsts := make([]string, 20)
-		for i := range 20 {
+		for i := range firsts {
 			firsts[i] = pieces[i*20]
 		}
 		reg := copies.NewRegistry()
 		reg.Register(copies.Copy{ID: "vols", Pieces: pieces, FirstPieces: firsts, Episodes: 1})
 
-		var (
-			mu          sync.Mutex
-			heldBodies  []*recordedAsk
-			bodyStarted = make(chan struct{}, 20)
-		)
+		var mu sync.Mutex
+		var bodies []*recordedAsk
+		var last *recordedAsk // the STAT that keeps the gate shut
+		stats := 0
 		up := newFakeUpstream(func(ask *recordedAsk) {
 			ask.pending.MarkSent(1)
+			mu.Lock()
+			defer mu.Unlock()
 			if ask.req.Verb == nntp.STAT {
+				if stats++; stats == 400 {
+					last = ask
+					return
+				}
 				ask.resolve(okAnswer(ask.req))
 				return
 			}
 			if ask.req.Priority != nntp.Prepare || ask.req.Side != nntp.KaijuSide {
 				t.Errorf("first piece BODY request = %+v, want Prepare + KaijuSide", ask.req)
 			}
-			mu.Lock()
-			heldBodies = append(heldBodies, ask)
-			mu.Unlock()
-			bodyStarted <- struct{}{}
+			bodies = append(bodies, ask)
 		})
-
 		set := settings.Default()
 		set.SendThreshold = 300
 		set.GateThreshold = 400
 		g := gate.New(up, nil)
 		g.Configure(set)
 
-		var (
-			evMu   sync.Mutex
-			events []api.Event
-			done   = make(chan struct{})
-		)
+		var events []api.Event
+		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			g.Check(context.Background(), reg, "vols", func(ev api.Event) {
-				if ev.Type == api.EventGate {
-					for _, f := range firsts {
-						want := "body-" + f + "\r\n.\r\n"
-						if got := string(reg.Piece(f).Held); got != want {
-							t.Errorf("first piece %s held = %q, want %q before gate", f, got, want)
-						}
-					}
-				}
-				evMu.Lock()
-				events = append(events, ev)
-				evMu.Unlock()
-			})
+			g.Check(context.Background(), reg, "vols", func(ev api.Event) { events = append(events, ev) })
 		}()
-
-		synctest.Wait()
-
-		// All 400 STATs are done, and exactly 8 BODYs should be in flight; gate must NOT have fired yet.
-		evMu.Lock()
-		if len(events) != 1 || events[0].Type != api.EventSend {
-			t.Fatalf("events while BODYs pending = %+v, want [send] only", events)
-		}
-		evMu.Unlock()
-
-		mu.Lock()
-		if len(heldBodies) != 8 {
-			t.Fatalf("concurrent BODYs = %d, want 8", len(heldBodies))
-		}
-		mu.Unlock()
-
-		// Resolve BODYs in waves; verify peak never exceeds 8 and gate waits until the 20th is held.
-		resolved := 0
-		for resolved < 20 {
+		for answered := 0; answered < 12; answered++ { // the other 8 are still on their way when the gate opens
+			synctest.Wait()
 			mu.Lock()
-			var batch []*recordedAsk
-			if resolved < len(heldBodies) {
-				batch = append(batch, heldBodies[resolved:]...)
+			if out := len(bodies) - answered; out != 8 {
+				t.Fatalf("%d BODYs at once after %d answers, want 8", out, answered)
 			}
+			a := bodies[answered]
 			mu.Unlock()
-			if len(batch) == 0 {
-				<-bodyStarted
-				synctest.Wait()
-				continue
-			}
-			// Keep the very last one held momentarily to assert gate waits for all 20.
-			for _, a := range batch {
-				if resolved == 19 {
-					synctest.Wait()
-					evMu.Lock()
-					if len(events) != 1 {
-						t.Fatalf("gate fired before last first piece held: %+v", events)
-					}
-					evMu.Unlock()
-				}
-				a.resolve(okAnswer(a.req))
-				resolved++
-				synctest.Wait()
+			a.resolve(okAnswer(a.req))
+			synctest.Wait()
+			if got, want := string(reg.Piece(a.req.MsgID).Held), "body-"+a.req.MsgID+"\r\n.\r\n"; got != want {
+				t.Errorf("first piece %s held = %q, want %q", a.req.MsgID, got, want)
 			}
 		}
-
+		if len(events) != 1 || events[0].Type != api.EventSend {
+			t.Fatalf("events with a STAT pending = %+v, want [send]", events)
+		}
+		last.resolve(okAnswer(last.req))
 		<-done
-
-		up.mu.Lock()
-		peakBody := up.peakBODY
-		up.mu.Unlock()
-		if peakBody != 8 {
-			t.Fatalf("peak concurrent BODYs = %d, want 8", peakBody)
-		}
 		if len(events) != 2 || events[1].Type != api.EventGate || events[1].Yes != 400 || events[1].Asked != 400 {
 			t.Fatalf("events = %+v, want [send, gate(400/400)]", events)
+		}
+		for _, a := range bodies[12:] {
+			if a.ctx.Err() == nil {
+				t.Errorf("%s is still fetched after the gate opened", a.req.MsgID)
+			}
 		}
 	})
 }
@@ -935,7 +886,7 @@ func Test502AndOtherFailuresGiveIncompleteNeverBad(t *testing.T) {
 		},
 		{
 			name:      "phase2_first_piece_502",
-			failAt:    "phase2_body",
+			failAt:    "phase2_first",
 			ans:       nntp.Answer{Code: 502, Conn: 1},
 			wantTypes: []string{api.EventSend, api.EventIncomplete},
 		},
@@ -951,7 +902,8 @@ func Test502AndOtherFailuresGiveIncompleteNeverBad(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pieces := makePieces(tc.name, 400)
 			reg := copies.NewRegistry()
-			reg.Register(copies.Copy{ID: tc.name, Pieces: pieces, FirstPieces: []string{pieces[0]}, Episodes: 1})
+			const outside = "first@example.invalid" // a first piece the sample does not hold
+			reg.Register(copies.Copy{ID: tc.name, Pieces: pieces, FirstPieces: []string{pieces[0], outside}, Episodes: 1})
 
 			var statCount int
 			up := newFakeUpstream(func(ask *recordedAsk) {
@@ -971,7 +923,7 @@ func Test502AndOtherFailuresGiveIncompleteNeverBad(t *testing.T) {
 						return
 					}
 				}
-				if ask.req.Verb == nntp.BODY && tc.failAt == "phase2_body" {
+				if ask.req.Verb == nntp.STAT && ask.req.MsgID == outside && tc.failAt == "phase2_first" {
 					ans := tc.ans
 					ans.MsgID = ask.req.MsgID
 					ask.resolve(ans)

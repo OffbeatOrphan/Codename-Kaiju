@@ -266,6 +266,28 @@ func TestProcessSIGTERMAndStaleSocketReplacement(t *testing.T) {
 	assertSocketRemoved(t, sockPath)
 }
 
+func TestProcessSignalledAgainWhileStoppingExitsCleanly(t *testing.T) {
+	for range 20 {
+		proc := startDistributor(t, filepath.Join(t.TempDir(), "ctrl.sock"))
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = proc.cmd.Process.Signal(syscall.SIGTERM)
+				}
+			}
+		}()
+		waitCleanExit(t, proc)
+		close(stop)
+		<-done
+	}
+}
+
 // The parts together: a plan of 1, the door's login, and a copy as it stood before a restart.
 func TestProcessConfiguredServesItsDoorAndTakesACopyBack(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -381,7 +381,7 @@ func (s *Server) count(cs *connState) (over, ok bool) {
 			}
 		}
 		more := s.live >= s.peak || (s.maxConnections > 0 && s.live >= s.maxConnections)
-		if !more || try == 20 {
+		if !more || try == 2 {
 			break
 		}
 		s.mu.Unlock()

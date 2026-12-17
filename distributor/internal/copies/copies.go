@@ -23,11 +23,24 @@ type State struct {
 	Refused bool
 	// Playing: its requests go first.
 	Playing bool
+	// Unanswered: while it did not play, the backend was left without an answer for one of its pieces: it was told to try
+	// again later, a body that was promised did not come, or an answer is overdue now (Overdue). What the backend made of
+	// the copy then proves nothing of it.
+	Unanswered bool
+	// Late: an answer for one of its pieces came after the backend's attempt had ended, which asks again itself.
+	Late bool
 }
 
 type entry struct {
-	copy  Copy
-	state State
+	copy    Copy
+	state   State
+	overdue map[string]bool // pieces
+}
+
+func (e *entry) standing() State {
+	s := e.state
+	s.Unanswered = s.Unanswered || len(e.overdue) > 0
+	return s
 }
 
 // Registry is one backend's copies. All its methods may be called from anywhere at once.
@@ -50,7 +63,7 @@ func (r *Registry) Register(c Copy) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.forget(c.ID)
-	r.copies[c.ID] = &entry{copy: c}
+	r.copies[c.ID] = &entry{copy: c, overdue: map[string]bool{}}
 	for _, m := range c.Pieces {
 		r.owner[m] = c.ID
 	}
@@ -114,7 +127,7 @@ func (r *Registry) Get(id string) (Copy, State, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if e := r.copies[id]; e != nil {
-		return e.copy, e.state, true
+		return e.copy, e.standing(), true
 	}
 	return Copy{}, State{}, false
 }
@@ -134,7 +147,7 @@ func (r *Registry) Piece(msgid string) Piece {
 	defer r.mu.RUnlock()
 	p := Piece{CopyID: r.owner[msgid], Extra: r.extra[msgid], Missing: r.missing[msgid], Held: r.held[msgid]}
 	if e := r.copies[p.CopyID]; e != nil {
-		p.State = e.state
+		p.State = e.standing()
 	}
 	return p
 }
@@ -146,6 +159,45 @@ func (r *Registry) MarkMissing(msgid string) {
 	if r.owner[msgid] != "" {
 		r.missing[msgid] = true
 	}
+}
+
+// Unanswered and Late note it of the copy the piece belongs to, unless that plays.
+func (r *Registry) Unanswered(msgid string) { r.note(msgid, func(s *State) { s.Unanswered = true }) }
+func (r *Registry) Late(msgid string)       { r.note(msgid, func(s *State) { s.Late = true }) }
+
+func (r *Registry) note(msgid string, change func(*State)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.copies[r.owner[msgid]]; e != nil && !e.state.Playing {
+		change(&e.state)
+	}
+}
+
+// Overdue notes that the backend's attempt for a piece passed without an answer, unless its copy plays. It counts as
+// unanswered until the piece is answered.
+func (r *Registry) Overdue(msgid string, overdue bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.copies[r.owner[msgid]]
+	switch {
+	case e == nil:
+	case overdue && !e.state.Playing:
+		e.overdue[msgid] = true
+	case !overdue:
+		delete(e.overdue, msgid)
+	}
+}
+
+// LacksPiece: the provider said 430 for one of the copy's own pieces.
+func (r *Registry) LacksPiece(id string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for m := range r.missing {
+		if r.owner[m] == id && !r.extra[m] {
+			return true
+		}
+	}
+	return false
 }
 
 // Hold keeps a piece's real bytes (as nntp.Answer.Body) ready for the backend, while its copy is registered; false when

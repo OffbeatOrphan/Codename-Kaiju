@@ -420,6 +420,80 @@ test('AltMount fails a copy whose gate is not open yet: the gate says whether it
   }
 });
 
+for (const [what, answers, dead] of [
+  ['was told to try again later', { unanswered: true }, false],
+  ['got an answer too late', { late: true }, false],
+  ['was told to try again later, but the provider lacks another piece', { unanswered: true, missing: true }, true],
+  ['got an answer for every piece', {}, true],
+] as const) {
+  test(`AltMount fails a copy whose gate is open and ${what}: ${dead ? 'dead' : 'it gives way'}`, async () => {
+    useDistributor();
+    const title = movies('ok');
+    const bad = { ...title.candidates[0], tag: `${title.candidates[0].tag}-rej`, title: `Rejected.${title.candidates[0].title}`, size: 40e9 };
+    bad.nzbUrl = altmount.addRejected(bad.tag, bad.title);
+    title.candidates.unshift(bad);
+    fake.answered(bad.tag, answers);
+    await captureLogs(async () => { await (await hunt(title)).ended; });
+    assert.equal(recall(bad, title.play).dead !== undefined, dead);
+    await onlyRegistered(title.candidates[1].tag);
+    assert.equal(altmount.queued(bad.tag), undefined);
+  });
+}
+
+test('a copy AltMount has ready though it was left without an answer does not play: its job goes, it is not dead, the next plays', async () => {
+  useDistributor();
+  const title = movies('wrongsizes', 'ok');
+  const [wrong, ok] = title.candidates;
+  fake.answered(wrong.tag, { unanswered: true });
+  let video!: PreparedVideo;
+  await captureLogs(async () => { const h = await hunt(title); video = h.video; await h.ended; });
+  assert.match(video.videoPath, new RegExp(ok.tag));
+  assert.equal(recall(wrong, title.play).dead, undefined);
+  await onlyRegistered(ok.tag);
+  assert.equal(altmount.queued(wrong.tag), undefined, 'AltMount would give it again as it is');
+});
+
+test('a copy prepared for two showings at once plays for neither when AltMount was left without an answer', async () => {
+  useDistributor();
+  const title = movies('shared');
+  const [{ tag }] = title.candidates;
+  altmount.slowImports(tag, 300);
+  fake.answered(tag, { unanswered: true });
+  const [source] = title.candidates;
+  cacheNzbContent(source.nzbUrl, await (await fetch(source.nzbUrl)).text());
+  await captureLogs(async () => {
+    const other = makePlayContext({ manifestKey: 'other', type: 'movie', imdbId: `tt${tag}other` });
+    const both = await Promise.allSettled([click(title), getOrCreateStream({ ...source, title: `${source.title}.too` }, other, { verbose: false })]);
+    for (const r of both) assert.ok(r.status === 'rejected' && !isSourceFailure(r.reason) && /without an answer/.test(r.reason.message), String((r as any).reason));
+  });
+  assert.equal(fake.checksOf(tag).length, 1, 'one registration');
+  altmount.slowImports(tag, 0);
+  await onlyRegistered();
+});
+
+test('a copy kept as ready is shared by a later showing, whatever AltMount was not answered since', async () => {
+  useDistributor();
+  const title = movies('kept');
+  await captureLogs(async () => { await (await hunt(title)).ended; });
+  fake.answered(title.candidates[0].tag, { unanswered: true });
+  const [source] = title.candidates;
+  const other = makePlayContext({ manifestKey: 'other', type: 'movie', imdbId: `tt${source.tag}other` });
+  await captureLogs(async () => { await getOrCreateStream({ ...source, title: `${source.title}.too` }, other, { verbose: false }); });
+});
+
+test('a program that stopped while AltMount had the copy leaves it unproven, ready or not', async () => {
+  useDistributor();
+  const { prepare } = await healthyCopy('restarted');
+  let ready!: (v: PreparedVideo) => void;
+  const done = prepare(new Promise(r => { ready = r; })).then(() => undefined, (e: Error) => e);
+  await turns();
+  fake.crash();
+  ready({ nzoId: '7', videoPath: '/movies/restarted.mkv', videoSize: 1 });
+  const err = await done;
+  assert.match(err!.message, /Distributor stopped/);
+  assert.equal(isSourceFailure(err), false);
+});
+
 test('gate_wait_sec setting changes the gate wait duration and timeout message', async t => {
   useDistributor();
   fake.plan(run, (c: Check) => c.send());
@@ -541,6 +615,7 @@ for (const when of ['under its check', 'after its gate opened'] as const) {
     const [down, ok] = title.candidates;
     if (when === 'under its check') fake.plan(down.tag, (c: Check) => c.send());
     altmount.slowImports(down.tag, 60_000);
+    altmount.slowImports(ok.tag, 300);
     await captureLogs(async () => {
       const playing = hunt(title);
       await until(() => altmount.queued(down.tag) === 'processing' && fake.checksOf(ok.tag).length === 1, 'AltMount prepares the first');
@@ -549,6 +624,8 @@ for (const when of ['under its check', 'after its gate opened'] as const) {
       if (when === 'under its check') { fake.down = false; fake.checksOf(down.tag)[0].end('stopped', 'distributor_stopped'); await turns(); }
       altmount.giveUp(down.tag);
       await until(() => altmount.queued(down.tag) !== 'processing', 'AltMount fails it');
+      await until(() => altmount.queued(ok.tag) === 'processing', 'AltMount prepares the next');
+      fake.down = false;
       await playing;
     });
     altmount.slowImports(down.tag, 0);

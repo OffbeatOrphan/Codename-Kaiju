@@ -88,6 +88,7 @@ func TestGoodCopyPlaysByteForByte(t *testing.T) {
 // wantsAllRefused: every piece of a dead copy is answered 430 at AltMount's door, and the provider is not asked.
 func wantsAllRefused(t *testing.T, p *program, srv *fakeprovider.Server, f *film) {
 	t.Helper()
+	p.idle() // what the check had asked for when the copy was refused is still counted
 	before := srv.Stats().ByVerb["BODY"]
 	if err := p.client().fetch(p.ctx, "BODY", f.ids, func(i int, a answer) error {
 		if a.code != 430 {
@@ -123,6 +124,9 @@ func TestDeadCopies(t *testing.T) {
 			f := newFilm(tc.name, 750, 500)
 			f.addTo(srv)
 			srv.SetFault(f.ids[tc.missing], tc.fault)
+			if tc.fault.BodyMissing { // another answer keeps the gate shut until the body's is here
+				srv.SetFault(f.ids[1], fakeprovider.Fault{Delay: 400 * time.Millisecond})
+			}
 			types, last := p.check(copyOf(f, 0, 300)).ends()
 			if types != tc.events || last.Reason != tc.reason {
 				t.Fatalf("events %q, the last %+v; want %q for %s", types, last, tc.events, tc.reason)
@@ -221,19 +225,21 @@ func TestThreeCopiesWithinThePlan(t *testing.T) {
 // A copy checked alone has as many asks out as Codename: Kaiju's share of the plan holds. The provider never answers
 // them, so they can only pile up.
 func TestCheckFillsItsShare(t *testing.T) {
-	f := newFilm("wide", 800, 500)
-	srv := startProvider(t, fakeprovider.Options{}, f)
+	f, good := newFilm("wide", 800, 500), newFilm("good", 1, 500)
+	srv := startProvider(t, fakeprovider.Options{}, f, good)
 	for _, id := range f.ids {
 		srv.SetFault(id, fakeprovider.Fault{Silent: true})
 	}
 	ctx := deadline(t)
 	p := startProgram(t, ctx)
 	set := patient()
-	set.RetryLate = 10 // no piece is asked twice
+	set.RetryLate, set.SilentProvider = 10, 30 // no piece is asked twice
 	const plan = 30
 	p.configure(srv.Provider(), plan, set)
 	share, _ := set.Split(plan)
 	want := share * set.StatInflight
+	p.opensGate(copyOf(good)) // logins are opened one by one until one was answered
+	srv.ResetStats()
 
 	ck := p.check(copyOf(f))
 	waitCtx, ended := context.WithCancel(ctx)
@@ -317,8 +323,9 @@ func TestPlaybackGoesBeforeChecks(t *testing.T) {
 	t.Logf("the slowest piece took %v, the provider's own 200 ms among it", slowest.Round(time.Millisecond))
 }
 
-// A piece the provider answers only after AltMount's 2 s: AltMount asks again, the provider is asked once.
-func TestLatePieceIsAskedOnce(t *testing.T) {
+// A piece the provider answers only after AltMount's 2 s: AltMount has it at its first ask, and the provider is asked once
+// more at most, on another connection.
+func TestLatePieceComesAtTheFirstAsk(t *testing.T) {
 	ctx := deadline(t)
 	f := newFilm("late", 40, 4096)
 	srv := startProvider(t, fakeprovider.Options{}, f)
@@ -330,12 +337,12 @@ func TestLatePieceIsAskedOnce(t *testing.T) {
 		srv.SetFault(f.ids[i], fakeprovider.Fault{Delay: 3 * time.Second, Times: 1})
 	}
 	answers := p.readAll(f)
-	if answers[7].tries < 2 && answers[21].tries < 2 && answers[33].tries < 2 {
-		t.Error("no piece was asked again, so nothing was tested")
-	}
 	for _, i := range late {
-		if n := srv.Stats().Count("BODY", f.ids[i]); n != 1 {
-			t.Errorf("the provider was asked %d times for late piece %d, want 1", n, i)
+		if answers[i].tries != 1 {
+			t.Errorf("AltMount asked %d times for late piece %d, want 1", answers[i].tries, i)
+		}
+		if n := srv.Stats().Count("BODY", f.ids[i]); n < 1 || n > 2 {
+			t.Errorf("the provider was asked %d times for late piece %d, want 2 at most", n, i)
 		}
 	}
 }

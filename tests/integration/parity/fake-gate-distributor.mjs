@@ -6,19 +6,21 @@
 // - `copies`: the copies registered now, by id: { copy, refused, playing }. `checks`: every check, in order.
 // - `calls`: what it was asked, in order: 'check <id>', 'refuse <id>', 'playing <id> true', 'forget <id>'.
 // - `onRefuse(copy)`: what a refusal does beyond (fake AltMount's refusePieces).
+// - `answered(prefix, answers)`: how AltMount's asks for that copy's pieces went (`unanswered`, `late`, `missing`).
 // - `notice(n)`: a notice, as its check ahead sends. `down`: while true the program is not up.
 
 /**
  * @param {{ calls?: string[], onRefuse?: (copy: any) => void, onForget?: (copy: any) => void }} [opts]
  */
 export function createFakeDistributor({ calls = [], onRefuse, onForget } = {}) {
-  const copies = new Map(), checks = [], plans = [], listeners = new Set();
+  const copies = new Map(), checks = [], plans = [], answered = [], listeners = new Set();
   let saved;
 
   const fake = {
     calls, copies, checks, down: false, restarted: 0,
     crash() { fake.restarted++; },
     plan(prefix, steps) { plans.unshift({ prefix, steps }); },
+    answered(prefix, answers) { answered.unshift({ prefix, answers }); },
     notice(n) { for (const listener of [...listeners]) listener(n); },
     /** The checks of the copies whose pieces start with this prefix. */
     checksOf: prefix => checks.filter(c => c.copy.pieces[0]?.startsWith(prefix)),
@@ -81,6 +83,11 @@ export function createFakeDistributor({ calls = [], onRefuse, onForget } = {}) {
       const c = copies.get(id);
       copies.delete(id);
       if (c) onForget?.(c.copy);
+    },
+    async answers(id) {
+      const copy = copies.get(id)?.copy;
+      if (fake.down || !copy) return null;
+      return { unanswered: false, late: false, missing: false, ...answered.find(a => copy.pieces[0]?.startsWith(a.prefix))?.answers };
     },
     // The fake news server is asked as it is without the Distributor.
     ownDoor: real => real,

@@ -175,7 +175,14 @@ func Build(spec Spec) (*Release, error) {
 		if err != nil {
 			return nil, err
 		}
-		posted = append(posted, postedFile{filename: spec.Name + ".7z", data: arc})
+		if spec.NumVolumes == 1 {
+			posted = append(posted, postedFile{filename: spec.Name + ".7z", data: arc})
+			break
+		}
+		size := (len(arc) + spec.NumVolumes - 1) / spec.NumVolumes
+		for i := 0; i*size < len(arc); i++ {
+			posted = append(posted, postedFile{filename: fmt.Sprintf("%s.7z.%03d", spec.Name, i+1), data: arc[i*size : min((i+1)*size, len(arc))]})
+		}
 
 	default:
 		return nil, fmt.Errorf("unknown release kind %q", spec.Kind)

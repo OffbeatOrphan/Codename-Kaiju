@@ -110,8 +110,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	// Install signal handlers before printing ready so an immediate SIGTERM is caught cleanly.
 	sigCh := make(chan os.Signal, 2)
+	// They stay until the process ends: a late second signal must not change the exit code.
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(sigCh)
 
 	stdinClosed := make(chan struct{})
 	go func() {

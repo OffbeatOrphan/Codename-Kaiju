@@ -65,7 +65,7 @@ type Standing struct {
 // Event types of a copy's check, in the order they can come: at most one "send", then one that ends it.
 const (
 	EventSend       = "send"       // SendThreshold pieces are there: hand the copy to AltMount
-	EventGate       = "gate"       // the end: GateThreshold pieces are there and every first piece is held: it may play
+	EventGate       = "gate"       // the end: GateThreshold pieces and every first piece are there: it may play
 	EventBad        = "bad"        // the end: the provider said 430 for a piece: dead. The copy is refused already
 	EventSlow       = "slow"       // the end: not at SendThreshold in SlowCopy: gives way, not dead
 	EventIncomplete = "incomplete" // the end: the provider could not answer: gives way, not dead
@@ -83,6 +83,17 @@ type Event struct {
 // Playing is the body of POST /v1/copies/{id}/playing. While a copy plays it goes first, and the rest of it is checked ahead.
 type Playing struct {
 	Playing bool `json:"playing"`
+}
+
+// Answered is the answer of GET /v1/copies/{id}: how the backend's asks for the copy's pieces went while it did not play.
+type Answered struct {
+	// Unanswered: it was told to try again later for a piece, or a body that was promised did not come, or an answer is
+	// overdue. A copy it failed says nothing of the copy then, and one it has ready may hold wrong sizes.
+	Unanswered bool `json:"unanswered"`
+	// Late: an answer came after its attempt had ended. It asks again itself, but may give up.
+	Late bool `json:"late"`
+	// Missing: the provider said 430 for one of the copy's own pieces.
+	Missing bool `json:"missing"`
 }
 
 // Notice is one line of GET /v1/notices, which stays open: what check-ahead found in a playing copy.

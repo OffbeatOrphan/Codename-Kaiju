@@ -23,6 +23,16 @@ const (
 	// A held answer goes out this long after the quiet zone; the 436 that would fall in it, this long before.
 	afterQuietZone  = 5 * time.Millisecond
 	beforeQuietZone = 10 * time.Millisecond
+	// How long after its status line went out a body may take to come. AltMount gives up after 8 s without a byte.
+	bodyAfterStatus = 7500 * time.Millisecond
+	// How long after its status line went out a connection stays silent when no body comes: a bit longer than AltMount
+	// waits, which closes it itself then. One closed under it stays in its pool.
+	silentAfterStatus = 9 * time.Second
+	// AltMount's second and last attempt for a piece takes this long. A line that comes this soon after another for the same
+	// piece is one.
+	altmountLastAttempt = 8 * time.Second
+	lastAttemptWithin   = 10 * time.Second
+	attemptGrace        = 250 * time.Millisecond
 	// How long before the silent limit a waiting ask is looked at once more (doorState.lookLocked says why).
 	resendLook     = 250 * time.Millisecond
 	keepTTL        = 30 * time.Second
@@ -213,9 +223,10 @@ type doorState struct {
 	srv  *Server
 	door Door
 
-	mu   sync.Mutex
-	asks map[askKey]*ask
-	kept uint64 // counts the answers kept
+	mu       sync.Mutex
+	asks     map[askKey]*ask
+	attempts map[string]*attempt // by Message-ID
+	kept     uint64              // counts the answers kept
 }
 
 type askKey struct {
@@ -230,6 +241,7 @@ type ask struct {
 	key     askKey
 	prio    nntp.Priority
 	waiters int
+	newest  time.Time // when the last line that asks for it was read
 
 	pending *nntp.Pending
 	cancel  context.CancelFunc
@@ -241,18 +253,78 @@ type ask struct {
 	expiry *time.Timer
 }
 
+// attempt is AltMount's newest line for the body of a piece, watched by the clock until it is answered: a line that waits
+// behind another, or whose connection ended, may never get its turn. doorState.mu guards it.
+type attempt struct {
+	readAt time.Time
+	clock  *time.Timer
+}
+
+// watch starts the clock of a line for the body of a copy's piece, in the place of an earlier line's. After the first
+// attempt AltMount asks again, so the piece is only overdue until it is answered; after the last one it has given up.
+func (d *doorState) watch(sl *slot) {
+	if d.door.Copies == nil || d.piece(sl.msgid).CopyID == "" {
+		return
+	}
+	msgid, a := sl.msgid, &attempt{readAt: sl.readAt}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	before := d.attempts[msgid]
+	if before != nil {
+		before.clock.Stop()
+	}
+	d.attempts[msgid], sl.attempt = a, a
+	if before != nil && sl.readAt.Sub(before.readAt) < lastAttemptWithin {
+		a.clock = time.AfterFunc(altmountLastAttempt+attemptGrace, func() {
+			if d.ended(msgid, a) {
+				d.door.Copies.Unanswered(msgid)
+			}
+		})
+		return
+	}
+	a.clock = time.AfterFunc(altmountAttemptWindow+attemptGrace, func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.attempts[msgid] != a {
+			return
+		}
+		d.door.Copies.Overdue(msgid, true)
+		a.clock = time.AfterFunc(lastAttemptWithin-altmountAttemptWindow, func() { d.ended(msgid, a) })
+	})
+}
+
+// ended ends the watch of a line; false when it was over, or a later line for the piece took its place.
+func (d *doorState) ended(msgid string, a *attempt) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.attempts[msgid] != a {
+		return false
+	}
+	a.clock.Stop()
+	delete(d.attempts, msgid)
+	return true
+}
+
+// answered ends the watch of a slot's line once its answer went out.
+func (d *doorState) answered(sl slot) {
+	if sl.attempt != nil && d.ended(sl.msgid, sl.attempt) {
+		d.door.Copies.Overdue(sl.msgid, false)
+	}
+}
+
 // outcome is how a connection is done with an ask.
 type outcome int
 
 const (
 	written  outcome = iota // its answer went out
+	begun                   // its status line may go out, the body is still to come
 	toldWait                // 436: AltMount asks again, and joins it
 	refused                 // its copy is refused
 	gone                    // the client is gone, or never read the whole answer
 )
 
 func newDoorState(srv *Server, d Door) *doorState {
-	return &doorState{srv: srv, door: d, asks: make(map[askKey]*ask)}
+	return &doorState{srv: srv, door: d, asks: make(map[askKey]*ask), attempts: make(map[string]*attempt)}
 }
 
 func (d *doorState) piece(msgid string) copies.Piece {
@@ -269,6 +341,11 @@ func (d *doorState) markMissing(msgid string, ans nntp.Answer) {
 	}
 }
 
+// vouched: the piece is a verified copy's own and not known missing, so AltMount may be told it is there.
+func vouched(p copies.Piece) bool {
+	return p.CopyID != "" && p.State.Verified && !p.State.Refused && !p.Extra && !p.Missing
+}
+
 func (d *doorState) refusals() <-chan struct{} {
 	if d.door.Copies == nil {
 		return nil
@@ -278,7 +355,7 @@ func (d *doorState) refusals() <-chan struct{} {
 
 // join makes the caller a waiter for a piece: on the ask under way or the answer kept, else on a new ask. One that still
 // waits its turn behind others is raised to the more urgent priority of the two.
-func (d *doorState) join(verb nntp.Verb, msgid string, prio nntp.Priority) *ask {
+func (d *doorState) join(verb nntp.Verb, msgid string, prio nntp.Priority, readAt time.Time) *ask {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	key := askKey{verb: verb, msgid: msgid}
@@ -295,6 +372,9 @@ func (d *doorState) join(verb nntp.Verb, msgid string, prio nntp.Priority) *ask 
 		d.submitLocked(a)
 	}
 	a.waiters++
+	if readAt.After(a.newest) {
+		a.newest = readAt
+	}
 	if a.kept != 0 {
 		a.kept = 0
 		a.expiry.Stop()
@@ -360,8 +440,9 @@ func (d *doorState) lookLocked(a *ask) time.Time {
 	return time.Time{}
 }
 
-// taking detaches a finished ask from d.asks before its answer is written to the client, so a follow-up request sent
-// right after the client reads the answer cannot race with leave and join the old ask.
+// taking detaches an ask whose answer has no body before that is written out: the client's next ask for the piece is a
+// new one, even when it comes before leave. One with a body stays until it is written out, so that an ask that comes
+// meanwhile has it too.
 func (d *doorState) taking(a *ask) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

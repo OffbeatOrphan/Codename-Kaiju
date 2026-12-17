@@ -79,6 +79,8 @@ interface Registration {
   generation: number;
   /** The program stopped under its check: what AltMount said of the copy then says nothing of the copy. */
   interrupted: boolean;
+  /** The child generation its NZB first went up to AltMount under. */
+  uploadedUnder?: number;
   /** How its check ended. */
   ended?: CheckVerdict;
   /** The showings that have it, and the ready videos kept of it. */
@@ -308,10 +310,25 @@ function shutError(copy: GateCopy, v: CheckVerdict, waitMs = gateWaitMs()): Erro
     : `Gate: ${why} (${reason}), the copy gives way`);
 }
 
-/** AltMount's failure of a copy, not the copy's fault when the Distributor was down while AltMount had it. */
+const LEFT_WAITING = 'AltMount was left without an answer for a piece';
+
+/** AltMount's failure of a copy, not the copy's fault when the Distributor was down while AltMount had it, or did not answer
+ *  it in time for a piece: but for a copy the provider lacks a piece of. Asked before the copy is let go. */
 async function faultOf(copy: GateCopy, err: unknown): Promise<unknown> {
-  if (!isSourceFailure(err) || !await wentDown(copy)) return err;
-  return new Error(`Gate: the Distributor stopped while AltMount had the copy, it gives way (${(err as Error).message})`);
+  if (!isSourceFailure(err)) return err;
+  const answers = await distributor.answers(copy.registration!.id);
+  const why = await wentDown(copy) || !answers ? 'the Distributor stopped while AltMount had the copy'
+    : (answers.unanswered || answers.late) && !answers.missing ? LEFT_WAITING : undefined;
+  return why ? new Error(`Gate: ${why}, it gives way (${(err as Error).message})`) : err;
+}
+
+/** Why a copy AltMount has ready may not play: with no answer for a piece AltMount takes the sizes in the NZB, which are
+ *  wrong, and the film would break off or seek wrong. A ready copy that was kept was asked about then. */
+async function notToBePlayed(r: Registration): Promise<string | undefined> {
+  if (r.ready) return undefined;
+  const answers = await distributor.answers(r.id);
+  if (!answers || (distributor.generation?.() ?? 0) !== r.uploadedUnder) return 'the Distributor stopped while AltMount had the copy';
+  return answers.unanswered ? LEFT_WAITING : undefined;
 }
 
 /**
@@ -319,7 +336,8 @@ async function faultOf(copy: GateCopy, err: unknown): Promise<unknown> {
  * has it ready and the gate opened, `gate_wait_sec` (default GATE_WAIT_MS) at most after ready; then `probe` reads its first byte, and it is
  * kept as ready for the player's streams (streamOpened) and a replay. A gate that says `bad` while AltMount prepares
  * refuses the copy and fails the prepare at once, dead, without waiting for AltMount; any other end lets the copy go and
- * fails it, not dead. AltMount's own failure of a copy is the copy's only once the gate opened too, waited for as long. `prepare` gets a signal that stops its work before the upload, reports AltMount's job, and receives
+ * fails it, not dead. AltMount's own failure of a copy is the copy's only once the gate opened too, waited for as long, and
+ * when AltMount got an answer for every piece (faultOf); without one a ready copy does not play either. `prepare` gets a signal that stops its work before the upload, reports AltMount's job, and receives
  * the `gateUpload` callback supplying the cleaned NZB and upload tag.
  */
 export async function prepareWithGate(
@@ -338,6 +356,7 @@ export async function prepareWithGate(
   const upload: Upload = { backend, sent: false, settled: Promise.resolve() };
   const gateUpload: GateUpload = (grabbed, info) => {
     upload.sent = true;
+    copy.registration!.uploadedUnder ??= distributor.generation?.() ?? 0;
     return { nzb: grabbed === copy.grabbed ? copy.cleaned.nzb : cleanNzb(grabbed, info).nzb, nameTag: copy.cleaned.nameTag };
   };
   const answered = work.prepare(copy.halt.signal, jobId => { upload.job = jobId; }, gateUpload);
@@ -356,15 +375,16 @@ export async function prepareWithGate(
       uploads.delete(upload);
       throw first.err;
     }
-    // AltMount fails a copy the same way when the provider went silent under it. Every piece there and the first ones held
+    // AltMount fails a copy the same way when the provider went silent under it. An open gate
     // proves it was the copy, so a gate not open yet has its say first, no longer than for a ready copy.
     const proof = isSourceFailure(first.err) ? await within(copy.gate, waitMs) : undefined;
     if (proof && !proof.ok && proof.why === 'bad') throw shut(proof);
+    const fault = await faultOf(copy, first.err);
     void letGo(copy, 'prepare failed');
     if (isSourceFailure(first.err) && !proof?.ok) {
       throw new Error(`Gate: AltMount failed the copy before its pieces were proved there, it gives way (${(first.err as Error).message})`);
     }
-    throw await faultOf(copy, first.err);
+    throw fault;
   }
   const { video } = first;
   const gate = await within(copy.gate, waitMs);
@@ -373,11 +393,17 @@ export async function prepareWithGate(
     throw shutError(copy, { ok: false, why: 'stopped', reason: 'timeout', yes: copy.sendNow?.yes ?? 0, ms: 0 }, waitMs);
   }
   if (!gate.ok) throw shut(gate, waitMs);
+  const why = await notToBePlayed(copy.registration!);
+  if (why) {
+    void letGo(copy, 'not answered');
+    throw new Error(`Gate: ${why}, what it made of it may be wrong, the copy gives way`);
+  }
   try {
     await work.probe(video);
   } catch (err) {
+    const fault = await faultOf(copy, err);
     void letGo(copy, 'first byte');
-    throw await faultOf(copy, err);
+    throw fault;
   }
   if (copy.over) throw new Error('Gate: the copy was let go');
   keepReady(video.videoPath, copy, about);

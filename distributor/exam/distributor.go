@@ -245,6 +245,24 @@ func (d *DistributorProc) SetPlaying(ctx context.Context, copyID string, playing
 	return nil
 }
 
+// Answered calls GET /v1/copies/{id}.
+func (d *DistributorProc) Answered(ctx context.Context, copyID string) (api.Answered, error) {
+	var said api.Answered
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://distributor/v1/copies/"+url.PathEscape(copyID), nil)
+	if err != nil {
+		return said, err
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return said, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return said, fmt.Errorf("GET /v1/copies/%s: status %d", copyID, resp.StatusCode)
+	}
+	return said, json.NewDecoder(resp.Body).Decode(&said)
+}
+
 // Forget calls DELETE /v1/copies/{id}.
 func (d *DistributorProc) Forget(ctx context.Context, copyID string) error {
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

@@ -12,8 +12,9 @@ import (
 
 // ProviderFaults is the JSON passed to fakeprovider's -faults flag.
 type ProviderFaults struct {
-	PerArticleDelaySec map[string]float64 `json:"per_article_delay_sec,omitempty"`
-	DisconnectMidBody  map[string]int     `json:"disconnect_mid_body,omitempty"`
+	PerArticleDelaySec  map[string]float64 `json:"per_article_delay_sec,omitempty"`
+	DisconnectMidBody   map[string]int     `json:"disconnect_mid_body,omitempty"`
+	DisconnectEveryBody map[string]int     `json:"disconnect_every_body,omitempty"`
 }
 
 // ProviderStats is the JSON read from fakeprovider's -stats HTTP endpoint.

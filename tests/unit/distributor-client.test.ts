@@ -575,6 +575,15 @@ test('a deleted provider: the program starts again without its login, and takes 
   assert.equal(dist.altmountDoor()!.connections, 12);
 });
 
+test('a copy\'s answers: as the program says them, null when it knows no such copy', async () => {
+  setProvider();
+  await up();
+  fake.replies.set('GET /v1/copies/a%2Fb', { status: 200, body: { unanswered: true, late: false, missing: true } });
+  assert.deepEqual(await dist.answers('a/b'), { unanswered: true, late: false, missing: true });
+  fake.replies.set('GET /v1/copies/a%2Fb', { status: 404, body: { error: 'copy not found' } });
+  assert.equal(await dist.answers('a/b'), null);
+});
+
 test('health: what the pool says, and null when it does not answer', async () => {
   setProvider();
   await up();

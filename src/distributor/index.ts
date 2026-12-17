@@ -6,9 +6,9 @@ import type { UsenetProvider } from '../types.js';
 import { runCheck, type RunningCheck } from './check.js';
 import { CALL_TIMEOUT_MS, errorOf, jsonObject, openSocketStream, socketCall, worked, type OpenStream, type SocketReply } from './ipc.js';
 import { createProgram, READY_LIMIT_MS } from './program.js';
-import type { CopyCheck, CopyToCheck, Distributor, DistributorHealth, DistributorNotice, LoginTestResult } from './types.js';
+import type { CopyAnswers, CopyCheck, CopyToCheck, Distributor, DistributorHealth, DistributorNotice, LoginTestResult } from './types.js';
 
-export type { CheckVerdict, CopyCheck, CopyToCheck, Distributor, DistributorHealth, DistributorNotice, ShortOf } from './types.js';
+export type { CheckVerdict, CopyAnswers, CopyCheck, CopyToCheck, Distributor, DistributorHealth, DistributorNotice, ShortOf } from './types.js';
 
 const DEFAULT_BIN = '/app/kaiju-distributor';
 const DEFAULT_ALTMOUNT_HOST = 'codename-kaiju';
@@ -345,10 +345,20 @@ export function createDistributor(): Distributor {
     }
   }
 
-  async function health(): Promise<DistributorHealth | null> {
+  /** What a GET of the program up now answers, or null. */
+  async function get(path: string): Promise<Record<string, unknown> | null> {
     if (!ready.path) return null;
-    const reply = await socketCall(ready.path, 'GET', '/v1/health').catch(() => null);
-    const answer = reply && worked(reply) ? jsonObject(reply.body) : null;
+    const reply = await socketCall(ready.path, 'GET', path).catch(() => null);
+    return reply && worked(reply) ? jsonObject(reply.body) : null;
+  }
+
+  async function answers(id: string): Promise<CopyAnswers | null> {
+    const said = await get(`/v1/copies/${encodeURIComponent(id)}`);
+    return said && { unanswered: said.unanswered === true, late: said.late === true, missing: said.missing === true };
+  }
+
+  async function health(): Promise<DistributorHealth | null> {
+    const answer = await get('/v1/health');
     if (!answer) return null;
     const pool = (answer.pool ?? {}) as { open?: unknown; login_error?: unknown };
     return {
@@ -389,6 +399,7 @@ export function createDistributor(): Distributor {
       endChecks('forgotten', id);
       return copyCall('DELETE', id);
     },
+    answers,
     altmountDoor() {
       if (altmountConnections === null) return null;
       return { host: env('KAIJU_DISTRIBUTOR_HOST') || DEFAULT_ALTMOUNT_HOST, port: ALTMOUNT_PORT, ...altmountLogin(), connections: altmountConnections };

@@ -95,6 +95,8 @@ type faultsFile struct {
 	PerArticleDelaySec map[string]float64 `json:"per_article_delay_sec"`
 	// DisconnectMidBody drops the connection after this many bytes of the body, the first time it is asked.
 	DisconnectMidBody map[string]int `json:"disconnect_mid_body"`
+	// DisconnectEveryBody does it every time.
+	DisconnectEveryBody map[string]int `json:"disconnect_every_body"`
 }
 
 // readFaults takes the JSON itself or the name of a file of it. A fault it does not know is an error, so no test passes
@@ -123,14 +125,16 @@ func readFaults(arg string) (map[string]fakeprovider.Fault, error) {
 		}
 		faults[id] = fakeprovider.Fault{Delay: time.Duration(sec * float64(time.Second))}
 	}
-	for id, size := range file.DisconnectMidBody {
-		if size <= 0 {
-			return nil, fmt.Errorf("disconnect_mid_body of %s must be over 0, got %d", id, size)
+	for times, drops := range []map[string]int{1: file.DisconnectMidBody, 0: file.DisconnectEveryBody} {
+		for id, size := range drops {
+			if size <= 0 {
+				return nil, fmt.Errorf("the disconnect of %s must be over 0, got %d", id, size)
+			}
+			if _, ok := faults[id]; ok {
+				return nil, fmt.Errorf("%s has two faults", id)
+			}
+			faults[id] = fakeprovider.Fault{CloseMidBody: size, Times: times}
 		}
-		if _, ok := faults[id]; ok {
-			return nil, fmt.Errorf("%s has two faults", id)
-		}
-		faults[id] = fakeprovider.Fault{CloseMidBody: size, Times: 1}
 	}
 	return faults, nil
 }

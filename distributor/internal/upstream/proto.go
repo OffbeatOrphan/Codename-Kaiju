@@ -22,6 +22,8 @@ const (
 	// quitTimeout is how long the provider has to hang up after QUIT. The place in the plan is held meanwhile: freed
 	// before the provider has counted the connection out, it would make the next login one too many.
 	quitTimeout = 2 * time.Second
+	// suspectQuitTimeout is the same for a connection that has probably died: one that lives hangs up well within it.
+	suspectQuitTimeout = 500 * time.Millisecond
 )
 
 var blockEnd = []byte("\r\n.\r\n")

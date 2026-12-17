@@ -105,6 +105,7 @@ func New(d Deps) http.Handler {
 	h.mux.HandleFunc("POST /v1/copies", h.handleCopies)
 	h.mux.HandleFunc("POST /v1/copies/{id}/refuse", h.handleRefuse)
 	h.mux.HandleFunc("POST /v1/copies/{id}/playing", h.handlePlaying)
+	h.mux.HandleFunc("GET /v1/copies/{id}", h.handleCopy)
 	h.mux.HandleFunc("DELETE /v1/copies/{id}", h.handleDelete)
 	h.mux.HandleFunc("GET /v1/notices", h.handleNotices)
 
@@ -415,6 +416,23 @@ func (h *handler) handlePlaying(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *handler) handleCopy(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	matches := h.findCopy(id)
+	if len(matches) == 0 {
+		writeError(w, http.StatusNotFound, "copy not found")
+		return
+	}
+	var said api.Answered
+	for _, m := range matches {
+		_, st, _ := m.reg.Get(id)
+		said.Unanswered = said.Unanswered || st.Unanswered
+		said.Late = said.Late || st.Late
+		said.Missing = said.Missing || m.reg.LacksPiece(id)
+	}
+	writeJSON(w, http.StatusOK, said)
+}
+
 func (h *handler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > maxBodyBytes {
 		writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds 32 MB limit")
@@ -504,7 +522,7 @@ func (h *handler) startAheadOnce(key copyKey, reg *copies.Registry) {
 	go func() {
 		defer h.wg.Done()
 		defer cancel()
-		h.Gate.Ahead(ctx, reg, key.id, h.hub.broadcast)
+		h.Gate.Ahead(ctx, reg, key.id, func(n api.Notice) { h.hub.broadcast(ctx, key, n) })
 	}()
 }
 
@@ -515,6 +533,7 @@ func (h *handler) stopAhead(key copyKey) {
 	h.stateMu.Unlock()
 	if cancel != nil {
 		cancel()
+		h.hub.forget(key)
 	}
 }
 
@@ -678,37 +697,57 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, api.Error{Error: msg})
 }
 
+// noticeHub tells every open notice stream what is found, and a new one the last big hole of each copy that plays: it
+// was told while nobody listened, perhaps, and is never found again.
 type noticeHub struct {
-	mu   sync.RWMutex
-	subs map[chan api.Notice]struct{}
+	mu       sync.Mutex
+	subs     map[chan api.Notice]struct{}
+	bigHoles map[copyKey]api.Notice
 }
 
 func newNoticeHub() *noticeHub {
-	return &noticeHub{subs: make(map[chan api.Notice]struct{})}
+	return &noticeHub{subs: make(map[chan api.Notice]struct{}), bigHoles: make(map[copyKey]api.Notice)}
 }
 
 func (hub *noticeHub) subscribe() chan api.Notice {
 	ch := make(chan api.Notice, noticeBufSize)
 	hub.mu.Lock()
+	defer hub.mu.Unlock()
 	hub.subs[ch] = struct{}{}
-	hub.mu.Unlock()
+	for _, n := range hub.bigHoles {
+		offer(ch, n)
+	}
 	return ch
 }
 
 func (hub *noticeHub) unsubscribe(ch chan api.Notice) {
 	hub.mu.Lock()
+	defer hub.mu.Unlock()
 	delete(hub.subs, ch)
-	hub.mu.Unlock()
 }
 
-func (hub *noticeHub) broadcast(n api.Notice) {
-	hub.mu.RLock()
-	for ch := range hub.subs {
-		select {
-		case ch <- n:
-		default:
-			// Slow reader's buffer is full; drop for this subscriber rather than blocking others.
-		}
+// broadcast tells what the check ahead that runs until ctx ends found in a copy.
+func (hub *noticeHub) broadcast(ctx context.Context, key copyKey, n api.Notice) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if n.Type == "big_hole" && ctx.Err() == nil { // once it has ended, forget may have been here already
+		hub.bigHoles[key] = n
 	}
-	hub.mu.RUnlock()
+	for ch := range hub.subs {
+		offer(ch, n)
+	}
+}
+
+func (hub *noticeHub) forget(key copyKey) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	delete(hub.bigHoles, key)
+}
+
+// offer drops the notice when a slow reader's buffer is full rather than blocking the others.
+func offer(ch chan api.Notice, n api.Notice) {
+	select {
+	case ch <- n:
+	default:
+	}
 }
