@@ -57,7 +57,7 @@ test('lines never carry an API key or a URL query', async () => {
 test('parseStepLine ignores other log lines, and the step names are the fixed ones', () => {
   assert.equal(parseStepLine('Searching x'), null);
   assert.deepEqual([...STEP_NAMES], ['indexer_page', 'play_check', 'nzb_fetch', 'unscramble', 'upload', 'import_wait', 'first_byte', 'played', 'play_failed',
-    'list', 'list_filter', 'list_sort', 'list_build', 'regeneration_group', 'head_start', 'search', 'stream_reconnect', 'stream_end']);
+    'list', 'list_filter', 'list_sort', 'list_build', 'regeneration_group', 'head_start', 'search', 'stream_reconnect', 'stream_end', 'gate_send', 'gate_open']);
 });
 
 test('timeStepSync logs once per call, also when the work throws, and passes the result through', async () => {

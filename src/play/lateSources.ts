@@ -25,6 +25,12 @@ export function mergeLate(held: readonly RegenerationCandidate[], late: readonly
   return fresh;
 }
 
+/** Each candidate's place in the whole list; one it does not hold has none (it never counts as after another). */
+export function placesOf(whole: readonly RegenerationCandidate[]): (c: RegenerationCandidate) => number {
+  const places = new Map(whole.map((c, i) => [candidateKey(c), i]));
+  return c => places.get(candidateKey(c)) ?? -1;
+}
+
 /** Move the entries of a map keyed by list place along by `count` from place `at` on (late Sources put in at `at`). */
 export function shiftPlaces<V>(byPlace: Map<number, V>, at: number, count: number): void {
   const moved = [...byPlace].map(([index, v]): [number, V] => [index >= at ? index + count : index, v]);

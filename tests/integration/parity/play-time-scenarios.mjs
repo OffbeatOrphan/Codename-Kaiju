@@ -25,7 +25,7 @@ let nextImdb = 1000001;
  * 'mid-stream-drops': its stream breaks halfway through its first read, then before any byte on its next `drops - 1`).
  * Returns { id, sources: [{ tag, title, media }] }.
  */
-function offerMovie({ backend, indexer }, specs) {
+export function offerMovie({ backend, indexer }, specs) {
   const id = `tt${nextImdb++}`;
   const items = specs.map((spec, i) => {
     const title = `Codename.Kaiju.PlayTime.${spec.tag}.2026.${spec.release ?? '2160p.WEB-DL.H265-GRP'}`;
@@ -182,13 +182,13 @@ async function assertDeadForThisEpisodeOnly(w, id, pack) {
   assert.ok((await titles(id.replace(/:2$/, ':3'))).includes(pack.title), 'another episode\'s list still offers the pack');
 }
 
-async function play(url, range, timeoutMs = 30000) {
+export async function play(url, range, timeoutMs = 30000) {
   const res = await fetch(url, { headers: range ? { Range: range } : {}, signal: AbortSignal.timeout(timeoutMs) });
   return { status: res.status, headers: res.headers, body: Buffer.from(await res.arrayBuffer()) };
 }
 
 /** Run fn(lines) and collect what Codename: Kaiju logs meanwhile (its console.log lines). */
-async function withLogs(fn) {
+export async function withLogs(fn) {
   const lines = [];
   const saved = console.log;
   console.log = (...a) => { lines.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')); };
@@ -196,7 +196,7 @@ async function withLogs(fn) {
 }
 
 /** Wait until test passes (a log line, or the fakes' state), or fail after 20 s naming what. */
-async function until(test, what) {
+export async function until(test, what) {
   const deadline = Date.now() + 20000;
   while (!test()) {
     if (Date.now() > deadline) throw new Error(`${what} not within 20 s`);
@@ -258,7 +258,7 @@ async function withTuning(w, vars, fn) {
 
 /** Run fn with these play settings on top of the suite's (the tuning numbers through their env, with the dev switch on),
  *  then put the suite's back. */
-async function withSettings(w, patch, fn) {
+export async function withSettings(w, patch, fn) {
   const env = {}, saved = w.configData.play, rest = {};
   for (const [k, v] of Object.entries(patch)) { if (TUNING_ENV[k]) env[TUNING_ENV[k]] = v; else rest[k] = v; }
   w.configData.play = { ...saved, ...rest };
@@ -323,11 +323,11 @@ function readPlay(lines, visit) {
 const FIRST_BYTE_400 = 'First byte failed (status 400); the Source is kept';
 
 // Found by its address, not its name.
-const isPlayEntry = s => String(s.url).includes('/play/stream/play-entry');
+export const isPlayEntry = s => String(s.url).includes('/play/stream/play-entry');
 /** The Play entry's name in a player. */
 const PLAY_ENTRY_NAME = 'Pulse Hunt';
 /** The release name a list entry plays (from its tile envelope). */
-const entryTitle = s => JSON.parse(Buffer.from(new URL(s.url).searchParams.get('t'), 'base64url').toString()).title;
+export const entryTitle = s => JSON.parse(Buffer.from(new URL(s.url).searchParams.get('t'), 'base64url').toString()).title;
 
 /** How long the slow indexer takes to answer a search in the list deadline's scenarios. */
 const SLOW_INDEXER_MS = 1500;
@@ -471,9 +471,29 @@ async function entryPlays(w, id, clicked, release = clicked) {
 }
 
 /** Whether a title's list offers this Release. */
-const offered = async (w, id, release) => (await w.list('movie', id)).some(s => !isPlayEntry(s) && entryTitle(s) === release.title);
+export const offered = async (w, id, release) => (await w.list('movie', id)).some(s => !isPlayEntry(s) && entryTitle(s) === release.title);
 
 export const playTimeScenarios = [
+  {
+    // A player keeps a list for hours, and its Regeneration group lives as long as the search cache (2.5 h). A press
+    // of the Play entry after both expired searches the title again and plays, not the failure video (every press
+    // of a list kept 2.5 h played the failure video).
+    id: 'a-play-entry-pressed-after-its-list-expired-searches-again-and-plays',
+    async run(w) {
+      const { id, releases: [rel] } = offerReleases(w, [{ tag: 'expired-rel', on: 'one' }]);
+      const streams = await w.list('movie', id);
+      assert.ok(isPlayEntry(streams[0]), 'the list starts with the Play entry');
+      const first = await play(streams[0].url); // watched once: the title's Walk has ended
+      assert.equal(first.status, 200, 'The Play entry plays the first time');
+      const { clearSearchCache } = await w.load('addon/index');
+      clearSearchCache(); // hours later: the list's search, its Regeneration group and its session expired
+      const { result: r, lines } = await withLogs(() => play(streams[0].url));
+      assert.equal(r.status, 200, 'The Play entry plays');
+      assertBytes(r.body, rel.media, 'The Play entry plays the Release\'s video');
+      assert.ok(lines.some(l => l.includes('Play entry pressed after its list expired')), 'it searched the title again');
+      assert.ok(!lines.some(l => l.includes('serving failure video')), 'no failure video');
+    },
+  },
   {
     // A Release on two indexers is one entry of the Walk: The Play entry grabs its NZB from one
     // indexer, checks it once and hands it to AltMount once; its other Source is never fetched.
@@ -695,6 +715,29 @@ export const playTimeScenarios = [
         assert.deepEqual(streams.slice(1).map(entryTitle).sort(), [same.title, apart.title, apart.title, alone.title].sort(),
           'the same upload once; the same name 2 % apart in size twice');
       });
+    },
+  },
+  {
+    // The list goes out with the fast indexer's 1080p Source; the slow one's 2160p Source, which the sort puts first,
+    // comes while the first one's check is under way. It joins the hunt, which is not started again: the Play entry
+    // plays the Source it had.
+    id: 'a-better-late-source-does-not-start-the-hunt-again',
+    async run(w) {
+      const { id, fast: [first] } = offerFastAndSlow(w, 'better', [{ tag: 'better-fast', resolution: '1080p' }], [{ tag: 'better-slow' }]);
+      const letGo = hold(w.second); // held until the list is out
+      w.news.slow('better-fast-', 3000);
+      try {
+        await withIndexer(w, w.second.entry, async () => {
+          await withLogs(async lines => {
+            const streams = await w.list('movie', id);
+            letGo();
+            await until(() => lines.some(l => l.includes('late Source(s) from a slower indexer joined the Walk')), 'the better one joins');
+            const r = await play(streams[0].url);
+            assert.equal(r.status, 200, 'The Play entry plays');
+            assertBytes(r.body, first.media, 'The Play entry plays the Source the hunt had');
+          });
+        });
+      } finally { letGo(); w.news.slow('better-fast-', 0); }
     },
   },
   {
@@ -1638,7 +1681,12 @@ export const playTimeScenarios = [
       try {
         await withTvdb(w, async () => {
           const ways = async (id, name) => {
-            const { result: streams, lines } = await withLogs(() => w.list('series', `${id}:1:2`));
+            // The lines are written once every search is in, which can be after the list went out.
+            const { result: streams, lines } = await withLogs(async seen => {
+              const out = await w.list('series', `${id}:1:2`);
+              await until(() => stepsOf(seen).some(s => s.step === 'search' && s.source === 'Parity' && s.title === name), 'the search lines');
+              return out;
+            });
             const found = stepsOf(lines).filter(s => s.step === 'search' && s.source === 'Parity' && s.title === name)
               .map(s => [s.way, s.results.filter(r => r.flow !== 'dropped').map(r => r.release)]);
             return { streams, found };
@@ -3177,8 +3225,15 @@ async function assertWaits(w, type, id, [top, ...below]) {
   try {
     await withLogs(async lines => {
       const streams = await w.list(type, id);
-      const order = streams.filter(s => !isPlayEntry(s)).map(entryTitle);
-      assert.deepEqual(order, [top, ...below].map(s => s.title), 'the stuck one is listed first');
+      // The list goes out on the first sure Source of any search: what the indexer's other searches find is on the next one.
+      const all = [top, ...below].map(s => s.title);
+      const titles = list => list.filter(s => !isPlayEntry(s)).map(entryTitle);
+      let order = titles(streams);
+      if (order.length < all.length) {
+        await until(() => lines.some(l => l.includes(`Late answer for ${type} ${id.split(':')[0]}:`)), 'the rest of the searches');
+        order = titles(await w.list(type, id));
+      }
+      assert.deepEqual(order, all, 'the stuck one is listed first');
       const pressed = play(streams[0].url);
       await until(() => below.every(b => stepsOf(lines).some(s => s.step === 'play_check' && s.title === b.title && s.ok)), 'the lower Sources found healthy');
       await new Promise(r => setTimeout(r, 500)); // a hand-over comes within milliseconds of the check

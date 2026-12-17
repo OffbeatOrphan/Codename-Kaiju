@@ -53,13 +53,18 @@ function episodeSource(w, name, episode, tag, gb, { dead = false, sound = '' } =
 /** The names an episode's name queries asked by: each query without its SxxEyy or its number counted straight through. */
 const namesAsked = queries => [...new Set(queries.map(q => q.replace(/ (S\d\dE\d\d|S\d\d|E\d\d|\d{2,4})$/, '')))];
 
+/** Wait until `done()` says so, 10 s at most. */
+async function until(done, what) {
+  for (const end = Date.now() + 10_000; !done(); await new Promise(r => setTimeout(r, 10))) assert.ok(Date.now() < end, `waited 10 s for ${what}`);
+}
+
 /** Run fn with the dev switch on, its console lines caught: { result, lines, steps }. */
 async function withSteps(w, fn) {
   const lines = [], saved = { log: console.log, dev: w.configData.devDiagnostics };
   console.log = (...a) => { lines.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')); };
   w.configData.devDiagnostics = true;
   try {
-    const result = await fn();
+    const result = await fn(lines);
     await new Promise(r => setImmediate(r));
     return { result, lines, steps: lines.filter(l => l.includes('[KAIJU-STEP] ')).map(l => JSON.parse(l.split('[KAIJU-STEP] ')[1])) };
   } finally { console.log = saved.log; w.configData.devDiagnostics = saved.dev; }
@@ -70,8 +75,10 @@ async function withSteps(w, fn) {
  *  releases, and the player's answer. */
 async function listAndPlay(w, episode, show = FRIEREN, season = 1) {
   const names = w.indexer.names.length;
-  const { result, steps } = await withSteps(w, async () => {
+  const { result, steps } = await withSteps(w, async lines => {
     const streams = await w.list('series', `${show}:${season}:${episode}`);
+    // The list goes out on the first sure Source of any search: what the others found is in with the late answer.
+    if (lines.some(l => l.includes('goes out while a search is still out'))) await until(() => lines.some(l => l.includes('Late answer for series')), 'the rest of the searches');
     if (!streams.length) return { status: 0, body: Buffer.alloc(0) }; // nothing listed: the caller's asserts say why
     const res = await fetch(streams[0].url, { signal: AbortSignal.timeout(30000) });
     return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
@@ -126,7 +133,12 @@ const scenarios = [
       const remembered = episodeSource(w, FOURTH, 12, 'CKSM12F', 2, { sound: 'AAC2.0.' });
       w.indexer.offer(FRIEREN, [main]);
       w.indexer.offerByName(`${FOURTH} S01E12`, [remembered]);
-      const next = await listAndPlay(w, 12);
+      // With no Head start the hunt begins at the press, with every search in; one begun on the list's first Source goes
+      // on with it, whatever comes after.
+      const play = w.configData.play;
+      w.configData.play = { ...play, whenToResolve: 'on-tile-selection' };
+      let next;
+      try { next = await listAndPlay(w, 12); } finally { w.configData.play = play; }
       assert.ok(next.queries.includes(`${FOURTH} S01E12`), `asked by the remembered name and numbering: ${JSON.stringify(next.queries)}`);
       assert.deepEqual([...next.names].sort(), [MAIN, ...TOP3.slice(0, 2), FOURTH].sort(),
         `the remembered name takes one of the 3 slots: ${JSON.stringify(next.names)}`);

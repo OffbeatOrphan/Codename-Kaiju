@@ -36,9 +36,12 @@ import { createAuthRoutes, createAccountRoutes } from './routes/auth.js';
 import { createIndexerRoutes } from './routes/indexers.js';
 import { createIndexerTableRoutes } from './routes/indexerTable.js';
 import { createSettingsRoutes } from './routes/settings.js';
+import { createDistributorSettingsRoutes } from './routes/distributorSettings.js';
 import { createPlayApiRoutes, createPlayStreamRoutes } from './routes/play.js';
 import { createHealthCheckRoutes } from './routes/healthCheck.js';
-import { builtInAltmountError, ensureBuiltInAltmount, isAltmountBuiltIn, startBuiltInAltmountSetup } from './backends/altmountSetup.js';
+import { builtInAltmountError, ensureBuiltInAltmount, startBuiltInAltmountSetup } from './backends/altmountSetup.js';
+import { isAltmountBuiltIn } from './backends/altmountBuiltIn.js';
+import { distributor } from './distributor/index.js';
 import { getActiveBackend } from './backends/index.js';
 import { configData, saveConfigFile, changeConfig, CONFIG_FILE, HELPER_FILE, NEWEST_VERSION_FILE, appProvider } from './config/index.js';
 import { bindVerifyTlsCertificates } from './health/nntpConnection.js';
@@ -150,7 +153,27 @@ app.use('/api', createSettingsRoutes({
   updateSettings,
 }));
 
+app.use('/api/distributor-settings', createDistributorSettingsRoutes({
+  getOverrides: () => configData.distributor?.settings,
+  saveOverrides: (settings) => changeConfig(() => {
+    configData.distributor = { ...configData.distributor, settings };
+    saveConfigFile(configData);
+  }),
+  // AltMount is told its share of the connections too.
+  configure: async () => (distributor.inUse() ? syncProvider() : ''),
+  inUse: () => distributor.inUse(),
+}));
+
 app.use('/api/play', createPlayApiRoutes(playDeps));
+
+/** After a provider save: the Distributor gets it, then the built-in AltMount what is its own. */
+const syncProvider = async (): Promise<string> => {
+  const refused = await distributor.configure();
+  // AltMount's set-up needs the Distributor's config: it tries again by itself.
+  if (refused) void ensureBuiltInAltmount();
+  const failed = refused || await ensureBuiltInAltmount();
+  return failed && `the ${refused ? 'Distributor' : 'built-in AltMount'} didn't take it: ${failed}`;
+};
 
 app.use('/api/health-check', createHealthCheckRoutes({
   getProviders,
@@ -158,7 +181,7 @@ app.use('/api/health-check', createHealthCheckRoutes({
   updateProvider,
   deleteProvider,
   reorderProviders,
-  onProvidersChanged: ensureBuiltInAltmount,
+  onProvidersChanged: syncProvider,
 }));
 
 // The Usenet page's two checks, which the start-up check runs too.
@@ -173,7 +196,7 @@ app.use('/api/usenet', createUsenetProviderRoutes({
   addProvider,
   updateProvider,
   testLogin: testUsenetLogin,
-  onProviderSaved: ensureBuiltInAltmount,
+  onProviderSaved: syncProvider,
   getVerifyTlsCertificates: verifyTlsCertificates,
   setVerifyTlsCertificates: on => {
     configData.healthChecks = { providers: [], ...configData.healthChecks, verifyTlsCertificates: on };
@@ -299,22 +322,26 @@ answerRouteErrors(app);
 import fs from 'fs';
 try { fs.unlinkSync(path.join(__dirname, '..', 'config', 'segment-cache.json')); } catch {}
 
-// Graceful shutdown — persist caches before exit
-process.on('SIGTERM', () => {
-  console.log('[shutdown] SIGTERM received, saving caches...');
+// Graceful shutdown — persist caches and stop the Distributor, for which it waits 3 s at most
+const STOP_WAIT_MS = 3_000;
+let shuttingDown = false;
+const shutdown = (signal: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[shutdown] ${signal} received, saving caches...`);
   stopDailyRefresh();
   saveCacheToDisk();
-  process.exit(0);
-});
-process.on('SIGINT', () => {
-  console.log('[shutdown] SIGINT received, saving caches...');
-  stopDailyRefresh();
-  saveCacheToDisk();
-  process.exit(0);
-});
+  setTimeout(() => process.exit(0), STOP_WAIT_MS);
+  void distributor.stop().finally(() => process.exit(0));
+};
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
-// Async startup: load anime databases, then start listening
+// Async startup: start the Distributor, load anime databases, then start listening
 (async () => {
+  // Start the Distributor before anything checks the provider or sets AltMount up.
+  distributor.start();
+
   // The start-up check file for the helper: an earlier start's is removed before anything else, then
   // AltMount and the provider are checked in the background. It searches no indexer and plays nothing.
   void startStartupCheck({

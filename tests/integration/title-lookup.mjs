@@ -40,10 +40,30 @@ const LIST_DOWNLOADS = [
   'https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml',
 ];
 
+/** One stream list and every search of it in: the list goes out on the first sure Source of any search, and the late
+ *  answer (a log line of its own) holds what the others found. */
+async function listAndLate(w, type, id) {
+  const log = console.log;
+  const key = `${type} ${id.split(':')[0]}`;
+  let wentEarly = false, cameLate;
+  const late = new Promise(r => { cameLate = r; });
+  console.log = (...a) => {
+    const line = String(a[0]);
+    if (line.includes(`The list for ${key} goes out while a search is still out`)) wentEarly = true;
+    if (line.includes(`Late answer for ${key}:`)) cameLate();
+    log(...a);
+  };
+  try {
+    const streams = await w.list(type, id);
+    if (wentEarly) await Promise.race([late, new Promise((_, no) => setTimeout(() => no(new Error(`no late answer for ${key}`)), 10_000).unref())]);
+    return streams;
+  } finally { console.log = log; }
+}
+
 /** What one stream list asked: the indexer's name searches and the fake TMDB's requests. */
 async function asked(w, type, id) {
   const names = w.indexer.names.length, tmdb = w.tmdb.asked.length;
-  await w.list(type, id);
+  await listAndLate(w, type, id);
   return { names: w.indexer.names.slice(names).map(n => n.q), tmdb: w.tmdb.asked.slice(tmdb) };
 }
 
@@ -73,7 +93,7 @@ const offerNamed = (w, q, titles) => w.indexer.offerByName(q, titles.map((title,
 /** What one stream list asked by name, and each search line's way with its kept results ([release, flow, proof]). */
 async function searched(w, type, id) {
   const names = w.indexer.names.length;
-  const { steps } = await withSteps(w, () => w.list(type, id));
+  const { steps } = await withSteps(w, () => listAndLate(w, type, id));
   const ways = {};
   for (const s of steps.filter(s => s.step === 'search' && s.source === 'Parity')) {
     ways[s.way] = s.results.filter(r => r.flow !== 'dropped').map(r => [r.release, r.flow, r.proof ?? null]);

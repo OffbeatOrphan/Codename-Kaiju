@@ -19,7 +19,7 @@
 
 import * as net from 'net';
 import * as tls from 'tls';
-import { downloadArchiveHeader, inspectArchive, download7zEndMetadata, isDiscImageName } from '../archive/index.js';
+import { ArticleAnswerError, downloadArchiveHeader, inspectArchive, download7zEndMetadata, isDiscImageName } from '../archive/index.js';
 import type { UsenetProvider } from '../types.js';
 import type { HealthCheckResult, HealthCheckOptions } from './types.js';
 import { downloadAndParseNzb, CircuitChangedError } from './nzbParser.js';
@@ -267,8 +267,11 @@ async function checkNzb(
     let inspectedHeader: Buffer | undefined;
     if (fileType === 'archive' && fileToCheck.segments.length > 0) {
       const inspectionProviders = readOrder(providers);
+      // A provider that could not say whether it has the header's articles: no login, a dropped connection, any answer but 430.
+      let unanswered = false;
 
       for (const inspectionProvider of inspectionProviders) {
+        let answered = false;
         try {
           log('🔍 Inspecting archive header...');
           const messageIds = fileToCheck.segments.slice(0, 3).map(s => s.messageId);
@@ -300,6 +303,7 @@ async function checkNzb(
             throw err;
           }
 
+          answered = true;
           archiveInfo = inspectArchive(headerData);
           inspectedHeader = headerData;
 
@@ -343,6 +347,10 @@ async function checkNzb(
                 endSocket = undefined;
               }
               warn(`[7z] End metadata fetch failed: ${(err as Error).message}`);
+              // This provider could not answer for the archive: the next one is asked, as for the header.
+              archiveInfo = null;
+              answered = false;
+              throw err;
             }
           }
 
@@ -359,8 +367,11 @@ async function checkNzb(
           break; // Inspection succeeded — stop trying providers
         } catch (err) {
           warn(`⚠️ Archive inspection failed (${inspectionProvider.name}): ${(err as Error).message}`);
+          if (!answered && !(err instanceof ArticleAnswerError && err.missing)) unanswered = true;
         }
       }
+      // As for the samples: what a provider could not answer says nothing of the Source.
+      if (!archiveInfo && unanswered) throw new Error('The archive header could not be read from every provider');
     }
 
     // Pass only what AltMount streams; decided before any segment is sampled

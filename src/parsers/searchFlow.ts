@@ -11,6 +11,7 @@
  * rule and the table cannot drift apart: change both or neither.
  */
 
+import { keptByName } from '../utils/keptByName.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isTextSearchMatch } from './titleMatching.js';
 import { plain, spellings } from './nameFold.js';
@@ -566,6 +567,15 @@ function listProof(source: FlowSource, title: FlowTitle, loose: boolean, against
   return undefined;
 }
 
+/** The strict and loose rules' verdict on a release name for a title, kept by the name as long as the title's facts are. */
+const keptVerdicts = new WeakMap<FlowTitle, ReturnType<typeof readVerdicts>>();
+const readVerdicts = (title: FlowTitle) => keptByName(name => ({ v: searchFlow(name, title), against: saysAnother(name, title) }));
+function verdictsOf(title: FlowTitle): ReturnType<typeof readVerdicts> {
+  let kept = keptVerdicts.get(title);
+  if (!kept) keptVerdicts.set(title, kept = readVerdicts(title));
+  return kept;
+}
+
 /**
  * Mark every Source of a title's list sure or maybe, with why (`flow`, `flowWhy`). Every Source in it has stayed: the
  * searchers dropped what Search Flow drops (`nameKeeps`), and a result found by ID, which no name rule drops, is marked
@@ -577,7 +587,8 @@ function listProof(source: FlowSource, title: FlowTitle, loose: boolean, against
  * title's own name is not known. New objects; the list's order is kept.
  */
 export function markSources<T extends FlowSource>(sources: T[], title: FlowTitle, names?: NameAnswers): Marked<T>[] {
-  const verdicts = sources.map(source => ({ source, v: searchFlow(source.title, title), against: saysAnother(source.title, title) }));
+  const byName = verdictsOf(title);
+  const verdicts = sources.map(source => ({ source, ...byName(source.title) }));
   const sure = verdicts.filter(x => x.v.flow === 'sure').map(x => x.source);
   return verdicts.map(({ source, v, against }) => {
     if (v.flow === 'sure') return { ...source, flow: v.flow, flowWhy: v.why };

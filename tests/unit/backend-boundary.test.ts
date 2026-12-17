@@ -22,7 +22,7 @@ const rel = (file: string) => path.relative(SRC, file).split(path.sep).join('/')
 
 test('the Backend slot holds one Backend, AltMount', () => {
   const backends = fs.readdirSync(path.join(SRC, 'backends')).filter(f => f.endsWith('.ts')).sort();
-  assert.deepEqual(backends, ['altmount.ts', 'altmountSetup.ts', 'capabilities.ts', 'firstByte.ts', 'index.ts', 'nzbGrab.ts', 'sourceNzb.ts', 'types.ts']);
+  assert.deepEqual(backends, ['altmount.ts', 'altmountBuiltIn.ts', 'altmountSetup.ts', 'capabilities.ts', 'firstByte.ts', 'index.ts', 'nzbCleanup.ts', 'nzbGrab.ts', 'sourceNzb.ts', 'types.ts']);
   const index = fs.readFileSync(path.join(SRC, 'backends/index.ts'), 'utf8');
   assert.match(index, /return createAltmountBackend\(buildAltmountSettings\(\)\);/);
   assert.doesNotMatch(index, /nzbdav/i, 'getActiveBackend has no NzbDAV branch');

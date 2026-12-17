@@ -15,7 +15,7 @@
 export type { ArchiveInfo, ArchiveFile, UsenetConfig, EncodedHeaderInfo } from './types.js';
 
 // Re-export segment downloader
-export { downloadArchiveHeader, downloadSegment } from './nntpSegmentDownloader.js';
+export { downloadArchiveHeader, downloadSegment, ArticleAnswerError } from './nntpSegmentDownloader.js';
 
 // Re-export format detection
 export { isRAR4, isRAR5, is7Zip, isZip } from './formatDetector.js';

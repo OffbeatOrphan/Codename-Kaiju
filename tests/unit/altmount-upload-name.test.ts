@@ -13,3 +13,8 @@ test('AltMount upload name keeps names without a video extension', () => {
   assert.equal(altmountUploadName('Show.S01E01.mkv.part'), 'Show.S01E01.mkv.part');
   assert.equal(altmountUploadName('.mkv'), '.mkv');
 });
+
+test('a copy under the Distributor\'s gate ends in its tag, after the dropped extension, with dots for underscores', () => {
+  assert.equal(altmountUploadName('Made_Up_Film_2026.mkv', 'kj-a1b2c3d4'), 'Made.Up.Film.2026.kj-a1b2c3d4');
+  assert.equal(altmountUploadName('Made_Up_Film_2026.mkv'), 'Made_Up_Film_2026');
+});

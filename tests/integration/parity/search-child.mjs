@@ -11,7 +11,18 @@ axios.interceptors.request.use(cfg => {
 await import(root + '/dist/config/index.js');
 const { default: addon } = await import(root + '/dist/addon/index.js');
 const { requestContext } = await import(root + '/dist/requestContext.js');
-const out = await requestContext.run({ baseUrl: 'http://127.0.0.1:1', pathPrefix: '/stremio', manifestKey: 'synthetic-manifest' },
+// The list goes out on the first sure Source of any search: what the player gets once every search is in is the next list.
+let wentEarly = false, cameLate;
+const late = new Promise(r => { cameLate = r; });
+const log = console.log;
+console.log = (...a) => {
+  if (String(a[0]).includes('goes out while a search is still out')) wentEarly = true;
+  if (String(a[0]).includes('Late answer for series')) cameLate();
+  log(...a);
+};
+const list = () => requestContext.run({ baseUrl: 'http://127.0.0.1:1', pathPrefix: '/stremio', manifestKey: 'synthetic-manifest' },
   () => addon.get('stream', 'series', process.env.EPISODE));
+let out = await list();
+if (wentEarly) { await late; out = await list(); }
 console.log('SEARCH CHILD RESULT ' + JSON.stringify({ streams: out.streams.map(s => [s.name, s.title]), binge: out.streams.map(s => s.behaviorHints?.bingeGroup) }));
 process.exit(0);

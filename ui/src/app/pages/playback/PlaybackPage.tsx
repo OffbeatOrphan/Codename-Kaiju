@@ -6,6 +6,7 @@ import { SavingSwitch } from '@/components/SavingSwitch';
 import { useAuth } from '@/auth/auth';
 import { SignInForm } from '@/auth/SignIn';
 import { loadPlayback, saveHeadStart, saveOddNamesLookedUp, type Playback } from './api';
+import { DistributorTuning } from './DistributorTuning';
 
 type Load = { state: 'loading' } | { state: 'signed-out' } | { state: 'failed'; why: string } | { state: 'ready'; playback: Playback };
 
@@ -95,9 +96,14 @@ export function PlaybackPage() {
               <HeadStart load={load} setPlayback={(playback) => setLoad({ state: 'ready', playback })} />
             </Block>
             {load.state === 'ready' && (
-              <Block title="Checking names" note="Saves at once">
-                <NameLookup playback={load.playback} setPlayback={(playback) => setLoad({ state: 'ready', playback })} />
-              </Block>
+              <>
+                <Block title="Checking names" note="Saves at once">
+                  <NameLookup playback={load.playback} setPlayback={(playback) => setLoad({ state: 'ready', playback })} />
+                </Block>
+                <Block title="Distributor tuning" note="Connection split, check thresholds, and timeouts">
+                  <DistributorTuning />
+                </Block>
+              </>
             )}
           </>
         }

@@ -6,6 +6,8 @@
 // as a player lists it; signed out it asks to sign in, in place; the search box finds the switch. Plus axe, keyboard and overflow on this page, signed in.
 // The name check switch: on by default, saves at once, reaches the config (play.oddNamesLookedUp), refuses a value
 // Codename: Kaiju doesn't have, and the search finds it. What each setting does to a list and a play: odd-names.mjs.
+// Distributor tuning: loads defaults from the server, saves changed numbers and its switch, shows refused values
+// without overwriting config, resets to defaults with Undo, and is found by the settings search.
 // What a list request does with the switch off or on is tested in parity/play-time-scenarios.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,6 +38,7 @@ const diskWhen = () => JSON.parse(fs.readFileSync(root + '/config/config.json', 
 const NAME_CHECK = 'Check Source names before showing the list';
 const NAME_COST = "The list can take up to 2 seconds longer when a title is first opened each day, or while TMDB or TVDB doesn't answer";
 const diskNames = () => JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).play?.oddNamesLookedUp;
+const diskDistributor = () => JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).distributor?.settings;
 
 let world, browser;
 try {
@@ -46,6 +49,7 @@ try {
   const { base } = world;
   const user = await world.setupUser();
   const apiConfig = async () => (await fetch(base + '/api/config', { headers: { Authorization: `Bearer ${user.token}` } })).json();
+  const apiDistributor = async () => (await fetch(base + '/api/distributor-settings', { headers: { Authorization: `Bearer ${user.token}` } })).json();
   browser = await chromium.launch();
   const open = async ({ width = 1440, colorScheme = 'light', signedIn = true } = {}) => {
     const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, colorScheme, reducedMotion: 'reduce' });
@@ -57,6 +61,7 @@ try {
   };
   const headStart = (page) => page.getByRole('switch', { name: 'Head start' });
   const nameCheck = (page) => page.getByRole('switch', { name: NAME_CHECK });
+  const tuningForm = (page) => page.locator('[data-search-target="distributor-tuning"]');
 
   await check('the name check switch is on by default, below the Head start, and says what it costs and does', async () => {
     const { ctx, page } = await open();
@@ -227,6 +232,130 @@ try {
     await page.locator('main h1').filter({ hasText: 'Playback' }).waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'switch');
     assert.equal(await headStart(page).evaluate((e) => e === document.activeElement), true, 'focus on the Head start switch');
+    await ctx.close();
+  });
+
+  await check('Distributor tuning loads defaults, saves changed values, and survives a reload', async () => {
+    const { ctx, page } = await open();
+    const form = tuningForm(page);
+    await form.waitFor();
+    await page.getByRole('heading', { name: 'Distributor tuning', exact: true }).waitFor();
+    const pieces = form.getByLabel('Piece downloads per connection');
+    const bigHole = form.getByLabel('Big hole threshold (pieces)');
+    const checkAhead = form.getByRole('switch', { name: 'Check ahead while playing' });
+    assert.equal(await form.getByLabel('Codename: Kaiju connection share (%)').inputValue(), '60');
+    assert.equal(await pieces.inputValue(), '4');
+    assert.equal(await form.getByLabel('Gate threshold (pieces)').inputValue(), '750');
+    assert.equal(await bigHole.inputValue(), '5');
+    assert.equal(await checkAhead.getAttribute('aria-checked'), 'true');
+    await pieces.fill('8');
+    await bigHole.fill('9');
+    await checkAhead.click();
+    assert.equal(await checkAhead.getAttribute('aria-checked'), 'false');
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
+    await form.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+    assert.deepEqual(diskDistributor(), { piece_inflight: 8, check_ahead: false, big_hole_pieces: 9 });
+    const apiState = await apiDistributor();
+    assert.equal(apiState.settings.piece_inflight, 8);
+    assert.equal(apiState.settings.big_hole_pieces, 9);
+    assert.equal(apiState.settings.check_ahead, false);
+    await page.reload();
+    await form.waitFor();
+    assert.equal(await pieces.inputValue(), '8');
+    assert.equal(await bigHole.inputValue(), '9');
+    assert.equal(await checkAhead.getAttribute('aria-checked'), 'false');
+    await ctx.close();
+  });
+
+  await check('Distributor tuning shows a refused number and keeps the saved values', async () => {
+    const { ctx, page } = await open();
+    const form = tuningForm(page);
+    await form.waitFor();
+    const pieces = form.getByLabel('Piece downloads per connection');
+    await pieces.fill('99');
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
+    await form.getByText('Must be between 1 and 20.', { exact: true }).waitFor();
+    await form.getByRole('status').filter({ hasText: 'Fix the highlighted values before saving.' }).waitFor();
+    assert.equal(diskDistributor().piece_inflight, 8, 'invalid form value did not overwrite config');
+    // Server refusal also shows in the form status and leaves config untouched.
+    await page.route('**/api/distributor-settings', async (route) => {
+      if (route.request().method() === 'PUT') {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Piece downloads per connection refused by server.' }),
+        });
+      }
+      return route.continue();
+    });
+    await pieces.fill('12');
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
+    await form.getByRole('status').filter({ hasText: 'Piece downloads per connection refused by server.' }).waitFor();
+    assert.equal(diskDistributor().piece_inflight, 8, 'server refusal did not overwrite config');
+    await page.unroute('**/api/distributor-settings');
+    // Direct API refusal for an out-of-range value.
+    const r = await fetch(base + '/api/distributor-settings', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ piece_inflight: 99 }),
+    });
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).error, /between 1 and 20/);
+    assert.equal(diskDistributor().piece_inflight, 8);
+    await ctx.close();
+  });
+
+  await check('Distributor tuning resets to defaults, offers Undo, and persists the reset', async () => {
+    const { ctx, page } = await open();
+    const form = tuningForm(page);
+    await form.waitFor();
+    const pieces = form.getByLabel('Piece downloads per connection');
+    const bigHole = form.getByLabel('Big hole threshold (pieces)');
+    const checkAhead = form.getByRole('switch', { name: 'Check ahead while playing' });
+    await form.getByRole('button', { name: 'Reset to defaults', exact: true }).click();
+    await form.getByRole('status').filter({ hasText: 'Reset to defaults' }).waitFor();
+    assert.equal(await pieces.inputValue(), '4');
+    assert.equal(await bigHole.inputValue(), '5');
+    assert.equal(await checkAhead.getAttribute('aria-checked'), 'true');
+    assert.deepEqual(diskDistributor(), {});
+    // Undo brings back the saved numbers before the reset.
+    const undo = form.getByRole('button', { name: /Undo/ });
+    await undo.waitFor();
+    await undo.click();
+    await form.getByRole('status').filter({ hasText: 'Restored previous settings' }).waitFor();
+    assert.equal(await pieces.inputValue(), '8');
+    assert.equal(await bigHole.inputValue(), '9');
+    assert.equal(await checkAhead.getAttribute('aria-checked'), 'false');
+    assert.equal(diskDistributor().piece_inflight, 8);
+    // Reset again and confirm defaults survive a reload.
+    await form.getByRole('button', { name: 'Reset to defaults', exact: true }).click();
+    await form.getByRole('status').filter({ hasText: 'Reset to defaults' }).waitFor();
+    await page.reload();
+    await form.waitFor();
+    assert.equal(await pieces.inputValue(), '4');
+    assert.equal(await bigHole.inputValue(), '5');
+    assert.equal(await checkAhead.getAttribute('aria-checked'), 'true');
+    assert.deepEqual(diskDistributor(), {});
+    await ctx.close();
+  });
+
+  await check('the search box finds Distributor tuning, and Enter puts focus in its section', async () => {
+    const { ctx, page } = await open();
+    await page.goto(base + '/status');
+    await page.locator('main h1').filter({ hasText: 'Status' }).waitFor();
+    await page.keyboard.press('/');
+    await page.keyboard.type('distributor');
+    const option = page.getByRole('listbox', { name: 'Search results' }).getByRole('option', { name: /Distributor tuning/ });
+    await option.waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('main h1').filter({ hasText: 'Playback' }).waitFor();
+    await tuningForm(page).waitFor();
+    await page.waitForFunction(() => Boolean(document.activeElement?.closest('[data-search-target="distributor-tuning"]')));
+    assert.equal(
+      await tuningForm(page).getByLabel('Codename: Kaiju connection share (%)').evaluate((e) => e === document.activeElement),
+      true,
+      'focus on the first control in Distributor tuning',
+    );
     await ctx.close();
   });
 

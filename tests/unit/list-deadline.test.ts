@@ -1,5 +1,5 @@
-// The list deadline: Kaiju Search answers as soon as an indexer's answer holds a
-// sure Source (Search Flow's sure), without waiting for a slower indexer; the slower one's Sources come later
+// The list deadline: Kaiju Search answers as soon as any one search of an indexer holds a
+// sure Source (Search Flow's sure), without waiting for a slower one; the slower ones' Sources come later
 // (`late`), merged into their Releases. When no answer so far holds a sure Source it waits for every indexer, each
 // bounded by its own timeout. Here NinjaCentral answers fast, DrunkenSlug slower.
 // The fakes answer with real answers of both (tests/fixtures/indexer-answers/).
@@ -7,9 +7,9 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { kaijuSearch, type SearchContext } from '../../src/addon/searchOrchestrator.ts';
+import { kaijuSearch, LATE_LOOKS_MS, type SearchContext } from '../../src/addon/searchOrchestrator.ts';
 import { listRuleOf } from './list-rule-of.ts';
-import { ANSWERS, item, rss, quiet, plainSettings, twoIndexers } from './fake-indexers.ts';
+import { ANSWERS, item, rss, quiet, plainSettings, oneIndexerByIdAndName, twoIndexers } from './fake-indexers.ts';
 
 beforeEach(plainSettings);
 
@@ -48,6 +48,35 @@ test('NinjaCentral answers fast with a sure Source: the search answers at its ti
   assert.deepEqual(late.indexer.slice(0, answer.indexer.length).map(r => r.title), answer.indexer.map(r => r.title));
 });
 
+test('an indexer\'s search by ID finds a sure Source while its search by name is still out: the search answers at once, and what its name finds comes later', async () => {
+  const GB = 1_000_000_000;
+  const ctx: SearchContext = { type: 'movie', imdbId: 'tt0133093', title: 'The Matrix', year: '1999', isAnime: false };
+  const BY_ID = 'The.Matrix.1999.1080p.BluRay.x264-AAA', BY_NAME = 'The.Matrix.1999.2160p.BluRay.x265-BBB';
+  const one = await oneIndexerByIdAndName(rss([item(BY_ID, 'id-1', 8 * GB)]), rss([item(BY_NAME, 'name-1', 20 * GB)]));
+  const answer = await quiet(() => kaijuSearch(ctx, listRuleOf(ctx)));
+
+  assert.equal(one.answered(), false, 'its search by name had not answered');
+  assert.deepEqual(answer.indexer.map(r => r.title), [BY_ID]);
+  assert.equal(answer.notWaitedFor, undefined, 'the list holds a Source of it');
+
+  one.release();
+  const late = await quiet(() => answer.late!);
+  assert.deepEqual(late.indexer.map(r => r.title), [BY_ID, BY_NAME], 'the Release already listed keeps its place');
+  assert.deepEqual(await Promise.all(answer.looks!), LATE_LOOKS_MS.map(() => undefined), 'every search was in by the first look: nothing to look at');
+});
+
+test('a search still out after the list: the Head start\'s looks hold what had come by then', async () => {
+  const GB = 1_000_000_000;
+  const ctx: SearchContext = { type: 'movie', imdbId: 'tt0133093', title: 'The Matrix', year: '1999', isAnime: false };
+  const BY_ID = 'The.Matrix.1999.1080p.BluRay.x264-AAA', BY_NAME = 'The.Matrix.1999.2160p.BluRay.x265-BBB';
+  const one = await oneIndexerByIdAndName(rss([item(BY_ID, 'id-1', 8 * GB)]), rss([item(BY_NAME, 'name-1', 20 * GB)]));
+  const answer = await quiet(() => kaijuSearch(ctx, listRuleOf(ctx)));
+  const [first] = await Promise.all([answer.looks![0]]);
+  assert.deepEqual(first!.map(r => r.title), [BY_ID], 'its search by name was still out');
+  one.release();
+  await quiet(() => answer.late!);
+});
+
 test('NinjaCentral answers fast with only a maybe: the search waits for DrunkenSlug and answers with both', async () => {
   const GB = 1_000_000_000;
   const MAYBE = 'Girlfriends.Uncut.S04E04.720p.HDTV.x264-AAA'; // the loose rule keeps it, the strict one does not
@@ -55,7 +84,6 @@ test('NinjaCentral answers fast with only a maybe: the search waits for DrunkenS
   const answer = await quiet(() => kaijuSearch(girlfriends, listRuleOf(girlfriends)));
 
   assert.ok(drunkenSlug.answered(), 'waited for DrunkenSlug: it had answered when the search did');
-  assert.equal(answer.late, undefined, 'nothing is left to come');
   assert.equal(answer.notWaitedFor, undefined);
   assert.ok(answer.indexer.some(r => r.title === MAYBE), 'NinjaCentral\'s maybe is listed');
   assert.ok(answer.indexer.some(r => r.title === SQUALOR), 'and DrunkenSlug\'s Sources');

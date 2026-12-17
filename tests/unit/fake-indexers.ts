@@ -11,11 +11,11 @@ const EMPTY = `<?xml version="1.0"?><rss version="2.0" xmlns:newznab="http://www
 
 /** A fake indexer that answers every name search with `body` (`@@STANDIN@@` becomes its own address, as the
  *  stand-in served it), `delayMs` after it was asked (`Infinity`: held until `release()`), and every other query with
- *  an empty answer at once. `answered()` says whether it has answered a name search yet, so a test orders events by
+ *  an empty answer at once (`byId`: with this one). `answered()` says whether it has answered a name search yet, so a test orders events by
  *  it instead of by the clock. */
-function fakeIndexer(body: string, delayMs = 0) {
+function fakeIndexer(body: string, delayMs = 0, byId = EMPTY) {
   const held: (() => void)[] = [];
-  let answered = 0;
+  let answered = 0, letGo = false;
   const server = http.createServer((req, res) => {
     const p = new URL(req.url ?? '', 'http://x').searchParams;
     const base = `http://${req.headers.host}`;
@@ -23,12 +23,12 @@ function fakeIndexer(body: string, delayMs = 0) {
     const answer = () => {
       if (search) answered++;
       res.writeHead(200, { 'Content-Type': 'text/xml;charset=UTF-8' });
-      res.end(search ? body.replaceAll('@@STANDIN@@', base) : EMPTY);
+      res.end((search ? body : byId).replaceAll('@@STANDIN@@', base));
     };
-    if (search && delayMs === Infinity) held.push(answer);
-    else if (search && delayMs > 0) setTimeout(answer, delayMs); else answer();
+    if (search && delayMs === Infinity && !letGo) held.push(answer);
+    else if (search && delayMs > 0 && delayMs !== Infinity) setTimeout(answer, delayMs); else answer();
   });
-  return { server, answered: () => answered > 0, release: () => held.splice(0).forEach(go => go()) };
+  return { server, answered: () => answered > 0, release: () => { letGo = true; held.splice(0).forEach(go => go()); } };
 }
 
 export const item = (title: string, guid: string, size: number) =>
@@ -71,4 +71,14 @@ export async function twoIndexers(ninja: string, slug: string, slugDelayMs = 0) 
     { name: 'DrunkenSlug', url: await listen(slow.server), apiKey: 'k', enabled: true, caps: { movieSearchParams: ['q'], tvSearchParams: ['q'] } },
   ];
   return { answered: slow.answered, release: slow.release };
+}
+
+/** One indexer (NinjaCentral) asked by IMDb ID, which it answers with `byId` at once, and by name, which it holds until
+ *  `release()` and then answers with `byName`. `answered()`: whether it has answered by name. */
+export async function oneIndexerByIdAndName(byId: string, byName: string) {
+  const fake = fakeIndexer(byName, Infinity, byId);
+  configData.indexers = [
+    { name: 'NinjaCentral', url: await listen(fake.server), apiKey: 'k', enabled: true, caps: { movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q'] } },
+  ];
+  return { answered: fake.answered, release: fake.release };
 }

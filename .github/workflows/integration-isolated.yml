@@ -1,7 +1,6 @@
 name: Big app test
 # The integration suites (tests/integration): a pretend Codename: Kaiju, clicked through and played. Every PR to main and push to
 # main, plus on demand. A change that cannot break the app passes without running them (scripts/big-test.mjs says which).
-# main's lock (branch protection) asks for each lane by its name: change the lanes or the name there too.
 # No job waits for another (`needs`): GitHub lists a waiting job late.
 on:
   pull_request:

@@ -14,6 +14,8 @@ import { Router } from 'express';
 import type { UsenetProvider } from '../types.js';
 import { requireAuth } from '../auth/authMiddleware.js';
 import { tlsConnectOptions, describeTlsError } from '../health/nntpConnection.js';
+import { testUsenetLogin } from '../health/usenetLoginTest.js';
+import { distributor } from '../distributor/index.js';
 
 interface HealthCheckDeps {
   getProviders: () => UsenetProvider[];
@@ -37,6 +39,12 @@ export function createHealthCheckRoutes(deps: HealthCheckDeps): Router {
 
       if (!host || !port) {
         return res.status(400).json({ success: false, message: 'Host and port are required' });
+      }
+
+      // While the Distributor is in use, it alone talks to the provider.
+      if (distributor.inUse()) {
+        const r = await testUsenetLogin({ host, port: Number(port), useTLS: !!useTLS, username: username || '', password: password || '' });
+        return res.status(r.ok ? 200 : r.rejected ? 502 : 500).json({ success: r.ok, message: r.message });
       }
 
       const netModule = await import('net');

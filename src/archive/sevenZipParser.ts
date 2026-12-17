@@ -101,7 +101,8 @@ export function parse7Zip(data: Buffer): ArchiveInfo {
  * @param allSegments - All segments of the archive file from the NZB
  * @param config - Usenet connection config
  * @param existingSocket - Optional reusable socket (from pool)
- * @returns Enhanced ArchiveInfo with file listing, or null if unable to fetch
+ * @returns Enhanced ArchiveInfo with file listing, or null when the archive's end gives none or is gone (430). Rejects when
+ *   the server could not answer.
  */
 export async function download7zEndMetadata(
   startHeader: Buffer,
@@ -110,6 +111,11 @@ export async function download7zEndMetadata(
   existingSocket?: net.Socket | tls.TLSSocket,
   password?: string,
 ): Promise<ArchiveInfo | null> {
+  // A read that failed for any reason but a 430: it says nothing of the archive.
+  let unread: unknown;
+  const noteUnread = (err: unknown): void => {
+    if (!(err instanceof ArticleAnswerError && err.missing)) unread = err;
+  };
   try {
     if (startHeader.length < 32) return null;
 
@@ -136,7 +142,7 @@ export async function download7zEndMetadata(
     );
     const tailSegments = sortedSegments.slice(-numToDownload);
 
-    const socket = existingSocket || await connectToUsenet(config);
+    const socket = existingSocket || await connectToUsenet(config).catch(err => { noteUnread(err); throw err; });
     const ownsSocket = !existingSocket;
 
     try {
@@ -246,7 +252,7 @@ export async function download7zEndMetadata(
                 console.log(`  [7z] Decoding ${codecName} metadata (${encInfo.packSize} packed → ${encInfo.unpackSize} unpacked, ${packToFetch.length} segments, offset-based)...`);
                 const packChunks: Buffer[] = [];
                 for (const seg of packToFetch) {
-                  try { packChunks.push(await downloadSegment(socket, seg.messageId)); } catch { break; }
+                  try { packChunks.push(await downloadSegment(socket, seg.messageId)); } catch (err) { noteUnread(err); break; }
                 }
                 if (packChunks.length > 0) {
                   const packFirstStart = packToFetch[0].startByte;
@@ -361,8 +367,9 @@ export async function download7zEndMetadata(
       // it points to reach back there. Taken only when it answers: the file list came out, or the archive is
       // locked and there is no password. Anything else goes on to the full read below, whose result it then is.
       // An article the server would not give (a 430) is not asked for again: the full read stops there, as it
-      // did when it read it last. A read that timed out or lost its connection ends the read with nothing more
-      // sent on that connection: a late answer would be taken for the next article's.
+      // did when it read it last. A read that failed otherwise ends it all, with nothing more sent on that connection: a
+      // late answer would be taken for the next article's.
+      const answers = (info: ArchiveInfo): boolean => info.files.length > 0 || (info.encrypted && !password);
       let shortTail = Buffer.alloc(0);
       let refused: string | undefined;
       const shortSegments = sortedSegments.slice(-2).reverse();
@@ -370,16 +377,14 @@ export async function download7zEndMetadata(
         try {
           shortTail = Buffer.concat([await fetchSegment(shortSegments[i]), shortTail]);
         } catch (err) {
-          if (!(err instanceof ArticleAnswerError)) {
-            socket.destroy();
-            return null;
-          }
+          noteUnread(err);
+          if (unread) throw err;
           refused = shortSegments[i].messageId;
           break;
         }
         const info = await readEndFromTail(shortTail, i + 1, true);
         if (info === 'further') continue;
-        if (info !== 'none' && (info.files.length > 0 || (info.encrypted && !password))) return info;
+        if (info !== 'none' && answers(info)) return info;
         break;
       }
 
@@ -389,19 +394,21 @@ export async function download7zEndMetadata(
         if (seg.messageId === refused) break;
         try {
           chunks.push(await fetchSegment(seg));
-        } catch {
+        } catch (err) {
+          noteUnread(err);
           break;
         }
       }
 
-      if (chunks.length === 0) return null;
-
-      const info = await readEndFromTail(Buffer.concat(chunks), numToDownload);
-      return typeof info === 'string' ? null : info;
+      const read = chunks.length === 0 ? 'none' : await readEndFromTail(Buffer.concat(chunks), numToDownload);
+      const info = typeof read === 'string' ? null : read;
+      if (unread && !(info && answers(info))) throw unread;
+      return info;
     } finally {
       if (ownsSocket) socket.destroy();
     }
   } catch (err) {
+    if (unread) throw unread;
     console.warn(`  [7z] Failed to fetch end metadata: ${(err as Error).message}`);
     return null;
   }

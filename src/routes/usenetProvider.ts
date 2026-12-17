@@ -22,7 +22,7 @@ interface UsenetProviderDeps {
   addProvider: (provider: Omit<UsenetProvider, 'id'>) => UsenetProvider;
   updateProvider: (id: string, updates: Partial<UsenetProvider>) => UsenetProvider;
   testLogin: (login: UsenetLogin) => Promise<LoginResult>;
-  /** After a save: the built-in AltMount gets the provider. Resolves to its error in words, or ''. */
+  /** After a save: the Distributor and the built-in AltMount get it. Resolves to which did not take it and why, or ''. */
   onProviderSaved: () => Promise<string>;
   /** "Verify TLS certificates" (one setting for every provider connection, Codename: Kaiju's and AltMount's). */
   getVerifyTlsCertificates: () => boolean;
@@ -82,11 +82,11 @@ export function createUsenetProviderRoutes(deps: UsenetProviderDeps): Router {
       ? deps.updateProvider(existing.id, fields)
       : deps.addProvider({ name: host, ...fields, enabled: true, type: 'pool' });
     if (verifyTlsCertificates !== deps.getVerifyTlsCertificates()) deps.setVerifyTlsCertificates(verifyTlsCertificates);
-    const altmountError = await deps.onProviderSaved();
+    const problem = await deps.onProviderSaved();
     res.json({
       ok: true,
       message: `${tested.message}, ${connections} connections allowed`,
-      ...(altmountError ? { warning: `Saved in Codename: Kaiju, but the built-in AltMount didn't take it: ${altmountError}` } : {}),
+      ...(problem ? { warning: `Saved in Codename: Kaiju, but ${problem}` } : {}),
       provider: view(saved, verifyTlsCertificates),
     });
   });

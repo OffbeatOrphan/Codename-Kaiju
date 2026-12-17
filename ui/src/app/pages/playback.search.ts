@@ -11,4 +11,8 @@ export const entries: SearchEntry[] = [
     id: 'setting-name-lookup', group: 'Settings', label: 'Check Source names before showing the list', detail: 'Playback',
     words: 'name lookup check imposter different title wrong film show odd names list', to: '/playback', target: 'name-lookup',
   },
+  {
+    id: 'setting-distributor-tuning', group: 'Settings', label: 'Distributor tuning', detail: 'Playback',
+    words: 'distributor tuning connection share inflight threshold gate timeout quiet zone check ahead big hole', to: '/playback', target: 'distributor-tuning',
+  },
 ];

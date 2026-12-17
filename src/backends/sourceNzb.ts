@@ -14,6 +14,7 @@ import { DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../health/nntpConnection.js
 import { devSwitchOn, logStep, timeStep } from '../utils/stepTiming.js';
 import { sourceFailure, GoesLastError, type BackendSource } from './types.js';
 import { isWantedVideo } from '../health/fileClassifier.js';
+import { enabledHealthCheckProviders } from '../play/playTimeCheck.js';
 
 export interface SourceNzb {
   /** The NZB text to upload to the Backend. */
@@ -98,7 +99,7 @@ async function unscramble(nzb: string, budgetMs: number, logPrefix: string, sour
   try {
     const hc = config.healthChecks;
     const connections = hc?.maxTotalConnections ?? DEFAULT_HEALTH_CHECK_CONNECTION_CAP;
-    const providers = hc?.providers ?? [];
+    const providers = enabledHealthCheckProviders();
     const r = await unscrambleNzb(nzb, providers, UNSCRAMBLE_TIME_LIMIT_MS, { connections, budgetMs: budgetMs > 0 ? budgetMs : undefined, stop });
     // With the dev switch on, the line names the read that failed: the part, the provider and its answer.
     const why = devSwitchOn() && r.why ? { why: r.why } : {};

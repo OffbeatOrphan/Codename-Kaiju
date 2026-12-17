@@ -6,7 +6,7 @@
  * fetched from AltMount's file route with the download key kept server side.
  * TV: season and episode go to AltMount as form fields, so a season pack
  * plays the requested episode.
- * Not yet: cancel.
+ * Cancel stops a queue entry and deletes it (`POST /api/queue/{id}/cancel`, then `DELETE /api/queue/{id}`).
  */
 
 import { config as globalConfig } from '../config/index.js';
@@ -15,12 +15,18 @@ import { createHash } from 'node:crypto';
 import { ALTMOUNT_CAPABILITIES } from './capabilities.js';
 import { kindOfStatus, kindOfFetchError, firstByteKeptError, logFirstByteFailure, type FirstByteKind } from './firstByte.js';
 import { grabSourceNzb } from './sourceNzb.js';
+import { loginAltmountJwt } from './altmountSetup.js';
 import { renameEpisodeFiles } from '../archive/episodeRename.js';
 import { timeStep } from '../utils/stepTiming.js';
 import { videoOverSample, VIDEO_EXTENSIONS } from '../health/fileClassifier.js';
-import { PrepareCancelledError, isSourceFailure, sourceFailure, type Backend, type BackendStatus, type MediaRequest, type PreparedVideo } from './types.js';
+import { PrepareCancelledError, isSourceFailure, seasonEpisodeOf, sourceFailure, type Backend, type BackendStatus, type MediaRequest, type PreparedVideo } from './types.js';
+
+export { seasonEpisodeOf } from './types.js';
 
 const TEST_CONNECTION_TIMEOUT_MS = 15_000;
+const CANCEL_TIMEOUT_MS = 10_000;
+const DELETE_RETRY_DELAY_MS = 200;
+const DELETE_MAX_ATTEMPTS = 10;
 const PROBE_TIMEOUT_MS = 10_000;
 const PROBE_RETRY_DELAY_MS = 2_000;
 const PROBE_MAX_ATTEMPTS = 2;
@@ -99,12 +105,27 @@ const configError = (what: string) => new Error(`AltMount ${what} is not set - c
 /** AltMount 500 answers that say AltMount had a problem, not that the Source failed. */
 const BACKEND_SIDE_500 = /failed to check queue status|queue item not found|failed to list output media files|failed to fetch completed item|progress broadcaster closed unexpectedly|failed to open uploaded file|failed to read uploaded file|failed to process nzb/i;
 
+const QUEUE_ID = /^\d+$/;
+
+/** The queue item an AltMount answer names: `_queue_item_id`, or a 408's `details` (words in other answers). */
+function queueIdFromReply(raw: string): string | undefined {
+  try {
+    const { _queue_item_id, details } = JSON.parse(raw) as { _queue_item_id?: unknown; details?: unknown };
+    return [_queue_item_id, details].map(String).find(id => QUEUE_ID.test(id));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Reply of `POST /api/nzb/streams` (pinned v0.4.0 StremioStreamsResponse).
  * `_queue_item_id`, `_queue_status` and `_cached` sit next to `streams`, not
  * inside each entry.
  */
 interface StreamsReply { streams?: { url?: string }[]; _queue_item_id?: string | number; _queue_status?: string; _cached?: boolean }
+
+/** An entry of AltMount's queue (GET /api/queue). */
+interface QueueItem { id: string | number; nzb_path?: string }
 
 /** Virtual path of the media, taken from the `path` of the URL AltMount returned. */
 function virtualPathOf(entryUrl: string, base: string): string | null {
@@ -144,37 +165,45 @@ export function offeredPathsOf(raw: string, base: string): string[] {
 }
 
 /**
- * Season and episode numbers behind a Source's episode selection. The stream
- * route builds `episodePattern` from them (buildEpisodePattern, optionally
- * wrapped with a date alternative); read them back the way the stream
- * route's file picker always has: first S<digits>, first E<digits> (the chain-aware
- * pattern's `E\d+` has no digits, so it is skipped).
- */
-export function seasonEpisodeOf(episodePattern?: string): { season: number; episode: number } | null {
-  if (!episodePattern) return null;
-  const s = /S(\d+)/i.exec(episodePattern)?.[1];
-  const e = /E(\d+)/i.exec(episodePattern)?.[1];
-  return s && e ? { season: parseInt(s, 10), episode: parseInt(e, 10) } : null;
-}
-
-/**
  * Name AltMount gets for the upload (its file name, without ".nzb"). AltMount
  * files a release under a folder named like the upload, and when that name ends
  * in a video extension its reply offers only the folder (answers 400 "Cannot
  * stream directory"). So a release name ending in .mkv, .mp4
  * and the like goes up without that extension. The NZB itself is unchanged.
+ * A copy under the Distributor's gate ends in its tag (`nameTag`), its underscores made dots: AltMount v0.4.0 reuses
+ * an earlier upload whose name holds the new one, so two copies of a film never share a name.
  */
-export function altmountUploadName(releaseName: string): string {
+export function altmountUploadName(releaseName: string, nameTag?: string): string {
   const lower = releaseName.toLowerCase();
   const ext = VIDEO_EXTENSIONS.find(e => lower.endsWith(e));
-  const stem = ext ? releaseName.slice(0, -ext.length) : releaseName;
-  return stem || releaseName;
+  const stem = (ext ? releaseName.slice(0, -ext.length) : releaseName) || releaseName;
+  if (!nameTag) return stem;
+  return `${stem.replace(/_/g, '.')}.${nameTag}`;
 }
 
 export function createAltmountBackend(settings: AltmountSettings): Backend {
   const baseUrl = () => {
     if (!settings.url) throw configError('URL');
     return settings.url;
+  };
+
+  // AltMount's queue routes take the JWT of its login, which Codename: Kaiju keeps only for an AltMount of its own.
+  let jwt: string | undefined;
+  const queueRequest = async (method: string, path: string): Promise<{ status: number; body: string }> => {
+    jwt ??= await loginAltmountJwt(baseUrl(), CANCEL_TIMEOUT_MS);
+    const res = await fetch(new URL(path, baseUrl()), { method, headers: jwt ? { Cookie: `JWT=${jwt}` } : {}, signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) });
+    return { status: res.status, body: await res.text() };
+  };
+  /** The queue items uploaded under a name holding this tag: an answer that fails names none. */
+  const queueIdsOf = async (nameTag: string): Promise<string[]> => {
+    const { status, body } = await queueRequest('GET', '/api/queue?limit=100');
+    if (status < 200 || status >= 300) return [];
+    try {
+      const { data } = JSON.parse(body) as { data?: QueueItem[] | { items?: QueueItem[] } };
+      return (Array.isArray(data) ? data : data?.items ?? []).filter(i => i.nzb_path?.includes(nameTag)).map(i => String(i.id));
+    } catch {
+      return [];
+    }
   };
 
   const mediaRequest = (mediaPath: string): MediaRequest => {
@@ -243,7 +272,7 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
     },
 
     async prepare(source, opts = {}) {
-      const { logPrefix = '', timeoutMs = 0, onJob, stopChecks, stop, goesLast } = opts;
+      const { logPrefix = '', timeoutMs = 0, onJob, stopChecks, stop, goesLast, gateUpload } = opts;
       const isCancelled = () => opts.isCancelled?.() === true || stop?.aborted === true;
       if (!settings.apiKey) throw configError('API key');
       const apiKey = settings.apiKey;
@@ -259,16 +288,27 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
       if (isCancelled()) throw new PrepareCancelledError();
       const { remainingMs } = grabbed;
       const se = seasonEpisodeOf(source.episodePattern);
-      // A pack naming the episode only as S0407 goes up with its files named S04E07, which AltMount v0.4.0's matcher
-      // reads (kipsilabs/altmount#1096); the health check passed it on those names.
-      const renamed = se ? renameEpisodeFiles(grabbed.nzb, se.season, se.episode, source.title) : { nzb: grabbed.nzb, renamed: 0 };
-      if (renamed.renamed > 0) console.log(`${logPrefix}  \u270F\uFE0F Renamed ${renamed.renamed} episode file(s) SxxEyy for AltMount v0.4.0 (named with no E)`);
-      const nzb = renamed.nzb;
+      // Under the Distributor's gate the copy goes up cleaned (which already renames SSEE episode files), its tag in the upload's name.
+      const gated = gateUpload?.(grabbed.nzb, {
+        title: source.title,
+        ...(se ?? {}),
+        ...(source.episodePattern ? { episodePattern: source.episodePattern } : {}),
+      });
+      let nzb: string;
+      if (gated) {
+        nzb = gated.nzb;
+      } else {
+        // A pack naming the episode only as S0407 goes up with its files named S04E07, which AltMount v0.4.0's matcher
+        // reads (kipsilabs/altmount#1096); the health check passed it on those names.
+        const renamed = se ? renameEpisodeFiles(grabbed.nzb, se.season, se.episode, source.title) : { nzb: grabbed.nzb, renamed: 0 };
+        if (renamed.renamed > 0) console.log(`${logPrefix}  \u270F\uFE0F Renamed ${renamed.renamed} episode file(s) SxxEyy for AltMount v0.4.0 (named with no E)`);
+        nzb = renamed.nzb;
+      }
       // The setting is the ceiling; a shorter attempt budget from the caller wins.
       const settingSec = Math.max(1, settings.prepareTimeoutSec ?? 300);
       const waitSec = remainingMs > 0 ? Math.min(settingSec, Math.max(1, Math.ceil(remainingMs / 1000))) : settingSec;
       const form = new FormData();
-      form.append('file', new Blob([nzb], { type: 'application/x-nzb' }), `${altmountUploadName(source.title)}.nzb`);
+      form.append('file', new Blob([nzb], { type: 'application/x-nzb' }), `${altmountUploadName(source.title, gated?.nameTag)}.nzb`);
       form.append('category', settings.category || DEFAULT_ALTMOUNT_CATEGORY);
       form.append('timeout', String(waitSec));
       if (se) {
@@ -290,12 +330,17 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
           // Unreachable AltMount: not the Source's fault, so not a Source failure.
           throw new Error(`AltMount is not reachable (${(err as Error).message})`);
         }
-        if (isCancelled()) {
-          await res.body?.cancel().catch(() => {});
-          throw new PrepareCancelledError();
-        }
         const raw = await res.text().catch(() => '');
+        // The job AltMount names, also for an answer that fails or comes after a stop: a copy let go is cancelled by it.
+        const job = queueIdFromReply(raw);
+        if (job) onJob?.(job);
+        if (isCancelled()) throw new PrepareCancelledError();
         const text = raw.slice(0, 300);
+        // AltMount says inconclusive when the provider kept silent: never the copy's fault. Without the Distributor
+        // the answer counts as it always has.
+        if (gated && !res.ok && /inconclusive/i.test(raw)) {
+          throw new Error(`AltMount could not tell (${res.status}): ${text}`);
+        }
         if (res.status === 408) {
           // AltMount keeps working on it; Codename: Kaiju just stopped waiting.
           throw sourceFailure(`AltMount did not finish preparing within ${waitSec}s`, true, false);
@@ -316,7 +361,6 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
         if (!ready) throw sourceFailure('AltMount returned no ready file for this Source', false, true);
         return { ...ready, offered: offeredPathsOf(raw, baseUrl()) };
       }, ready => ({ job: ready.queueId }));
-      onJob?.(media.queueId);
       console.log(`${logPrefix}  \u2705 AltMount prepared the Source (${media.cached ? 'reused' : media.status || 'ready'})`);
       return { nzoId: media.queueId, videoPath: media.videoPath, videoSize: 0, offered: media.offered };
     },
@@ -328,13 +372,21 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
       () => probeFirstByte(video, opts.logPrefix ?? ''),
     ),
 
-    // Deliberately a no-op (checked against pinned AltMount source). The only
-    // API-key route, SAB `mode=queue&name=delete`, just deletes the import_queue
-    // row; it does not stop a running worker (sabnzbd_handlers.go:708,
-    // queue_repository.go:54). The REST DELETE refuses processing jobs for that
-    // reason, and a timed-out job is still processing. So it would be row
-    // deletion under a live worker, not a cancel. Cancel is best effort anyway.
-    cancel: async () => {},
+    // Stops the job's import and deletes its queue entry. v0.4.0 cancels only a job it is processing and deletes only one
+    // it is not, so the delete is asked again until the cancelled worker has stopped. Best effort.
+    async cancel(jobId) {
+      for (const id of QUEUE_ID.test(jobId) ? [jobId] : await queueIdsOf(jobId)) {
+        const item = `/api/queue/${id}`;
+        const { status: cancelStatus } = await queueRequest('POST', `${item}/cancel`);
+        if (cancelStatus === 401 || cancelStatus === 403) return;
+        for (let attempt = 1; attempt <= DELETE_MAX_ATTEMPTS; attempt++) {
+          const { status } = await queueRequest('DELETE', item);
+          if (status === 401 || status === 403) return;
+          if (status < 300 || status === 404) break;
+          await new Promise(r => setTimeout(r, DELETE_RETRY_DELAY_MS));
+        }
+      }
+    },
 
     mediaRequest,
 

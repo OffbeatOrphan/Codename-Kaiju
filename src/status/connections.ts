@@ -9,11 +9,13 @@
  */
 import { config, getIndexers, appProvider } from '../config/index.js';
 import { getActiveBackend } from '../backends/index.js';
-import { isAltmountBuiltIn } from '../backends/altmountSetup.js';
+import { isAltmountBuiltIn } from '../backends/altmountBuiltIn.js';
+import { distributor } from '../distributor/index.js';
 import { connectToUsenet, closeGracefully } from '../health/nntpConnection.js';
 import { fetchIndexerCaps } from '../parsers/newznabClient.js';
 import { getIndexerStats } from '../statsTracker.js';
 import { tvdbLoginBody } from '../lookups/keyTests.js';
+import type { UsenetProvider } from '../types.js';
 
 export const CHECK_TTL_MS = 60_000;
 const LOOKUP_TIMEOUT_MS = 8_000;
@@ -59,6 +61,7 @@ async function checkAltmount(): Promise<Connections['altmount']> {
 async function checkProvider(): Promise<Connections['provider']> {
   const p = appProvider(config.healthChecks?.providers ?? []);
   if (!p) return { tone: 'off', state: 'Not set up', detail: 'Codename: Kaiju needs your Usenet provider to read releases.' };
+  if (distributor.inUse()) return checkProviderOfDistributor(p);
   try {
     const socket = await connectToUsenet(p, AbortSignal.timeout(PROVIDER_TIMEOUT_MS), { proveRead: true });
     closeGracefully(socket);
@@ -67,6 +70,23 @@ async function checkProvider(): Promise<Connections['provider']> {
     const why = words(err);
     return { tone: 'danger', state: /auth|password|481|482/i.test(why) ? 'Login failed' : 'Not answering', detail: `${p.host}: ${why}` };
   }
+}
+
+/** The provider as the Distributor has it, since nothing else talks to it. Its open connections prove the provider works;
+ *  with none (it closes idle ones) it logs in once. */
+async function checkProviderOfDistributor(p: UsenetProvider): Promise<Connections['provider']> {
+  const notAnswering = (why: string): Connections['provider'] => ({ tone: 'danger', state: 'Not answering', detail: `${p.host}: ${why}` });
+  const h = await distributor.health();
+  if (!h) return notAnswering('Codename: Kaiju\'s Distributor, which connects to it, is not running');
+  if (!h.configured) return notAnswering('Codename: Kaiju\'s Distributor, which connects to it, does not have its login yet');
+  if (h.open > 0) {
+    return h.loginError ? { tone: 'warn', state: 'Connected in part', detail: `${p.host} refused one more connection: ${h.loginError}` }
+      : { tone: 'ok', state: 'Connected', detail: p.host };
+  }
+  if (h.loginError) return { tone: 'danger', state: 'Login failed', detail: `${p.host}: ${h.loginError}` };
+  const login = await withTimeout(distributor.loginTest(p), PROVIDER_TIMEOUT_MS, p.host).catch(err => ({ ok: false, message: words(err), code: 0 }));
+  if (login.ok) return { tone: 'ok', state: 'Connected', detail: p.host };
+  return login.code ? { tone: 'danger', state: 'Login failed', detail: `${p.host}: ${login.message}` } : notAnswering(login.message);
 }
 
 /** An indexer was changed (a new key, switched, removed) on the Indexers page: the next read of the

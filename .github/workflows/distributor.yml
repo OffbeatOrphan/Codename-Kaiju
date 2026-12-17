@@ -1,0 +1,60 @@
+name: Distributor test
+# The Go program's own tests. Runs on every PR to main, and on the build's own branches.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'distributor', 'distributor-*']
+    paths: ['distributor/**', 'docker-compose.yml', '.github/workflows/distributor.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distributor-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Distributor test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: distributor
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: distributor/go.mod
+          cache: false
+      - name: Formatted
+        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - run: go vet ./...
+      - run: go vet -tags e2e ./...
+      - name: Tests, three times over, with the race detector
+        run: go test -race -count=3 -timeout 10m ./...
+      - name: Whole-program tests with the race detector
+        run: go test -race -tags e2e -timeout 240s ./...
+
+  altmount:
+    name: Distributor with AltMount
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: distributor
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: distributor/go.mod
+          cache: false
+      - run: go vet -tags exam ./...
+      - name: Exam with real AltMount
+        run: go test -v -tags exam -count=1 -timeout 12m ./exam/...

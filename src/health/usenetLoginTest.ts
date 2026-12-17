@@ -3,10 +3,12 @@
  * It opens one connection outside the health checks' connection cap, reads the greeting, sends AUTHINFO when a
  * username is given, and closes. With no username it reads once (NO_LOGIN_READ), since most servers greet anyone and
  * refuse every read until a login. TLS certificates are checked per "Verify TLS certificates".
+ * While the Distributor is in use it makes the login instead, inside the plan: nothing else talks to the provider.
  */
 
 import * as net from 'net';
 import * as tls from 'tls';
+import { distributor } from '../distributor/index.js';
 import { NO_LOGIN_READ, noLoginAnswer, tlsConnectOptions } from './nntpConnection.js';
 
 export interface UsenetLogin {
@@ -51,7 +53,22 @@ function describe(err: NodeJS.ErrnoException, s: UsenetLogin): string {
   return `Couldn't connect to ${where}: ${err.message}`;
 }
 
+const NEEDS_A_LOGIN = 'This server needs a login: enter the username and password from your provider\'s welcome email.';
+
+async function testThroughDistributor(s: UsenetLogin): Promise<LoginResult> {
+  const { ok, code, message } = await distributor.loginTest({ id: '', name: s.host, enabled: true, type: 'pool', ...s });
+  if (ok) return { ok, message: 'Connected' };
+  if (code === undefined) return { ok, message: `Codename: Kaiju couldn't test the login: ${message}.` };
+  if (code === 0) return { ok, message: `Couldn't log in to the server (${message}). Check the server address, port and TLS.` };
+  if (code === 480) return { ok, rejected: true, message: NEEDS_A_LOGIN };
+  if ((code === 481 || code === 482) && !OUT_OF_CONNECTIONS.test(message)) {
+    return { ok, rejected: true, unclear: !WRONG_LOGIN.test(message), message: 'Login failed: the server rejected the username or password. Check both.' };
+  }
+  return { ok, message: `Login failed: the server refused this account (${message}). It may be out of connections or not active.` };
+}
+
 export function testUsenetLogin(s: UsenetLogin): Promise<LoginResult> {
+  if (distributor.inUse()) return testThroughDistributor(s);
   return new Promise(resolve => {
     let done = false;
     let stage: 'greeting' | 'read' | 'user' | 'pass' = 'greeting';
@@ -80,7 +97,7 @@ export function testUsenetLogin(s: UsenetLogin): Promise<LoginResult> {
           const answer = noLoginAnswer(line);
           if (answer === 'reads') return finish({ ok: true, message: 'Connected (the server asked for no login)' });
           return finish({ ok: false, rejected: answer === 'needs-login', message: answer === 'needs-login'
-            ? 'This server needs a login: enter the username and password from your provider\'s welcome email.'
+            ? NEEDS_A_LOGIN
             : `The server refused to serve without a login ("${line.trim()}"). Enter the username and password from your provider's welcome email.` });
         } else if (code === '281') {
           return finish({ ok: true, message: 'Connected' });

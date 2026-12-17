@@ -12,41 +12,31 @@ import type { UsenetProvider } from '../types.js';
 import { connectToUsenet, closeGracefully, NntpConnectionPool, NEEDS_LOGIN } from './nntpConnection.js';
 
 /**
- * Check which articles exist on a Usenet connection
- * Returns lists of existing and missing message IDs
+ * Check which articles exist on a Usenet connection.
+ * Only a 430 says an article is missing: a provider that could not answer says nothing of the Source. Any other
+ * answer but 223, and a connection that fails, closes or stays silent before the last answer, rejects.
  */
 export async function checkArticlesDetailed(
   socket: net.Socket | tls.TLSSocket,
   messageIds: string[],
   timeoutMs: number = 30000
 ): Promise<{ existing: string[]; missing: string[] }> {
+  if (messageIds.length === 0) return { existing: [], missing: [] };
   return new Promise((resolve, reject) => {
-    if (messageIds.length === 0) {
-      resolve({ existing: [], missing: [] });
-      return;
-    }
-
     const existing: string[] = [];
     const missing: string[] = [];
     let checked = 0;
     let buffer = '';
-    let resolved = false;
 
-    const timeout = setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        cleanup();
-        reject(new Error(`Article check timeout after ${timeoutMs}ms`));
-      }
-    }, timeoutMs);
-
-    const cleanup = () => {
+    const finish = (error?: Error) => {
       clearTimeout(timeout);
       socket.removeListener('data', dataHandler);
-      socket.removeListener('error', errorHandler);
+      socket.removeListener('error', finish);
       socket.removeListener('close', closeHandler);
-      socket.removeListener('end', endHandler);
+      socket.removeListener('end', closeHandler);
+      if (error) reject(error); else resolve({ existing, missing });
     };
+    const timeout = setTimeout(() => finish(new Error(`Article check timeout after ${timeoutMs}ms`)), timeoutMs);
 
     const dataHandler = (data: Buffer) => {
       buffer += data.toString();
@@ -55,77 +45,21 @@ export async function checkArticlesDetailed(
 
       for (const line of lines) {
         if (!line.trim()) continue;
-        if (checked >= messageIds.length) break;
-        const currentId = messageIds[checked];
-        // Article exists (223)
-        if (line.startsWith('223')) {
-          existing.push(currentId);
-          checked++;
-        }
-        // Article not found (430)
-        else if (line.startsWith('430')) {
-          missing.push(currentId);
-          checked++;
-        }
-        // 480: the server wants a login for every read (a provider kept with no login). Nothing was
-        // checked, so this is an error, not missing articles.
-        else if (line.startsWith('480')) {
-          if (!resolved) {
-            resolved = true;
-            cleanup();
-            reject(new Error(NEEDS_LOGIN));
-          }
-          return;
-        }
-        // Handle any other NNTP response code as missing
-        else if (/^\d{3}\s/.test(line)) {
-          console.warn(`⚠️  Unexpected NNTP response during article check: ${line}`);
-          missing.push(currentId);
-          checked++;
-        }
-
+        const code = line.slice(0, 3);
+        if (code === '223') existing.push(messageIds[checked++]);
+        else if (code === '430') missing.push(messageIds[checked++]);
+        // 480: the server wants a login for every read (a provider kept with no login).
+        else return finish(new Error(code === '480' ? NEEDS_LOGIN : `the provider answered ${code} to a check`));
         // All pipelined responses received
-        if (checked >= messageIds.length && !resolved) {
-          resolved = true;
-          cleanup();
-          resolve({ existing, missing });
-          return;
-        }
+        if (checked >= messageIds.length) return finish();
       }
     };
-
-    const errorHandler = (error: Error) => {
-      if (!resolved) {
-        resolved = true;
-        cleanup();
-        reject(error);
-      }
-    };
-
-    // Handle server-side disconnects — without these, a dropped connection
-    // would hang until the 30s timeout fires (common when all articles are
-    // missing and the server drops the client after repeated 430s)
-    const closeHandler = () => {
-      if (!resolved) {
-        resolved = true;
-        cleanup();
-        // Treat unchecked articles as missing and resolve with what we have
-        for (let i = checked; i < messageIds.length; i++) {
-          missing.push(messageIds[i]);
-        }
-        resolve({ existing, missing });
-      }
-    };
-
-    const endHandler = () => {
-      // 'end' fires before 'close' — treat identically
-      closeHandler();
-    };
+    const closeHandler = () => finish(new Error('the provider closed the connection before its last answer'));
 
     socket.on('data', dataHandler);
-    socket.on('error', errorHandler);
+    socket.on('error', finish);
     socket.on('close', closeHandler);
-    socket.on('end', endHandler);
+    socket.on('end', closeHandler);
 
     // Pipeline all STAT commands in a single write instead of one-at-a-time.
     // NNTP responses arrive in order, so we match them by index.
@@ -167,88 +101,43 @@ export async function checkArticlesOnProvider(
 
 /**
  * Check articles across multiple providers with fallback
- * Pool providers are checked first, then backup providers for missing articles
+ * Pool providers are checked first, then backup providers for the articles none of them has.
+ * An article counts as missing only when every provider switched on said so: with one that could not answer, this rejects.
  */
 export async function checkArticlesMultiProvider(
   providers: UsenetProvider[],
   messageIds: string[],
   pool?: NntpConnectionPool
 ): Promise<{ totalExists: number; totalMissing: number; missingIds: string[]; providersUsed: Array<{ id: string; name: string; type: 'pool' | 'backup'; found: number; total: number }> }> {
-  const poolProviders = providers.filter(p => p.enabled && p.type === 'pool');
-  const backupProviders = providers.filter(p => p.enabled && p.type === 'backup');
-
-  if (poolProviders.length === 0 && backupProviders.length === 0) {
-    throw new Error('No enabled providers configured');
-  }
+  const enabled = providers.filter(p => p.enabled);
+  if (enabled.length === 0) throw new Error('No enabled providers configured');
 
   const foundIds = new Set<string>();
   const providersUsed: Array<{ id: string; name: string; type: 'pool' | 'backup'; found: number; total: number }> = [];
-  let providersChecked = 0;
+  let failures = 0;
 
-  // Check ALL pool providers in PARALLEL with the same full set of IDs
-  if (poolProviders.length > 0) {
-    const poolResults = await Promise.allSettled(
-      poolProviders.map(async (provider) => {
-        const result = await checkArticlesOnProvider(provider, messageIds, pool);
-        return { provider, result };
-      })
-    );
-
-    for (const outcome of poolResults) {
-      if (outcome.status === 'fulfilled') {
-        const { provider, result } = outcome.value;
-        providersChecked++;
-        if (result.existing.length > 0) {
-          providersUsed.push({ id: provider.id, name: provider.name, type: provider.type, found: result.existing.length, total: messageIds.length });
-        }
-        for (const id of result.existing) {
-          foundIds.add(id);
-        }
-      } else {
-        console.warn(`  [provider] Pool check failed: ${outcome.reason}`);
+  for (const type of ['pool', 'backup'] as const) {
+    const ids = messageIds.filter(id => !foundIds.has(id));
+    if (ids.length === 0) break;
+    // All of a kind in PARALLEL, with the same full set of IDs
+    const answers = await Promise.all(enabled.filter(p => p.type === type).map(async provider => {
+      try {
+        return { provider, existing: (await checkArticlesOnProvider(provider, ids, pool)).existing };
+      } catch (err) {
+        failures++;
+        console.warn(`  [provider] ${type === 'pool' ? 'Pool' : 'Backup'} check failed: ${err}`);
+        return { provider, existing: [] };
       }
+    }));
+    for (const { provider, existing } of answers) {
+      if (existing.length > 0) providersUsed.push({ id: provider.id, name: provider.name, type, found: existing.length, total: ids.length });
+      for (const id of existing) foundIds.add(id);
     }
   }
 
-  // Compute remaining IDs not found by any pool provider
-  let remainingIds = messageIds.filter(id => !foundIds.has(id));
-
-  // If segments are still missing, check ALL backup providers in PARALLEL
-  if (remainingIds.length > 0 && backupProviders.length > 0) {
-    const backupResults = await Promise.allSettled(
-      backupProviders.map(async (provider) => {
-        const result = await checkArticlesOnProvider(provider, remainingIds, pool);
-        return { provider, result };
-      })
-    );
-
-    for (const outcome of backupResults) {
-      if (outcome.status === 'fulfilled') {
-        const { provider, result } = outcome.value;
-        providersChecked++;
-        if (result.existing.length > 0) {
-          providersUsed.push({ id: provider.id, name: provider.name, type: provider.type, found: result.existing.length, total: remainingIds.length });
-        }
-        for (const id of result.existing) {
-          foundIds.add(id);
-        }
-      } else {
-        console.warn(`  [provider] Backup check failed: ${outcome.reason}`);
-      }
-    }
-
-    remainingIds = messageIds.filter(id => !foundIds.has(id));
+  const missingIds = messageIds.filter(id => !foundIds.has(id));
+  if (missingIds.length > 0 && failures > 0) {
+    throw new Error(failures === enabled.length ? 'All providers failed to connect' : 'Not every provider could answer');
   }
-
-  // If no providers were successfully checked, we can't determine availability
-  if (providersChecked === 0) {
-    throw new Error('All providers failed to connect');
-  }
-
-  return {
-    totalExists: foundIds.size,
-    totalMissing: remainingIds.length,
-    missingIds: remainingIds,
-    providersUsed
-  };
+  return { totalExists: foundIds.size, totalMissing: missingIds.length, missingIds, providersUsed };
 }

@@ -9,6 +9,7 @@
 
 import fs from 'node:fs';
 import { PLAYING_FILE } from '../config/index.js';
+import { streamOpened } from './gate.js';
 
 const RENEW_MS = 30_000;
 /** How old the file may be, and how far dated ahead of the clock, to count: as the helper reads it (installer/codename_kaiju.py). */
@@ -29,16 +30,18 @@ function renew(): void {
 
 /** A play's video began being sent: the file is there until every video being sent has ended. Returns its end, which
  *  counts once however often it is called. */
-export function videoSending(): () => void {
+export function videoSending(videoPath?: string): () => void {
   if (sending++ === 0) {
     renew();
     renewing = setInterval(renew, RENEW_MS);
     renewing.unref();
   }
+  const endGate = videoPath ? streamOpened(videoPath) : undefined;
   let ended = false;
   return () => {
     if (ended) return;
     ended = true;
+    endGate?.();
     if (--sending > 0) return;
     clearInterval(renewing);
     renewing = undefined;
@@ -49,6 +52,9 @@ export function videoSending(): () => void {
     }
   };
 }
+
+/** Whether this Codename: Kaiju is sending a video now: unlike the file, nothing of an earlier start counts. */
+export const videoBeingSent = (): boolean => sending > 0;
 
 /** Whether a video is playing: the file is there and fresh. One left over from a crash stops counting by itself. */
 export function videoPlaying(): boolean {

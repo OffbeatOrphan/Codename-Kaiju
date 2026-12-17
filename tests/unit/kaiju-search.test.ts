@@ -256,7 +256,8 @@ test('with the dev switch on, a search line per indexer and way of asking, each 
   configData.devDiagnostics = true;
   const url = await listen(fakeIndexer('Ninja', ['imdbid'], { imdbid: [BOTH, ID_ONLY] }, [BOTH, NAME_ONLY, WRONG], []));
   configData.indexers = [{ name: 'Ninja', url, apiKey: 'SECRETKEY123', enabled: true, caps: { movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q'] } }];
-  const logs = await captureLogs(() => kaijuSearch(matrix, listRuleOf(matrix)));
+  // The lines are the whole answer's: the list may go out before the indexer's last search.
+  const logs = await captureLogs(async () => { await (await kaijuSearch(matrix, listRuleOf(matrix))).late; });
   const lines = searchLines(logs).map(({ t, ms, ...rest }) => rest);
   assert.deepEqual(lines, [
     // The title's other names as the search received them: none here.

@@ -32,6 +32,12 @@ export interface BackendSource {
   searchExitIp?: string;
 }
 
+/** Under the Distributor's gate: returns the cleaned NZB and upload name tag for a grabbed NZB. */
+export type GateUpload = (
+  grabbed: string,
+  about: { title: string; season?: number; episode?: number; episodePattern?: string },
+) => { nzb: string; nameTag: string } | undefined;
+
 export interface PrepareOptions {
   logPrefix?: string;
   /** How long to wait for the Backend job, in ms. 0 = no limit. */
@@ -50,6 +56,8 @@ export interface PrepareOptions {
   /** The Walk's: aborts when the Walk ends. Cuts the grab and an Unscramble under way off, so their
    *  connections close at once; prepare then stops with PrepareCancelledError. */
   stop?: AbortSignal;
+  /** Under the Distributor's gate: provides the cleaned NZB and upload tag right before upload. */
+  gateUpload?: GateUpload;
 }
 
 /** Options for probe. `title` and `source` only label the first-byte step line. */
@@ -141,4 +149,18 @@ export function sourceFailure(message: string, isTimeout = false, isEpisodeSpeci
  */
 export function isSourceFailure(err: unknown): boolean {
   return (err as { isBadSource?: boolean } | null)?.isBadSource === true;
+}
+
+/**
+ * Season and episode numbers behind a Source's episode selection. The stream
+ * route builds `episodePattern` from them (buildEpisodePattern, optionally
+ * wrapped with a date alternative); read them back the way the stream
+ * route's file picker always has: first S<digits>, first E<digits> (the chain-aware
+ * pattern's `E\d+` has no digits, so it is skipped).
+ */
+export function seasonEpisodeOf(episodePattern?: string): { season: number; episode: number } | null {
+  if (!episodePattern) return null;
+  const s = /S(\d+)/i.exec(episodePattern)?.[1];
+  const e = /E(\d+)/i.exec(episodePattern)?.[1];
+  return s && e ? { season: parseInt(s, 10), episode: parseInt(e, 10) } : null;
 }

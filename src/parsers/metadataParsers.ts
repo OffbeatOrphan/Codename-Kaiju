@@ -6,6 +6,7 @@
  */
 
 import { parseTorrentTitle } from '@viren070/parse-torrent-title';
+import { keptByName } from '../utils/keptByName.js';
 
 // ISO 639-1 code → display name mapping for language detection
 const LANG_CODE_TO_DISPLAY: Record<string, string> = {
@@ -42,7 +43,10 @@ export interface ParsedMetadata {
 
 // ── Core parser — calls library once, normalizes all fields ──────────
 
-export function parseMetadata(title: string): ParsedMetadata {
+/** A release name's metadata, kept by the name: read only, as every caller gets the same object. */
+export const parseMetadata: (title: string) => Readonly<ParsedMetadata> = keptByName(readMetadata);
+
+function readMetadata(title: string): ParsedMetadata {
   // Strip trailing whitespace + dashes so indexer-mangled titles get their
   // release group extracted correctly. Scene convention is `-GROUP` at
   // end-of-title with nothing after; trailing dashes/spaces are always

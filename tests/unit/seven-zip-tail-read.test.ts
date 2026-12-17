@@ -161,17 +161,28 @@ test('the health check blocks a 7z whose last article answers 430 once: the last
   assert.deepEqual(state.reads.map(short), [...startHeaderReads, 'Movie.7z.002-1', ...range(6, 29).map(i => `Movie.7z.001-${i}`)]);
 });
 
-test('the health check blocks a 7z whose connection drops on its last article, and reads nothing more', async () => {
+test('a 7z whose connection drops on its last article is an error, not blocked, and nothing more is read', async () => {
   const { url, provider, state, news, last, short } = await setWithLastArticleOf600();
   news.drop(last, 1);
   const result = await performHealthCheck(url, [provider], 'test-agent', { archiveInspection: true, sampleCount: 3 });
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.message, 'Archive header unreadable');
+  assert.equal(result.status, 'error', result.message);
   assert.deepEqual(state.drops.map((d: { id: string }) => short(d.id)), ['Movie.7z.002-1']);
   assert.deepEqual(state.reads.map(short), startHeaderReads);
 });
 
-test('the health check blocks a 7z whose last article is not answered in 30 s, and asks that connection nothing more', async t => {
+for (const answer of ['400 try again', '502 no permission']) {
+  test(`a 7z whose last article is answered ${answer} is an error, and the next provider is asked`, async () => {
+    const { url, provider, news, last } = await setWithLastArticleOf600();
+    news.body(last, answer, 1);
+    const alone = await performHealthCheck(url, [provider], 'test-agent', { archiveInspection: true, sampleCount: 3 });
+    assert.equal(alone.status, 'error', alone.message);
+    news.body(last, answer, 1);
+    const both = await performHealthCheck(url, [provider, { ...provider, id: 'second', name: 'Second' }], 'test-agent', { archiveInspection: true, sampleCount: 3 });
+    assert.equal(both.status, 'verified_stored', both.message);
+  });
+}
+
+test('a 7z whose last article is not answered in 30 s is an error, and that connection is asked nothing more', async t => {
   const { url, provider, state, news, last, short } = await setWithLastArticleOf600();
   news.body(last, 'no answer', 1);
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -184,8 +195,7 @@ test('the health check blocks a 7z whose last article is not answered in 30 s, a
     assert.ok(ask, 'the last article is asked for');
     t.mock.timers.tick(30_000); // the wait for an answer runs out
     const result = await checked;
-    assert.equal(result.status, 'blocked');
-    assert.equal(result.message, 'Archive header unreadable');
+    assert.equal(result.status, 'error', result.message);
     assert.deepEqual(asks.filter(a => a.conn === ask.conn && a.seq > ask.seq).map(a => short(a.id)), []);
     assert.deepEqual(state.reads.map(short), [...startHeaderReads, 'Movie.7z.002-1']);
   } finally {

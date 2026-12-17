@@ -144,7 +144,7 @@ export function indexerSearch(ctx: SearchContext, opts: IndexerSearchOptions): P
     const decide = (b: BackupAsked) => { if (!backup) { backup = b; opts.onBackup?.(b); } };
     // Kaiju Search's backup half: the backups asked the ways the others were, their finds after the others'.
     const backupHalf = async (first: any[], into: AskedIndexer[], onAnswer?: OnAnswer) => {
-      const more = await askIndexers(ctx, backups, into, onAnswer && ((soFar, waitingFor) => onAnswer([...first, ...soFar], waitingFor)));
+      const more = await askIndexers(ctx, backups, into, onAnswer && ((soFar, waitingFor, now) => onAnswer([...first, ...soFar], waitingFor, () => [...first, ...now()])));
       return mergeFound([...first, ...more]);
     };
     let results: any[];
@@ -154,8 +154,8 @@ export function indexerSearch(ctx: SearchContext, opts: IndexerSearchOptions): P
       const { holdsSure } = opts;
       const heard = new Set<string>();
       // The list went out with the others' answers: a sure Source it keeps, so no backup is asked.
-      const first = await askIndexers(ctx, others, asked, opts.onAnswer && ((soFar, waitingFor) => {
-        const out = opts.onAnswer!(soFar, waitingFor);
+      const first = await askIndexers(ctx, others, asked, opts.onAnswer && ((soFar, waitingFor, now) => {
+        const out = opts.onAnswer!(soFar, waitingFor, now);
         if (out) decide({ backup: 'not needed' });
         return out;
       }), heard);
@@ -196,11 +196,12 @@ function logPassLines(ctx: SearchContext, said: BackupAsked | undefined, backups
 }
 
 /**
- * An indexer answered (one call per indexer): every Source the indexers that have answered so far sent,
- * in the order they answered, and the indexers still to answer. True when the caller sends the list out with these:
- * the Sources still to come are then put after them, in the indexers' order.
+ * A search of an indexer answered (one call per search that found something, and one per indexer once all its searches
+ * have): every Source found so far, in the order it came, and the indexers with a search still out. True when the caller
+ * sends the list out with these: the Sources still to come are then put after them, in the indexers' order. `now` says,
+ * whenever it is called, what has come by then.
  */
-export type OnAnswer = (sources: any[], waitingFor: string[]) => boolean;
+export type OnAnswer = (sources: any[], waitingFor: string[], now: () => any[]) => boolean;
 
 /** What Kaiju Search found: the indexers' Releases, and whether it asked the backup indexers. `askBackups`, when
  *  the backups were not needed: asks them, for the hunt whose every sure Source failed, and answers every
@@ -208,9 +209,15 @@ export type OnAnswer = (sources: any[], waitingFor: string[]) => boolean;
  *  (`offerBackups`), calls it once. */
 export interface KaijuAnswer { indexer: any[]; backup?: BackupAsked; askBackups?: () => Promise<KaijuAnswer> }
 
-/** Kaiju Search's answer for the list. `late`: every indexer's answer, when the list goes out before the slower ones
- *  (`notWaitedFor`, by name) have answered; the Releases already listed come first in it, in their order. */
-export interface KaijuListAnswer extends KaijuAnswer { late?: Promise<KaijuAnswer>; notWaitedFor?: string[] }
+/** Kaiju Search's answer for the list. `late`: every indexer's answer, when the list goes out before every search is
+ *  in (`notWaitedFor`: the indexers it holds nothing of, by name); the Releases already listed come first in it, in their order.
+ *  `looks`: the Releases that had come at each of LATE_LOOKS_MS after the list went out, for the Head start (undefined
+ *  when the whole answer was in by then: `late` has it). */
+export interface KaijuListAnswer extends KaijuAnswer { late?: Promise<KaijuAnswer>; looks?: Promise<any[] | undefined>[]; notWaitedFor?: string[] }
+
+/** When the Head start looks at what came since the list went out; the list itself waits for nothing. Two
+ *  looks, not one per answer: a look runs the list's whole order, 47 ms at the median and 241 ms at the 90th percentile. */
+export const LATE_LOOKS_MS = [1000, 2000];
 
 /**
  * Kaiju Search: every indexer's search at once, inside the title's Search Flow. The indexers'
@@ -218,8 +225,8 @@ export interface KaijuListAnswer extends KaijuAnswer { late?: Promise<KaijuAnswe
  * Source on each. With the dev switch on, a `search` line when the strict rule alone would have left nothing of what
  * they found.
  *
- * The list deadline: the search answers as soon as an indexer's answer holds a sure Source the list keeps
- * while others are still to answer; their Sources come in `late`, merged into the Releases. Otherwise it waits for
+ * The list deadline: the search answers as soon as any one search of an indexer holds a sure Source the list keeps while
+ * others are still out, that indexer's own too; their Sources come in `late`, merged into the Releases. Otherwise it waits for
  * every indexer, each bounded by its own timeout. The same test decides whether the backup indexers are asked.
  * The test is the list's (`rule`, from listRule.ts): whether the list would keep a sure Source of the
  * Releases so far, so a sure Source the list drops does not send it out early. Kaiju Search
@@ -227,8 +234,9 @@ export interface KaijuListAnswer extends KaijuAnswer { late?: Promise<KaijuAnswe
  */
 export async function kaijuSearch(ctx: SearchContext, rule: Pick<ListRule, 'holdsSure'>): Promise<KaijuListAnswer> {
   const title = flowTitleOf(ctx);
-  let goOut!: (out: { soFar: any[]; notWaitedFor: string[] }) => void;
-  const early = new Promise<{ soFar: any[]; notWaitedFor: string[] }>(resolve => { goOut = resolve; });
+  type Early = { soFar: any[]; notWaitedFor: string[]; now: () => any[] };
+  let goOut!: (out: Early) => void;
+  const early = new Promise<Early>(resolve => { goOut = resolve; });
   let gone = false;
   let backup: BackupAsked | undefined;
   let backupsLater: (() => Promise<any[]>) | undefined;
@@ -237,11 +245,12 @@ export async function kaijuSearch(ctx: SearchContext, rule: Pick<ListRule, 'hold
     holdsSure,
     onBackup: b => { backup = b; },
     onLater: ask => { backupsLater = ask; },
-    onAnswer: (soFar, waitingFor) => {
+    onAnswer: (soFar, waitingFor, now) => {
       if (waitingFor.length === 0 || gone) return false;
       if (holdsSure(soFar)) {
         gone = true;
-        goOut({ soFar, notWaitedFor: waitingFor });
+        // An indexer with finds on the list was waited for, though a search of it is still out
+        goOut({ soFar, notWaitedFor: waitingFor.filter(n => !soFar.some(r => r.indexerName === n)), now });
         return true;
       }
       return false;
@@ -260,7 +269,13 @@ export async function kaijuSearch(ctx: SearchContext, rule: Pick<ListRule, 'hold
   all.catch(() => {});
   const first = await Promise.race([early.then(out => ({ out })), all.then(answer => ({ answer }))]);
   if ('answer' in first) return first.answer;
-  return { indexer: mergeReleases(mergeFound(first.out.soFar)), late: all, notWaitedFor: first.out.notWaitedFor, ...backupOf() };
+  const { now } = first.out;
+  let whole = false;
+  void all.then(() => { whole = true; }, () => { whole = true; });
+  const looks = LATE_LOOKS_MS.map(ms => new Promise<any[] | undefined>(resolve => {
+    setTimeout(() => resolve(whole ? undefined : mergeReleases(mergeFound(now()))), ms);
+  }));
+  return { indexer: mergeReleases(mergeFound(first.out.soFar)), late: all, looks, ...(first.out.notWaitedFor.length > 0 ? { notWaitedFor: first.out.notWaitedFor } : {}), ...backupOf() };
 }
 
 /** A dev `search` step line for this title (names and numbers only). */
@@ -287,6 +302,9 @@ function seededIds(kind: 'movie' | 'tv', anime: SearchContext['animeResolvedIds'
 function idsAsked(kind: 'movie' | 'tv', caps: IndexerCaps | undefined, imdbId: string, resolvedIds: Map<string, unknown>): SearchWay[] {
   return idWaysOf(kind, caps).filter(w => (w === 'imdb' ? imdbId.startsWith('tt') : !!resolvedIds.get(w)));
 }
+
+/** Where an indexer's parallel alt-title searches come in its order: after its main pass's. */
+const ALT_SEARCHES = 1000;
 
 /** Kaiju Search over these Newznab indexers, inside the title's Search Flow (`withFlowTitle`). `asked` gets
  *  every indexer asked and the IDs it was asked by; `heard`, each indexer a request of which was answered. */
@@ -354,6 +372,22 @@ async function askIndexers(ctx: SearchContext, enabledIndexers: UsenetIndexer[],
   // An anime episode is asked by its numbers from the first search, so its zero-result absolute fallback goes.
   const animeNumbers = ctx.animeNumbers;
   const fromStart = isAnime && type === 'series' && (animeNumbers?.absolute !== undefined || !!animeNumbers?.own);
+
+  // The list deadline: every search's finds are told to `onAnswer` as they come, an indexer's quick search by ID not
+  // held for its slower ones by name. When the list goes out with what came so far, that stays first, in the order it came.
+  const cameSoFar: { name: string; search: number; found: any[] }[] = [];
+  const stillOut = new Set(enabledIndexers.map(i => i.name));
+  let wentOutWith: number | null = null;
+  const tell = () => {
+    if (!onAnswer || wentOutWith !== null) return;
+    const now = () => cameSoFar.flatMap(c => c.found);
+    if (onAnswer(now(), [...stillOut], now)) wentOutWith = cameSoFar.length;
+  };
+  const cameIn = (name: string, search: number, found: any[]) => {
+    if (found.length === 0) return;
+    cameSoFar.push({ name, search, found: found.map(r => ({ ...r, indexerName: name })) });
+    tell();
+  };
 
   // Search across all enabled indexers, each with its own methods and resolved IDs
   const searchPromises = enabledIndexers
@@ -427,7 +461,7 @@ async function askIndexers(ctx: SearchContext, enabledIndexers: UsenetIndexer[],
             }
           }
 
-          const allMethodResults = (await Promise.all(tasks)).flat();
+          const allMethodResults = (await Promise.all(tasks.map((task, i) => task.then(found => { cameIn(indexer.name, i, found); return found; })))).flat();
 
           if (searcher.timedOut) timedOutIndexers.add(indexer.name);
           const responseTime = Date.now() - startTime;
@@ -487,23 +521,20 @@ async function askIndexers(ctx: SearchContext, enabledIndexers: UsenetIndexer[],
       })
     : [];
 
-  // The list deadline: each indexer's answer (its main pass and its parallel alt-title searches) is told to
-  // `onAnswer` as it comes. When the list goes out with the answers so far, they stay first, in the order they came.
-  const answered: { name: string; result: any[] }[] = [];
-  let wentOutWith: string[] | null = null;
   const answers = await Promise.all(enabledIndexers.map((indexer, i) =>
-    Promise.all([searchPromises[i], ...altSearchesOf(indexer)]).then(parts => {
-      answered.push({ name: indexer.name, result: parts.flatMap(p => p.result) });
-      const waitingFor = enabledIndexers.map(x => x.name).filter(n => !answered.some(a => a.name === n));
-      if (onAnswer && !wentOutWith && onAnswer(answered.flatMap(a => a.result), waitingFor)) {
-        wentOutWith = answered.map(a => a.name);
-      }
-      return parts;
+    Promise.all([searchPromises[i], ...altSearchesOf(indexer).map((alt, n) => alt.then(r => { cameIn(indexer.name, ALT_SEARCHES + n, r.result); return r; }))]).then(whole => {
+      stillOut.delete(indexer.name);
+      tell();
+      return whole;
     })));
-  for (const parts of answers) for (const r of parts) accumulate(r.indexerName, r.lines);
-  const first: string[] = wentOutWith ?? [];
-  const order = [...first, ...enabledIndexers.map(i => i.name).filter(n => !first.includes(n))];
-  let results = order.flatMap(name => answered.find(a => a.name === name)!.result);
+  for (const whole of answers) for (const r of whole) accumulate(r.indexerName, r.lines);
+  // The whole answer: what the list went out with first, in the order it came, then the rest in the indexers' order,
+  // each indexer's searches in the order they were asked.
+  const rest = cameSoFar.slice(wentOutWith ?? 0);
+  let results = [
+    ...cameSoFar.slice(0, wentOutWith ?? 0),
+    ...enabledIndexers.flatMap(x => rest.filter(c => c.name === x.name).sort((p, q) => p.search - q.search)),
+  ].flatMap(c => c.found);
 
   // Alias title fallback: when the primary pass
   // returned zero, retry once per substring-shortcut English alias from

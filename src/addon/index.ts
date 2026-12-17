@@ -25,6 +25,7 @@ import { startProcessTrace } from '../utils/processTrace.js';
 import { config } from '../config/index.js';
 import { SEARCH_CACHE_TTL_SECONDS } from '../config/fixedValues.js';
 import { SEARCH_SWITCHES } from '../config/searchSwitches.js';
+import { setRelist } from '../play/streamHandler.js';
 import { clearRegenerationGroups, addToRegenerationGroup, clearTimeoutEntries, headStart, listAsked, isPlayEntryActive, clearResolvedSessions, offerBackups, clearBackupAsks, type RegenerationCandidate } from '../play/index.js';
 import { sessionKeyOf, type PlayContext } from '../play/playContext.js';
 import { resolveTitle, LOOKUP_LIMIT_MS, type ResolvedTitleInfo } from './titleResolver.js';
@@ -221,13 +222,33 @@ builder.defineStreamHandler(({ type, id }) => withStepRef(id, async () => {
   const t0 = performance.now();
   const endTrace = startProcessTrace();
   const listLine: ListLine = {};
-  const answer = await streamList(type, id, listLine);
+  const { streams } = await streamList(type, id, listLine);
   const ms = performance.now() - t0;
   setImmediate(() => logStep({ step: 'list', ms, ...listLine, ...endTrace() }));
-  return answer;
+  return { streams };
 }));
 
-async function streamList(type: string, id: string, listLine: ListLine): Promise<{ streams: any[] }> {
+// A Play entry pressed after its list's Regeneration group expired: the list of its title is searched again, as a
+// player's list request (its Head start begins the Walk the press waits on), in the press's own manifest key.
+setRelist(async sessionKey => {
+  const parts = sessionKey.split(':');
+  if (parts.length < 5) return undefined;
+  const [manifestKey, type] = parts;
+  const [season, episode] = parts.slice(-2);
+  const imdbId = parts.slice(2, -2).join(':');
+  // Only IDs a list request carries as they are (an anime's own ID was resolved to another before it was kept)
+  if (!/^(tt\d+|tvdb:\d+)$/.test(imdbId) || (type !== 'movie' && type !== 'series')) return undefined;
+  const id = season !== '' && episode !== '' ? `${imdbId}:${season}:${episode}` : imdbId;
+  const store = requestContext.getStore();
+  const listLine: ListLine = {};
+  const t0 = performance.now();
+  const { regenerationGroupId } = await requestContext.run({ baseUrl: store?.baseUrl ?? '', pathPrefix: store?.pathPrefix ?? '', manifestKey },
+    () => withStepRef(id, () => streamList(type, id, listLine)));
+  logStep({ step: 'list', ms: performance.now() - t0, ...listLine, again: 'play_entry' });
+  return regenerationGroupId;
+});
+
+async function streamList(type: string, id: string, listLine: ListLine): Promise<{ streams: any[]; regenerationGroupId?: string }> {
   try {
     // Parse the ID: check for anime ID prefixes first, then tvdb:, then IMDB
     const animeId = parseAnimeId(id);
@@ -320,10 +341,11 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
     // === SHARED: the Head start: the Play entry's check and prepare begin when the list is asked for ===
     // On-tile-selection turns it off: the Play entry's Walk waits for its press (the lobby in streamHandler.ts).
     const headStartOn = () => isPlayEntryActive() && !!config.play && config.play.whenToResolve !== 'on-tile-selection';
-    // `more`: the whole list's candidates, when a slower indexer is still to answer.
-    const startHeadStart = (regenerationCandidates: any[] | undefined, play: PlayContext, more?: Promise<RegenerationCandidate[]>) => {
+    // `more`: the whole list's candidates, when a slower search is still out; `looks`: those that had come
+    // at each look just after the list.
+    const startHeadStart = (regenerationCandidates: any[] | undefined, play: PlayContext, more?: Promise<RegenerationCandidate[]>, looks?: Promise<RegenerationCandidate[]>[]) => {
       // Head start: the list goes out now; the Play entry's check and prepare begin in the background.
-      if (headStartOn()) timeStepSync({ step: 'head_start' }, () => headStart(play, regenerationCandidates ?? [], config.play!, more));
+      if (headStartOn()) timeStepSync({ step: 'head_start' }, () => headStart(play, regenerationCandidates ?? [], config.play!, more, looks));
     };
 
     // === SHARED: what the list keeps (one rule, `listRuleForTitle`), and the list built from it ===
@@ -377,7 +399,7 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
         const late = pendingLate.get(cacheKey);
         startHeadStart(regenerationCandidates, titleRule.play, late && lateCandidates(late, titleRule.rule, regenerationGroupId, regenerationCandidates));
         Object.assign(listLine, { cache: 'hit', streams: streams.length });
-        return { streams };
+        return { streams, regenerationGroupId };
       }
     }
 
@@ -457,6 +479,7 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
     }
 
     if (answer.late) {
+      console.log(`⏩ The list for ${type} ${imdbId} goes out while a search is still out: ${answer.indexer.length} indexer Release(s) so far`);
       // Late Sources: every indexer's answer, kept for the next list request of this title (cached; until then
       // pendingLate, for a list served from the cache meanwhile), given to the running Walk and to the list's Regeneration
       // group (the list's entries keep their places).
@@ -469,7 +492,8 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
         return undefined;
       }).finally(() => { if (pendingLate.get(cacheKey) === pending) pendingLate.delete(cacheKey); });
       pendingLate.set(cacheKey, pending);
-      startHeadStart(regenerationCandidates, play, lateCandidates(pending, rule, regenerationGroupId, regenerationCandidates));
+      startHeadStart(regenerationCandidates, play, lateCandidates(pending, rule, regenerationGroupId, regenerationCandidates),
+        answer.looks?.map(look => lateCandidates(look, rule, regenerationGroupId, regenerationCandidates)));
     } else {
       startHeadStart(regenerationCandidates, play);
     }
@@ -481,7 +505,7 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
       cache: 'miss', streams: streams.length, ...(answer.notWaitedFor ? { not_waited_for: answer.notWaitedFor } : {}),
       ...(backup ? backupFields(backup) : {}),
     });
-    return { streams };
+    return { streams, regenerationGroupId };
   } catch (error) {
     console.error('❌ Stream handler error:', error);
     return { streams: [] };

@@ -20,6 +20,8 @@ export const STEP_NAMES = [
   'search',
   // The video proxy's lines: one per reconnect to AltMount, and one when a video stream ends.
   'stream_reconnect', 'stream_end',
+  // The Distributor's gate: when a copy reached send, and when its gate opened or ended.
+  'gate_send', 'gate_open',
 ] as const;
 export type StepName = (typeof STEP_NAMES)[number];
 

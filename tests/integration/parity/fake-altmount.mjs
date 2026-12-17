@@ -41,6 +41,9 @@ function altmountMatches(name, season, episode) {
 const VIDEO_EXTS = ['.mkv', '.mp4', '.avi', '.m4v', '.ts', '.m2ts', '.wmv', '.webm', '.mov', '.mpg', '.mpeg'];
 
 export const API_KEY = 'synthetic-altmount-key';
+/** The login of an AltMount Codename: Kaiju owns: its queue routes take the JWT cookie of this login, not the API key. */
+export const LOGIN = { username: 'codename-kaiju', password: 'synthetic-altmount-password' };
+const JWT = 'synthetic-jwt';
 const DOWNLOAD_KEY = crypto.createHash('sha256').update(API_KEY).digest('hex');
 
 export async function createFakeAltmount(listen) {
@@ -58,6 +61,9 @@ export async function createFakeAltmount(listen) {
   const slowImports = new Map(); // tag prefix -> ms an import of it takes
   const readyAt = new Map(); // tag -> when its slow import is done (one queue item, whoever uploads it)
   let nextQueueId = 1; // real AltMount queue ids are integers
+  const queue = new Map(); // queue id -> { id, nzb_path, status, giveUp }: an upload's entry, until it is deleted
+  const uploadNames = []; // the name of every upload, without .nzb
+  const refused = new Set(); // tags whose pieces the Distributor answers 430 (refusePieces)
   const uploads = new Map(); // tag -> uploaded NZB texts
   const volumeOf = new Map(); // first-article id -> real RAR5 volume, for Scrambled RAR sets
   let news = null; // fake news server (useNews): Sources then get NZBs Codename: Kaiju's health check can read
@@ -126,6 +132,35 @@ export async function createFakeAltmount(listen) {
     // Unreachable Backend: drop every Backend connection (the NZB link stays served, it is the indexer's).
     if (down) { req.destroy(); return; }
 
+    // The queue routes: cancel takes a job being processed only (202), delete any other.
+    if (req.method === 'POST' && path === '/api/auth/login') {
+      let sent = '';
+      for await (const c of req) sent += c;
+      const { username, password } = JSON.parse(sent);
+      if (username !== LOGIN.username || password !== LOGIN.password) return json(401, { success: false });
+      res.setHeader('Set-Cookie', `JWT=${JWT}; Path=/; HttpOnly`);
+      return json(200, { success: true });
+    }
+    if (path === '/api/queue' || path.startsWith('/api/queue/')) {
+      if (!(req.headers.cookie ?? '').includes(`JWT=${JWT}`)) return json(401, { success: false });
+      if (req.method === 'GET' && path === '/api/queue') return json(200, { success: true, data: [...queue.values()].map(({ id, nzb_path, status }) => ({ id, nzb_path, status })) });
+      const [, id, cancel] = /^\/api\/queue\/(\d+)(\/cancel)?$/.exec(path) ?? [];
+      const item = queue.get(Number(id));
+      if (!item) return json(404, { success: false });
+      if (req.method === 'POST' && cancel) {
+        if (item.status !== 'processing') return json(409, { success: false });
+        item.giveUp();
+        setTimeout(() => { if (item.status === 'processing') item.status = 'failed'; }, 50); // its worker stops a moment later
+        return json(202, { success: true });
+      }
+      if (req.method === 'DELETE' && !cancel) {
+        if (item.status === 'processing') return json(409, { success: false });
+        queue.delete(item.id);
+        res.writeHead(204); res.end();
+        return;
+      }
+    }
+
     if (req.method === 'POST' && path === '/api/nzb/streams') {
       // Codename: Kaiju can go away mid-upload (a suite stops it with SIGKILL): an unanswered read must not end the suite.
       const chunks = [];
@@ -173,6 +208,17 @@ export async function createFakeAltmount(listen) {
       }
       src.submits++;
       submitted.push(tag);
+      uploadNames.push(uploadName);
+      // One queue item for every upload of the Source: reused once completed.
+      const reused = queue.get(src.queueId);
+      const item = reused?.status === 'completed' || reused?.status === 'processing' ? reused : { id: src.queueId, nzb_path: `/config/.nzbs/${uploadName}.nzb`, status: 'processing' };
+      if (item !== reused) {
+        item.ended = new Promise(resolve => { item.giveUp = () => resolve(true); item.finish = () => resolve(false); });
+        queue.set(item.id, item);
+      }
+      const answer = (status, x) => { item.status = status === 200 ? 'completed' : status === 408 ? 'processing' : 'failed'; return json(status, x); };
+      const failed = { error: 'NZB processing failed' };
+      if (refused.has(tag)) return answer(500, failed);
       // Real AltMount v0.4.0 (as captured): an upload named like a video file is filed as a FOLDER with that name
       // holding the file of the same name. The reply offers the folder, which answers 400 "Cannot stream directory".
       let offered = file.path;
@@ -182,19 +228,19 @@ export async function createFakeAltmount(listen) {
         file.path = `${offered}/${uploadName}`;
       }
       // AltMount v0.4.0 RAR volume rules: a failed queue item, answered like any other.
-      if (fileMatch && rarVolumeCheck(fileMatch[1], volumeOf)) return json(500, { error: 'NZB processing failed' });
+      if (fileMatch && rarVolumeCheck(fileMatch[1], volumeOf)) return answer(500, { error: 'NZB processing failed' });
       // Articles gone from the news server: real AltMount's import probe fails the queue item
       // ("fast-fail segment check failed"), answered like any failed item.
       if (news && fileMatch && [...fileMatch[1].matchAll(/<segment\b[^>]*>([^<]+)<\/segment>/g)].some(m => !news.articles.has(m[1]))) {
-        return json(500, { error: 'NZB processing failed' });
+        return answer(500, { error: 'NZB processing failed' });
       }
       // Scripted answer (status + body) for a Source, to exercise AltMount's other error answers.
-      if (src.scripted) return json(src.scripted.status, src.scripted.body);
+      if (src.scripted) return answer(src.scripted.status, src.scripted.body);
       // Failed queue item: pinned handler answers 500 "NZB processing failed" (not 400/422).
       // A refused Source (addRefused) fails the same way; the reason is only in AltMount's log.
-      if (src.rejected || src.refused) return json(500, { error: 'NZB processing failed' });
+      if (src.rejected || src.refused) return answer(500, { error: 'NZB processing failed' });
       // Not ready in time: AltMount answers 408 with the queue ID; the queued work is NOT cancelled.
-      if (src.neverReady) { await new Promise(r => setTimeout(r, 300)); return json(408, { error: 'Timeout waiting for stream', details: src.queueId }); }
+      if (src.neverReady) { await new Promise(r => setTimeout(r, 300)); return answer(408, { error: 'Timeout waiting for stream', details: src.queueId }); }
       // A slow import (slowImports): AltMount answers once the import is done, or 408 at the upload's own timeout
       // (the queued work goes on). Every upload of the Source waits for the same import.
       const importMs = [...slowImports].find(([prefix]) => tag.startsWith(prefix))?.[1];
@@ -202,19 +248,20 @@ export async function createFakeAltmount(listen) {
         if (!readyAt.has(tag)) readyAt.set(tag, Date.now() + importMs);
         const waitMs = readyAt.get(tag) - Date.now();
         const limitMs = Number(field('timeout')) * 1000;
-        if (limitMs > 0 && waitMs > limitMs) {
-          await new Promise(r => setTimeout(r, limitMs));
-          return json(408, { error: 'Timeout waiting for stream', details: src.queueId });
-        }
-        if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
+        const late = limitMs > 0 && waitMs > limitMs;
+        let timer;
+        const gaveUp = waitMs > 0 && await Promise.race([new Promise(r => { timer = setTimeout(r, late ? limitMs : waitMs); }), item.ended]);
+        clearTimeout(timer);
+        if (gaveUp) { readyAt.delete(tag); return answer(500, failed); }
+        if (late && gaveUp === undefined) return answer(408, { error: 'Timeout waiting for stream', details: src.queueId });
       }
-      const cached = src.completed;
+      const cached = src.completed && reused !== undefined;
       src.completed = true;
       // No file of the pack matched (matchNames, or addArchive's noEpisodeFile): AltMount logs "No media file in
       // Stremio release matched the requested episode" and answers the completed item with no stream.
-      if (noMatch || src.noEpisodeFile) return json(200, { streams: [], _queue_item_id: src.queueId, _queue_status: 'completed', _cached: cached });
+      if (noMatch || src.noEpisodeFile) return answer(200, { streams: [], _queue_item_id: src.queueId, _queue_status: 'completed', _cached: cached });
       // Pinned v0.4.0 StremioStreamsResponse: the queue fields sit next to `streams`.
-      return json(200, {
+      return answer(200, {
         streams: [offered, ...(src.beside ?? []).map(f => f.path)].sort().map(p => ({
           url: `${base}/api/files/stream?path=${encodeURIComponent(p)}&download_key=${DOWNLOAD_KEY}`,
           title: src.title, name: 'AltMount',
@@ -447,8 +494,20 @@ export async function createFakeAltmount(listen) {
      * archiveFixture(name): the bytes of a real archive from tests/fixtures/archives.
      */
     useNews(server, { archiveFixture } = {}) { news = server; if (archiveFixture) fixture = archiveFixture; },
-    /** Tags of the Sources Codename: Kaiju submitted, in submit order. */
+    /** The Distributor refuses this Source's pieces (or no longer does): its import fails at once, under way or new. */
+    refusePieces(tag, on = true) {
+      if (!on) { refused.delete(tag); return; }
+      refused.add(tag);
+      this.giveUp(tag);
+    },
+    /** A slow import of this Source under way ends now: failed (giveUp), or done (finishImport). */
+    giveUp(tag) { if (this.queued(tag) === 'processing') queue.get(sources.get(tag).queueId).giveUp(); },
+    finishImport(tag) { queue.get(sources.get(tag).queueId).finish(); },
+    /** The Source's entry in AltMount's queue, if any: 'processing', 'completed' or 'failed'. */
+    queued(tag) { return queue.get(sources.get(tag)?.queueId)?.status; },
+    /** Tags of the Sources Codename: Kaiju submitted, in submit order, and the names they were uploaded under. */
     submitted,
+    uploadNames,
     /** Make the Backend unreachable (true) or reachable again (false). */
     setDown(v) { down = v; },
     /** Make the indexer answer this HTTP status for every NZB link (0 = serve the NZB again). */
