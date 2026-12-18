@@ -20,7 +20,7 @@
 import { addonBuilder } from 'stremio-addon-sdk';
 import { CODENAME_KAIJU_VERSION } from '../version.js';
 import NodeCache from 'node-cache';
-import { withStepRef, logStep, timeStepSync } from '../utils/stepTiming.js';
+import { withStepRef, logStep, timeStepSync, logTitleLookup } from '../utils/stepTiming.js';
 import { startProcessTrace } from '../utils/processTrace.js';
 import { config } from '../config/index.js';
 import { SEARCH_CACHE_TTL_SECONDS } from '../config/fixedValues.js';
@@ -28,19 +28,21 @@ import { SEARCH_SWITCHES } from '../config/searchSwitches.js';
 import { setRelist } from '../play/streamHandler.js';
 import { clearRegenerationGroups, addToRegenerationGroup, clearTimeoutEntries, headStart, listAsked, isPlayEntryActive, clearResolvedSessions, offerBackups, clearBackupAsks, type RegenerationCandidate } from '../play/index.js';
 import { sessionKeyOf, type PlayContext } from '../play/playContext.js';
-import { resolveTitle, LOOKUP_LIMIT_MS, type ResolvedTitleInfo } from './titleResolver.js';
+import { resolveTitle, resolveNamedAnime, LOOKUP_LIMIT_MS, type ResolvedTitleInfo } from './titleResolver.js';
 import { within } from '../lookups/nameLookup.js';
 import { kaijuSearch, backupFields, type BackupFields, type SearchContext } from './searchOrchestrator.js';
 import { listRuleForTitle, titleFactsOf, type ListRule, type TitleFacts, type TitleRule } from './listRule.js';
 import { waysOf } from './kaijuSearch.js';
 import { buildStreams } from './streamBuilder.js';
 import { showOf, rememberedWay } from '../play/searchMemory.js';
-import { noOtherNames, withRemembered } from '../anime/otherNames.js';
+import { withRemembered } from '../anime/otherNames.js';
 import { requestContext } from '../requestContext.js';
+import { searchScopeOf } from '../config/deviceProfiles.js';
 import { parseAnimeId, resolveAnimeId } from '../anime/animeIdResolver.js';
 import { isDatabaseLoaded, lookupByImdbId } from '../anime/animeDatabase.js';
 import { animeNumbers } from '../anime/animeNumbering.js';
-import { resolveEpisodeCountFromTvdbId, resolveTmdbExternalIds, resolveEpisodeRuntimeFromTmdb } from '../idResolver.js';
+import { resolveTmdbExternalIds, resolveEpisodeRuntimeFromTmdb } from '../idResolver.js';
+import { named } from '../utils/appLog.js';
 
 // Create cache for search results
 // Use stdTTL: 0 (no expiry) and manage TTL per-entry via cache.set() so runtime changes take effect
@@ -52,6 +54,14 @@ const cache = new NodeCache({ stdTTL: 0 });
  * Resolves to every indexer's Releases (undefined when it failed); gone once it is cached.
  */
 const pendingLate = new Map<string, Promise<Releases | undefined>>();
+
+/**
+ * The backup indexers' ask of a saved search they were not needed for, by search cache key: one ask, shared by every
+ * profile of the user (its answer, every indexer's Releases, replaces the saved search). A list from the cache that holds
+ * no sure Source its profile keeps asks them, as a first search does when it finds nothing sure; so does a hunt whose
+ * every sure Source failed (`offerBackups`). Gone once they answered.
+ */
+const backupAsks = new Map<string, () => Promise<Releases>>();
 
 /** Releases as Kaiju Search answers them (`mergeReleases`): each with its Source on every indexer that has it. */
 type Releases = any[];
@@ -65,6 +75,7 @@ export function clearSearchCache(): number {
   const searches = cache.keys().length;
   cache.flushAll();
   pendingLate.clear();
+  backupAsks.clear();
   clearRegenerationGroups();
   clearTimeoutEntries();
   clearResolvedSessions();
@@ -92,15 +103,15 @@ const manifest = {
 const builder = addonBuilder(manifest);
 
 /**
- * Build the manifest-scoped search cache key. Manifest-scoping prevents
- * cross-manifest cache collisions in multi-tenant deployments.
+ * Build the search cache key, scoped by user (`searchScopeOf`): every Device profile of one user shares a title's search,
+ * each filtering and sorting it by its own settings; two users never share one.
  */
 export function buildSearchCacheKey(manifestKey: string, type: string, id: string, cfg: typeof config): string {
   const enabledIndexers = cfg.indexers.filter(i => i.enabled);
   const methodsFingerprint = enabledIndexers
     .map(i => `${i.name}:${waysOf(type === 'movie' ? 'movie' : 'tv', i.caps).join('+')}`)
     .join(',');
-  return `${manifestKey}:stream:${type}:${id}:${methodsFingerprint}`;
+  return `${searchScopeOf(manifestKey)}:stream:${type}:${id}:${methodsFingerprint}`;
 }
 
 /** A show's TVDB id: the request's, the anime database's for an anime id, or the offline lists' for its IMDb id. */
@@ -111,10 +122,8 @@ const showTvdbIdOf = (imdbId: string, tvdbIdFromRequest: number | undefined, ani
  * Resolve title metadata and assemble the SearchContext used by all downstream
  * searchers (the indexers).
  *
- * Anime via Kitsu/MAL/AniList/AniDB without IMDB mappings uses a synthetic
- * titleInfo (no Cinemeta lookup) and only augments via TVDB when a TVDB ID is
- * provided directly. See the inline comments in the anime branch for the
- * Cinemeta-cumulative caveat.
+ * Anime via Kitsu/MAL/AniList/AniDB without IMDB mappings is named by the offline
+ * anime lists, with TVDB's episode details alone (`resolveNamedAnime`).
  */
 async function resolveTitleAndBuildSearchCtx(args: {
   type: string;
@@ -124,47 +133,13 @@ async function resolveTitleAndBuildSearchCtx(args: {
   animeId: ReturnType<typeof parseAnimeId>;
   animeResolved: ReturnType<typeof resolveAnimeId>;
   tvdbIdFromRequest?: number;
+  tmdbIdFromRequest?: number;
 }): Promise<{ titleInfo: ResolvedTitleInfo; searchCtx: SearchContext }> {
-  const { type, imdbId, season, episode, animeId, animeResolved, tvdbIdFromRequest } = args;
+  const { type, imdbId, season, episode, animeId, animeResolved, tvdbIdFromRequest, tmdbIdFromRequest } = args;
 
   let titleInfo: ResolvedTitleInfo;
   if (animeResolved && !animeResolved.imdbId && animeResolved.title) {
-    titleInfo = {
-      title: animeResolved.title,
-      cinemetaTitle: animeResolved.title,
-      year: animeResolved.year,
-      country: 'Japan',
-      genres: ['Animation'],
-      isAnime: true,
-      episodesInSeason: undefined,
-      priorSeasonsEpisodeCount: undefined,
-      absoluteEpisodeNumber: undefined,
-      tvdbPriorSeasonsCount: undefined,
-      otherNames: noOtherNames(true),
-      runtime: undefined,
-      episodeName: undefined,
-      hasRemake: undefined,
-      titleYear: undefined,
-    };
-    // Synthetic path has no imdbId, so resolveTitle's eager TVDB call doesn't
-    // fire. When animeResolved gives us a TVDB ID directly, fetch the same
-    // series data so anime via Kitsu/MAL/AniList/AniDB without IMDB mappings
-    // gets full feature parity (absolute-fallback chain, bitrate display,
-    // season-pack episode-size estimation). Cinemeta cumulative tier is
-    // structurally unavailable on this path (no imdbId to query).
-    if (animeResolved.tvdbId && season !== undefined) {
-      const tvdbIdNum = parseInt(animeResolved.tvdbId, 10);
-      if (Number.isFinite(tvdbIdNum) && tvdbIdNum > 0) {
-        const tvdbResult = await resolveEpisodeCountFromTvdbId(tvdbIdNum, season, episode);
-        if (tvdbResult) {
-          titleInfo.episodesInSeason = tvdbResult.count;
-          if (tvdbResult.runtime) titleInfo.runtime = tvdbResult.runtime;
-          if (tvdbResult.episodeName) titleInfo.episodeName = tvdbResult.episodeName;
-          if (tvdbResult.absoluteNumber) titleInfo.absoluteEpisodeNumber = tvdbResult.absoluteNumber;
-          if (tvdbResult.priorSeasonsCount !== undefined) titleInfo.tvdbPriorSeasonsCount = tvdbResult.priorSeasonsCount;
-        }
-      }
-    }
+    titleInfo = await resolveNamedAnime({ ...animeResolved, title: animeResolved.title });
   } else {
     titleInfo = await resolveTitle(type, imdbId, season, episode, tvdbIdFromRequest);
     if (animeId) {
@@ -202,7 +177,8 @@ async function resolveTitleAndBuildSearchCtx(args: {
     titleYear: titleInfo.titleYear,
     episodeAired: titleInfo.episodeAired,
     animeResolvedIds: animeResolved ?? undefined,
-    tvdbIdFromRequest,
+    tvdbIdFromRequest, tmdbIdFromRequest,
+    titleIds: titleInfo.ids,
     ...(numbers && (numbers.absolute !== undefined || numbers.own) ? { animeNumbers: numbers } : {}),
     ...(show && way ? { remembered: { show, way } } : {}),
   };
@@ -229,7 +205,7 @@ builder.defineStreamHandler(({ type, id }) => withStepRef(id, async () => {
 }));
 
 // A Play entry pressed after its list's Regeneration group expired: the list of its title is searched again, as a
-// player's list request (its Head start begins the Walk the press waits on), in the press's own manifest key.
+// player's list request (its Ambush begins the Walk the press waits on), in the press's own manifest key.
 setRelist(async sessionKey => {
   const parts = sessionKey.split(':');
   if (parts.length < 5) return undefined;
@@ -257,6 +233,7 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
     let episode: number | undefined;
     let animeResolved: ReturnType<typeof resolveAnimeId> = null;
     let tvdbIdFromRequest: number | undefined;
+    let tmdbIdFromRequest: number | undefined;
 
     if (animeId) {
       // Anime ID (kitsu:, mal:, anilist:, anidb:)
@@ -294,10 +271,10 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
       imdbId = `tvdb:${numericTvdb}`;
     } else if (id.startsWith('tmdb:')) {
       // Direct TMDB id: tmdb:NNN[:S:E] (emitted by catalog addons that key on
-      // tmdb ids). Indexers can't search TV by tmdb id, and movies resolve
-      // better through the imdb pipeline, so look up the record's external ids
-      // once and delegate: imdb when present (movies + most series), else tvdb
-      // for series.
+      // tmdb ids). Titles resolve better through the imdb pipeline, so look up
+      // the record's external ids once and delegate: imdb when present (movies
+      // + most series), else tvdb for series. The tmdb id itself is kept for the
+      // indexers that search by it.
       const parts = id.split(':');
       const numericTmdb = parseInt(parts[1] ?? '', 10);
       if (!Number.isFinite(numericTmdb) || numericTmdb <= 0) {
@@ -308,6 +285,7 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
         console.warn(`⚠️  tmdb: prefix received but TMDB API key not configured, returning empty`);
         return { streams: [] };
       }
+      tmdbIdFromRequest = numericTmdb;
       // Use !== undefined so '0' (specials season) survives the truthy check.
       season  = parts[2] !== undefined && parts[2] !== '' ? parseInt(parts[2], 10) : undefined;
       episode = parts[3] !== undefined && parts[3] !== '' ? parseInt(parts[3], 10) : undefined;
@@ -331,20 +309,21 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
       episode = parts[2] ? parseInt(parts[2], 10) : undefined;
     }
 
-    // Manifest-scoped cache key.
+    // The search cache key: the user's, shared by its Device profiles.
     const requestManifestKey = requestContext.getStore()?.manifestKey || '';
     const cacheKey = buildSearchCacheKey(requestManifestKey, type, id, config);
 
-    // The Play entry's session for this title. Another title's unfinished Walk ends here, before this list's search.
-    listAsked(sessionKeyOf(requestManifestKey, type, imdbId, season, episode));
+    // The Play entry's session for this title. Another title's unfinished Walk on this Device profile ends here,
+    // before this list's search.
+    listAsked(requestManifestKey, sessionKeyOf(requestManifestKey, type, imdbId, season, episode));
 
-    // === SHARED: the Head start: the Play entry's check and prepare begin when the list is asked for ===
+    // === SHARED: the Ambush: the Play entry's check and prepare begin when the list is asked for ===
     // On-tile-selection turns it off: the Play entry's Walk waits for its press (the lobby in streamHandler.ts).
     const headStartOn = () => isPlayEntryActive() && !!config.play && config.play.whenToResolve !== 'on-tile-selection';
     // `more`: the whole list's candidates, when a slower search is still out; `looks`: those that had come
     // at each look just after the list.
     const startHeadStart = (regenerationCandidates: any[] | undefined, play: PlayContext, more?: Promise<RegenerationCandidate[]>, looks?: Promise<RegenerationCandidate[]>[]) => {
-      // Head start: the list goes out now; the Play entry's check and prepare begin in the background.
+      // Ambush: the list goes out now; the Play entry's check and prepare begin in the background.
       if (headStartOn()) timeStepSync({ step: 'head_start' }, () => headStart(play, regenerationCandidates ?? [], config.play!, more, looks));
     };
 
@@ -391,8 +370,19 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
         // The list's whole order again, with the current dead marks and settings, and streams built; its odd names'
         // answers are remembered, so the name lookup asks nothing again within the day
         const titleRule = ruleFor(cached.facts);
-        await titleRule.rule.lookUp(cached.found);
-        const { streams, regenerationCandidates, regenerationGroupId } = listFrom(cached.found, titleRule);
+        // The saved search went out without the backups, but this profile keeps no sure Source of it: the backups
+        // alone are asked now (the other indexers' answer stays as saved), and their answer is saved for every profile.
+        let found = cached.found;
+        const backups = backupAsks.get(cacheKey);
+        if (backups && !titleRule.rule.holdsSure(found)) {
+          console.log(`🛟 ${type} ${imdbId} from the cache holds no sure Source for this profile: asking the backup indexers`);
+          found = await backups().catch(err => {
+            console.warn(`⚠️ The backup indexers' answer for ${type} ${imdbId} failed: ${(err as Error).message}`);
+            return cached.found;
+          });
+        }
+        await titleRule.rule.lookUp(found);
+        const { streams, regenerationCandidates, regenerationGroupId } = listFrom(found, titleRule);
 
         // The cache holds only the fast indexer's answer while a slower one is still out: its Sources join this
         // list's Regeneration group and its Walk when they come.
@@ -408,16 +398,18 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
       console.log('');
       console.log('');
       console.log('╔' + '═'.repeat(70));
-      console.log(`║  ${searchHeader}`);
+      console.log(`║  ${named(searchHeader)}`);
       console.log('╚' + '═'.repeat(70));
       console.log('');
     }
     console.log('═══ Title Resolution ' + '═'.repeat(42));
 
     // === STEP 1: TITLE RESOLUTION + STEP 2 SEARCH CONTEXT ===
+    const lookupAt = Date.now();
     const { titleInfo, searchCtx } = await resolveTitleAndBuildSearchCtx({
-      type, imdbId, season, episode, animeId, animeResolved, tvdbIdFromRequest,
+      type, imdbId, season, episode, animeId, animeResolved, tvdbIdFromRequest, tmdbIdFromRequest,
     });
+    logTitleLookup(Date.now() - lookupAt);
 
     const facts = titleFactsOf(titleInfo, searchCtx);
     // An episode's own length on TMDB: asked now, while the search runs, and read once it has answered, waiting
@@ -466,13 +458,20 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
 
     // The backups were not needed: a hunt of this showing whose every sure Source failed asks them then, once.
     // Their answer is every indexer's, kept for the title's next list request and joined to the list's Regeneration group.
+    // A list from the cache on a profile that keeps no sure Source of it asks them too (backupAsks): either way once.
+    backupAsks.delete(cacheKey);
     const askBackups = answer.askBackups;
     if (askBackups) {
-      offerBackups(play.sessionKey, () => askBackups().then(async whole => {
+      let asking: Promise<Releases> | undefined;
+      const backupsOnce = () => asking ??= askBackups().then(whole => {
         cacheList(whole.indexer);
-        await rule.lookUp(whole.indexer);
         console.log(`🛟 Backup indexers' answer for ${type} ${imdbId}: ${whole.indexer.length} indexer Release(s), the list had ${answer.indexer.length}`);
-        const candidates = rule.candidates(whole.indexer);
+        return whole.indexer;
+      }).finally(() => { if (backupAsks.get(cacheKey) === backupsOnce) backupAsks.delete(cacheKey); });
+      backupAsks.set(cacheKey, backupsOnce);
+      offerBackups(play.sessionKey, () => backupsOnce().then(async found => {
+        await rule.lookUp(found);
+        const candidates = rule.candidates(found);
         if (regenerationGroupId) addToRegenerationGroup(regenerationGroupId, candidates, { backups: true });
         return candidates;
       }));
@@ -513,10 +512,10 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
 }
 
 /**
- * A title's Sources as its list ranks them, top first (setup's Try it): the list's own search and the list's
+ * A title's Sources as its list ranks them, top first (setup's Poke the Beast): the list's own search and the list's
  * rule (dedup and pre-filter, Search Flow's marks, dead marks, the viewer's Results filters and sort), waiting for
  * every indexer, and the play context a showing of them hunts in, whose list it is (`manifestKey`). It builds no list,
- * keeps nothing in the search cache and starts no Head start: the caller's hunt follows, offered the backups' later ask.
+ * keeps nothing in the search cache and starts no Ambush: the caller's hunt follows, offered the backups' later ask.
  */
 export async function findSources(type: 'movie' | 'series', imdbId: string, manifestKey: string): Promise<{ title?: string; year?: string; sources: RegenerationCandidate[]; play: PlayContext }> {
   const { titleInfo, searchCtx } = await resolveTitleAndBuildSearchCtx({

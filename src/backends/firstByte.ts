@@ -1,3 +1,4 @@
+import { named } from '../utils/appLog.js';
 /**
  * First-byte rule shared by every Backend.
  *
@@ -35,7 +36,7 @@ const nameOf = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 /** The one log line for a failed first byte: status, path asked for, names of the files offered. */
 export function firstByteFailureLine(logPrefix: string, what: string, askedPath: string, offered: string[]): string {
   const names = offered.length ? offered.map(nameOf).join(', ') : 'none';
-  return `${logPrefix}  ⚠️ First byte failed: ${what}; asked for ${askedPath}; Backend offered: ${names}`;
+  return `${logPrefix}  ⚠️ First byte failed: ${what}; asked for ${named(askedPath)}; Backend offered: ${named(names)}`;
 }
 
 /** Log the line once. Looking up what the Backend offered is best effort and never throws. */

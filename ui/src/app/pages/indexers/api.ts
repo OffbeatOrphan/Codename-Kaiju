@@ -26,7 +26,8 @@ export interface IndexerRow {
 export interface IndexerTable {
   indexers: IndexerRow[];
   failing: number;
-  proxy: { address: string; fromEnv: boolean };
+  /** `address` comes without its login; `hasLogin`: one is saved. */
+  proxy: { address: string; hasLogin: boolean; fromEnv: boolean };
   lookups: { tmdb: Tone; tvdb: Tone };
 }
 

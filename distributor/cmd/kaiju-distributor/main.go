@@ -77,6 +77,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Listen: *kaijuAddr,
 		Side:   nntp.KaijuSide,
 		Guards: false,
+		Copies: altmountCopies,
 	}); err != nil {
 		logger.Error("failed to open kaiju door", "err", err)
 		cleanup()

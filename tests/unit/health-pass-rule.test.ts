@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { performHealthCheck } from '../../src/health/index.ts';
-import { archiveFixture, nzbWithNews, type F } from './health-nzb.ts';
+import { archiveFixture, nzbWithNews, upToR97, type F } from './health-nzb.ts';
 
 type Opts = { served?: boolean; password?: string | string[]; heads?: string[]; encoding?: string; missing?: string[]; archiveInspection?: boolean; url?: (tag: string) => string };
 
@@ -138,7 +138,7 @@ const blocked: Array<[string, F[], string, Opts?]> = [
   ['a RAR4 set whose first part is .rar and the others number-named', rar4As(i => (i ? `Movie.0${i}` : 'Movie.rar')), 'RAR4 archive'],
   ['RAR4 parts named .partNN.rar under two names', rar4As(i => `${i % 2 ? 'Other' : 'Movie'}.part0${i + 1}.rar`), 'RAR4 archive'],
   // A set past `.r99` goes on as `.s00`, `.s01` ...: no probe saw one play, so it is unproven and blocked.
-  ['a RAR4 set named old style past .r99 (.s00)', rar4As(i => ['Movie.rar', 'Movie.r98', 'Movie.r99', 'Movie.s00'][i]), 'RAR4 archive'],
+  ['a RAR4 set named old style past .r99 (.s00)', [...rar4As(i => ['Movie.rar', 'Movie.r98', 'Movie.r99', 'Movie.s00'][i]), ...upToR97('Movie')], 'RAR4 archive'],
   ['RAR4 parts named .rar + .rNN under two names', rar4As(i => (i ? `Other.r0${i - 1}` : 'Movie.rar')), 'RAR4 archive'],
   ['an encrypted RAR4', [fx('rar4-encrypted.rar', 'Movie.rar')], 'Encrypted archive (no password)'],
   ['an encrypted RAR4 with its password in the NZB', [fx('rar4-encrypted.rar', 'Movie.rar')], 'Encrypted archive (password in NZB)', { password: 'secret' }],

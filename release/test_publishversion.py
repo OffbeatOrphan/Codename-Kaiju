@@ -711,6 +711,13 @@ class WorkflowFileTest(unittest.TestCase):
         self.assertEqual(runs, ['python3 release/publishversion.py tag', 'python3 release/publishversion.py draft',
                                 'python3 release/publishversion.py publish'])
 
+    def test_it_runs_each_action_by_a_full_commit_with_its_tag_beside_it(self):  # a tag moved upstream runs nothing here
+        uses = re.findall(r'(?m)^\s+(?:- )?uses: (.+)$', self.text)
+        self.assertTrue(uses)
+        for line in uses:
+            with self.subTest(line):
+                self.assertRegex(line, r'^[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$')
+
     def test_it_builds_once_for_amd64_with_the_tags_number_and_pushes_the_candidate(self):
         self.assertEqual(self.text.count('docker/build-push-action'), 1)
         for line in ('platforms: linux/amd64', 'build-args: VERSION=${{ steps.version.outputs.number }}',

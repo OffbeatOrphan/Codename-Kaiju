@@ -73,14 +73,15 @@ export async function createFakeTmdb(listen, captures) {
     }
     return json(200, reply);
   });
-  /** A show TMDB knows under `imdbId`: the captured show found under `like`'s IMDb id, as `id` with these names. */
-  const addShow = (imdbId, { like, id, name, original, firstAired, alternatives = [] }) => {
+  /** A show TMDB knows under `imdbId`: the captured show found under `like`'s IMDb id, as `id` with these names; `externalIds`:
+   *  its other IDs TMDB gives, where they differ (`{ imdb_id: null }`: TMDB knows no IMDb ID of it). */
+  const addShow = (imdbId, { like, id, name, original, firstAired, alternatives = [], externalIds = {} }) => {
     const hit = found.get(like).tv_results[0];
     const own = { id, name, original_name: original, first_air_date: firstAired };
     found.set(imdbId, { ...FOUND_NOTHING, tv_results: [{ ...hit, ...own }] });
     details.set(`tv/${id}`, { ...details.get(`tv/${hit.id}`), ...own });
     parts.set(`tv/${id}/alternative_titles`, { results: alternatives.map(title => ({ iso_3166_1: 'JP', title, type: '' })) });
-    parts.set(`tv/${id}/external_ids`, { ...parts.get(`tv/${hit.id}/external_ids`), imdb_id: imdbId });
+    parts.set(`tv/${id}/external_ids`, { ...parts.get(`tv/${hit.id}/external_ids`), imdb_id: imdbId, ...externalIds });
   };
   /** Episode `episode` of season `season` of the show TMDB knows as `id` (addShow's): its details, its `runtime` in
    *  minutes (null: TMDB has none, as for an episode not yet aired). */
@@ -92,13 +93,17 @@ export async function createFakeTmdb(listen, captures) {
     });
   };
   /** A film TMDB knows under `imdbId`: the captured film found under `like`'s IMDb id, as `id` with this title, date and
-   *  `runtime` (minutes). */
-  const addFilm = (imdbId, { like, id, title, released, runtime }) => {
+   *  `runtime` (minutes), and optional original title, original language, genre IDs and alternative titles. */
+  const addFilm = (imdbId, { like, id, title, original = title, language, released, runtime, alternatives = [], genreIds }) => {
     const hit = found.get(like).movie_results[0];
-    const own = { id, title, original_title: title, release_date: released };
+    const own = {
+      id, title, original_title: original, release_date: released,
+      ...(language ? { original_language: language } : {}),
+      ...(genreIds ? { genre_ids: genreIds } : {}),
+    };
     found.set(imdbId, { ...FOUND_NOTHING, movie_results: [{ ...hit, ...own }] });
     details.set(`movie/${id}`, { ...details.get(`movie/${hit.id}`), ...own, imdb_id: imdbId, runtime });
-    parts.set(`movie/${id}/alternative_titles`, { titles: [] });
+    parts.set(`movie/${id}/alternative_titles`, { titles: alternatives.map(t => ({ iso_3166_1: 'US', title: t, type: '' })) });
     parts.set(`movie/${id}/release_dates`, { results: [] });
   };
   return { url, key: TMDB_KEY, asked, addShow, addEpisode, addFilm };

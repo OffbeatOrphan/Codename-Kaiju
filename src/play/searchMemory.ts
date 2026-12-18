@@ -14,6 +14,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { isMemoryWay, type RememberedWay, type NameFrom, type Numbering } from '../addon/kaijuSearch.js';
 import { namedBy, type FlowTitle } from '../parsers/searchFlow.js';
+import { named } from '../utils/appLog.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,7 +56,7 @@ export function forgetSearchWay(show: string, why: string): void {
   if (!entry) return;
   ways.delete(show);
   save();
-  console.log(`🧠 Search memory: forgot "${entry.way.name}" (${entry.way.numbering}) for ${show}: ${why}`);
+  console.log(`🧠 Search memory: forgot "${named(entry.way.name)}" (${entry.way.numbering}) for ${named(show)}: ${why}`);
 }
 
 const WAY = /^(?:name|memory):([a-z-]+):(season|absolute|own)(?: "(.*)")?$/;
@@ -64,7 +65,8 @@ const WAY = /^(?:name|memory):([a-z-]+):(season|absolute|own)(?: "(.*)")?$/;
  * The way a played Source shows the next episode should ask: the first way that found it by a name other than the
  * main one in its season (an other name, or a number counted straight through), else the other name its release name
  * fits (found by ID or another name: an other name not asked, the fourth or later). None when the main name in its
- * season, or an ID, is all that found it: the normal order asks that way already.
+ * season, or an ID, is all that found it: the normal order asks that way already. A title no source named in time has no
+ * main name to remember: the way held stays.
  */
 function wayOf(source: { title: string; foundBy?: readonly string[] }, flow: FlowTitle | undefined): RememberedWay | undefined {
   for (const found of source.foundBy ?? []) {
@@ -72,7 +74,7 @@ function wayOf(source: { title: string; foundBy?: readonly string[] }, flow: Flo
     if (!m) continue;
     const [, from, numbering, name] = m as unknown as [string, NameFrom, Numbering, string | undefined];
     if (name !== undefined) return { name, from, numbering };
-    if (from === 'main' && numbering !== 'season' && flow) return { name: flow.name, from, numbering };
+    if (from === 'main' && numbering !== 'season' && flow?.name) return { name: flow.name, from, numbering };
   }
   const named = flow ? namedBy(source.title, flow) : undefined;
   return named ? { name: named.name, from: flow?.origins?.[named.name] ?? 'main', numbering: named.numbering } : undefined;
@@ -88,7 +90,7 @@ export function playedFrom(play: { show?: string; type: string; flow?: FlowTitle
   if (held && held.name === way.name && held.numbering === way.numbering && held.from === way.from) return;
   ways.set(play.show, { way, at: Date.now() });
   save();
-  console.log(`🧠 Search memory: ${play.show}'s next episode asks by "${way.name}" (${way.from}, ${way.numbering})`);
+  console.log(`🧠 Search memory: ${named(play.show)}'s next episode asks by "${named(way.name)}" (${way.from}, ${way.numbering})`);
 }
 
 /** A Source failed for a play: when Search memory's way found it, the show's way is forgotten. */

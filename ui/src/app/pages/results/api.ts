@@ -25,7 +25,7 @@ export type EntryPreview = { name: string; title: string; resolution: string };
 export const PREFER_DEFAULT = ['quality', 'videoTag', 'size', 'visualTag', 'audioTag'];
 
 /** The saved settings as the page shows them (a config that never set them gets the defaults). */
-function fromConfig(f: Partial<ResultsSettings> | undefined, style: unknown): ResultsSettings {
+export function fromConfig(f: Partial<ResultsSettings> | undefined, style: unknown): ResultsSettings {
   const order = Array.isArray(f?.sortOrder) ? f.sortOrder.filter((k) => PREFER_DEFAULT.includes(k)) : [];
   const out: ResultsSettings = {
     sortOrder: [...new Set([...order, ...PREFER_DEFAULT])],

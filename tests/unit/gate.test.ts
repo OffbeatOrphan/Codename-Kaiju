@@ -319,7 +319,7 @@ test('a hunt stopped while AltMount prepares lets its copies go: refused, the jo
   await captureLogs(async () => {
     const stopped = assert.rejects(hunt(title));
     await until(() => altmount.queued(first.tag) === 'processing' && fake.checksOf(second.tag).length === 1, 'AltMount prepares the first');
-    listAsked('another title');
+    listAsked('test', 'another title');
     await stopped;
     await onlyRegistered();
   });
@@ -666,7 +666,7 @@ test('a fast crash and restart after the gate opened does not mark a good copy d
 
 // ── One copy in two plays ─────────────────────────────────────────────
 
-test('a click on the copy the Head start prepares shares it: the Head start\'s end neither refuses nor deletes it', async () => {
+test('a click on the copy the Ambush prepares shares it: the Ambush\'s end neither refuses nor deletes it', async () => {
   useDistributor();
   const title = movies('shared');
   const { tag } = title.candidates[0];
@@ -674,10 +674,10 @@ test('a click on the copy the Head start prepares shares it: the Head start\'s e
   let video!: PreparedVideo;
   await captureLogs(async () => {
     const head = assert.rejects(hunt(title));
-    await until(() => altmount.queued(tag) === 'processing', 'the Head start prepares it');
+    await until(() => altmount.queued(tag) === 'processing', 'the Ambush prepares it');
     const clicked = click(title);
     await until(() => altmount.submitsFor(tag) === 2, 'the click uploads it too');
-    listAsked('another title');
+    listAsked('test', 'another title');
     await head;
     await turns();
     assert.equal(altmount.queued(tag), 'processing', 'AltMount goes on with it');
@@ -700,7 +700,7 @@ test('a copy let go and wanted again goes up only once AltMount gave the first u
     await captureLogs(async () => {
       const head = assert.rejects(hunt(title));
       await until(() => altmount.queued(tag) === 'processing', 'AltMount prepares it');
-      listAsked('another title');
+      listAsked('test', 'another title');
       await head;
       const clicked = click(title);
       for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
@@ -716,6 +716,59 @@ test('a copy let go and wanted again goes up only once AltMount gave the first u
   const [first, second] = fake.checksOf(tag).map(c => c.copy.id);
   assert.ok(fake.calls.indexOf(`forget ${first}`) < fake.calls.indexOf(`check ${second}`));
   assert.equal(altmount.queued(tag), 'completed');
+});
+
+// ── A Ambush per Device profile ───────────────────────────────────
+
+/** The title asked through a Device profile's own link (its manifest key). */
+const onProfile = (title: Title, manifestKey: string): Title =>
+  ({ ...title, play: makePlayContext({ manifestKey, type: 'movie', imdbId: title.play.imdbId }) });
+
+for (const which of ['another title', 'the same title'] as const) {
+  test(`a list on another Device profile, for ${which}, leaves a Ambush running to its video`, async () => {
+    useDistributor();
+    const laptop = onProfile(movies('laptop'), 'laptop');
+    const { tag } = laptop.candidates[0];
+    const tv = onProfile(which === 'the same title' ? laptop : movies('tv'), 'tv');
+    altmount.slowImports(tag, 60_000);
+    let video!: PreparedVideo;
+    await captureLogs(async () => {
+      const head = hunt(laptop);
+      await until(() => altmount.queued(tag) === 'processing', 'the laptop\'s Ambush prepares it');
+      listAsked('tv', tv.play.sessionKey);
+      await turns();
+      altmount.finishImport(tag);
+      const h = await head;
+      video = h.video;
+      await h.ended;
+    });
+    altmount.slowImports(tag, 0);
+    assert.ok(video.videoPath.includes(tag), 'the laptop\'s video arrived');
+    assert.ok(!fake.calls.includes(`refuse ${idOf(tag)}`), 'its copy was never let go');
+  });
+}
+
+test('a new list on the same Device profile still stops its earlier unfinished Ambush, while another profile\'s goes on', async () => {
+  useDistributor();
+  const laptop = onProfile(movies('laptop-first'), 'laptop');
+  const tv = onProfile(movies('tv-own'), 'tv');
+  const [a, b] = [laptop.candidates[0].tag, tv.candidates[0].tag];
+  for (const tag of [a, b]) altmount.slowImports(tag, 60_000);
+  let video!: PreparedVideo;
+  await captureLogs(async () => {
+    const stopped = assert.rejects(hunt(laptop));
+    const going = hunt(tv);
+    await until(() => altmount.queued(a) === 'processing' && altmount.queued(b) === 'processing', 'both Ambushs prepare');
+    listAsked('laptop', onProfile(movies('laptop-next'), 'laptop').play.sessionKey);
+    await stopped;
+    altmount.finishImport(b);
+    const h = await going;
+    video = h.video;
+    await h.ended;
+  });
+  for (const tag of [a, b]) altmount.slowImports(tag, 0);
+  assert.ok(fake.calls.includes(`refuse ${idOf(a)}`), 'the laptop\'s earlier copy was let go');
+  assert.ok(video.videoPath.includes(b), 'the TV\'s video arrived');
 });
 
 // ── A ready copy ──────────────────────────────────────────────────────

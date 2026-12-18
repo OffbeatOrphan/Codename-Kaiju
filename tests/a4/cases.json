@@ -44,9 +44,9 @@
     },
     {
       "id": "A4-PROVIDER-005",
-      "goal": "provider CRUD/reorder source-to-server consistency",
+      "goal": "the Usenet page's provider save: login needed, incomplete refused, changed in place",
       "stub": "nntp-provider-mock",
-      "assertion": "failed reorder vs optimistic state, no live NNTP",
+      "assertion": "no answer says the password, no live NNTP",
       "requires": [
         "A4-ISO-000"
       ],

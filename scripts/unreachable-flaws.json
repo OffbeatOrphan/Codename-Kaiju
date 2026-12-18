@@ -1,0 +1,14 @@
+[
+  {
+    "folder": ".",
+    "package": "tmp",
+    "advisory": "GHSA-ph9p-34f9-6g65",
+    "reason": "Only the add-on SDK's command-line starter (addon-bootstrap) uses it, through inquirer and external-editor, to open a text editor. Codename: Kaiju never starts that command, and the part of the SDK it loads does not load tmp (tests/unit/package-flaws.test.ts)."
+  },
+  {
+    "folder": ".",
+    "package": "tmp",
+    "advisory": "GHSA-52f5-9888-hmc6",
+    "reason": "The same: only the add-on SDK's command-line starter uses tmp, and Codename: Kaiju never starts or loads it (tests/unit/package-flaws.test.ts)."
+  }
+]

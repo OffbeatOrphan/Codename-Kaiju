@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { connectToUsenet, bindVerifyTlsCertificates } from '../../src/health/index.ts';
-import { createHealthCheckRoutes } from '../../src/routes/healthCheck.ts';
+import { testUsenetLogin } from '../../src/health/usenetLoginTest.ts';
+import { createUsenetProviderRoutes } from '../../src/routes/usenetProvider.ts';
 
 const fixture = (name: string) => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -42,30 +43,34 @@ const provider = { host: '127.0.0.1', port, useTLS: true, username: 'u', passwor
 let verify = true;
 bindVerifyTlsCertificates(() => verify);
 
-// --- The provider "Test Connection" route, mounted on a throwaway app ---
+// --- The Usenet page's "Save and test" route, mounted on a throwaway app; `saved` is what it saved ---
+let saved: string[] = [];
 const app = express();
 app.use(express.json());
-app.use('/api/health-check', createHealthCheckRoutes({
+app.use('/api/usenet', createUsenetProviderRoutes({
   getProviders: () => [],
-  addProvider: () => { throw new Error('unused'); },
+  addProvider: p => { saved.push(p.host); return { ...p, id: 'added' }; },
   updateProvider: () => { throw new Error('unused'); },
-  deleteProvider: () => {},
-  reorderProviders: () => {},
+  testLogin: testUsenetLogin,
+  onProviderSaved: async () => '',
+  getVerifyTlsCertificates: () => verify,
+  setVerifyTlsCertificates: () => { throw new Error('unused'); },
+  altmount: () => { throw new Error('unused'); },
 }));
 const web = app.listen(0, '127.0.0.1');
 await new Promise(resolve => web.once('listening', resolve));
 const webPort = (web.address() as AddressInfo).port;
 
-async function testConnection(): Promise<{ status: number; body: { success: boolean; message: string } }> {
-  const res = await fetch(`http://127.0.0.1:${webPort}/api/health-check/test`, {
+async function saveAndTest(): Promise<{ status: number; body: { ok: boolean; message: string } }> {
+  const res = await fetch(`http://127.0.0.1:${webPort}/api/usenet/provider`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(provider),
+    body: JSON.stringify({ ...provider, connections: 20 }),
   });
-  return { status: res.status, body: (await res.json()) as { success: boolean; message: string } };
+  return { status: res.status, body: (await res.json()) as { ok: boolean; message: string } };
 }
 
-afterEach(() => { verify = true; });
+afterEach(() => { verify = true; saved = []; });
 after(() => { nntp.close(); web.close(); });
 
 test('health checks reject a self-signed certificate by default, with a clear error', async () => {
@@ -84,17 +89,20 @@ test('health checks connect to a self-signed server when checking is turned off'
   socket.destroy();
 });
 
-test('Test Connection reports the certificate failure when checking is on', async () => {
-  const { status, body } = await testConnection();
-  assert.equal(status, 500);
-  assert.equal(body.success, false);
-  assert.match(body.message, /TLS certificate check failed/);
-  assert.match(body.message, /Verify TLS Certificates/);
+test('Save and test reports the certificate failure when checking is on, and saves nothing', async () => {
+  const { status, body } = await saveAndTest();
+  assert.equal(status, 422);
+  assert.equal(body.ok, false);
+  assert.match(body.message, /TLS certificate failed the check/);
+  assert.match(body.message, /self-signed/);
+  assert.match(body.message, /Verify TLS certificates/);
+  assert.deepEqual(saved, []);
 });
 
-test('Test Connection succeeds against a self-signed server when checking is off', async () => {
+test('Save and test succeeds against a self-signed server when checking is off', async () => {
   verify = false;
-  const { status, body } = await testConnection();
+  const { status, body } = await saveAndTest();
   assert.equal(status, 200);
-  assert.equal(body.success, true);
+  assert.equal(body.ok, true);
+  assert.deepEqual(saved, ['127.0.0.1']);
 });

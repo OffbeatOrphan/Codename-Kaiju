@@ -1,7 +1,7 @@
 /**
  * The backups asked when every sure Source fails.
  * A title whose backup indexers Kaiju Search did not need keeps, per showing (its Pulse Hunt session key), the one ask
- * of them its list's search offers. Every hunt of the showing (the Head start's, a press of Pulse Hunt, a clicked
+ * of them its list's search offers. Every hunt of the showing (the Ambush's, a press of Pulse Hunt, a clicked
  * entry's) asks through it once no sure Source is left, and the first to ask asks for them all: one ask per showing,
  * whichever hunt reaches the point first. Kept as long as the list's search (the search cache's fixed time).
  */

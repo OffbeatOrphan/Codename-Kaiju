@@ -1,47 +1,53 @@
 // Who is looking: Codename: Kaiju's own word on it (/api/auth/status): no login made yet (a fresh install), a login
-// that isn't signed in, or signed in. Setup and every page that reads settings ask here first. With sign-in off
-// (setup's "No sign-in", or Account), everyone counts as signed in and `signIn` is false.
+// that isn't signed in, or signed in. Setup and every page that reads settings ask here first. `users_unreadable`: config/users.json is there but can't be read, so nothing opens and nothing is written. `login_needed`: an older
+// Version ran this copy with no sign-in, and no page opens before its login is made (CreateLogin.tsx). Asking renews the
+// sign-in: it lasts 30 days from when the settings were last opened.
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, onSignedOut, setToken } from '@/lib/api';
+import { api, getToken, onSignedOut, setToken } from '@/lib/api';
 
-export type AuthStatus = 'loading' | 'setup_required' | 'login_required' | 'authenticated' | 'unreachable';
+export type AuthStatus = 'loading' | 'setup_required' | 'login_needed' | 'users_unreadable' | 'login_required' | 'authenticated' | 'unreachable';
 
 interface Auth {
   status: AuthStatus;
-  /** Whether opening the settings needs a sign-in (false after "No sign-in"). */
-  signIn: boolean;
   /** A login was made or signed in: keep its token. */
-  signedIn: (token: string) => void;
-  /** Sign-in was turned off (or setup chose none): no token is needed. */
-  signInTurnedOff: () => void;
+  signedIn: (token: string, shortPassword?: boolean) => void;
+  /** The password is shorter than a new one may be (PasswordReminder.tsx). */
+  shortPassword: boolean;
+  /** The viewer just signed in with a short password, and has not put the reminder away. */
+  remind: boolean;
+  forgetReminder: () => void;
 }
 
-const Ctx = createContext<Auth>({ status: 'loading', signIn: true, signedIn: () => {}, signInTurnedOff: () => {} });
+const Ctx = createContext<Auth>({ status: 'loading', signedIn: () => {}, shortPassword: false, remind: false, forgetReminder: () => {} });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
-  const [signIn, setSignIn] = useState(true);
+  const [shortPassword, setShortPassword] = useState(false);
+  const [remind, setRemind] = useState(false);
   const ask = useCallback(async () => {
-    const r = await api<{ status?: AuthStatus; signIn?: boolean }>('/api/auth/status');
+    const sent = getToken();
+    const r = await api<{ status?: AuthStatus; token?: string; shortPassword?: boolean }>('/api/auth/status');
+    // Only in place of the one asked with: a login made or changed meanwhile has its own.
+    if (r.body?.token && getToken() === sent) setToken(r.body.token);
+    setShortPassword(r.body?.shortPassword === true);
     const s = r.body?.status;
-    setSignIn(r.body?.signIn !== false);
-    setStatus(s === 'setup_required' || s === 'login_required' || s === 'authenticated' ? s : 'unreachable');
+    setStatus(s === 'setup_required' || s === 'login_needed' || s === 'users_unreadable' || s === 'login_required' || s === 'authenticated' ? s : 'unreachable');
   }, []);
   useEffect(() => {
     void ask();
-    return onSignedOut(() => void ask());
+    return onSignedOut(() => {
+      setRemind(false);
+      void ask();
+    });
   }, [ask]);
-  const signedIn = useCallback((token: string) => {
+  const signedIn = useCallback((token: string, short = false) => {
     setToken(token);
-    setSignIn(true);
+    setShortPassword(short);
+    setRemind(short);
     setStatus('authenticated');
   }, []);
-  const signInTurnedOff = useCallback(() => {
-    setToken(null);
-    setSignIn(false);
-    setStatus('authenticated');
-  }, []);
-  return <Ctx.Provider value={{ status, signIn, signedIn, signInTurnedOff }}>{children}</Ctx.Provider>;
+  const forgetReminder = useCallback(() => setRemind(false), []);
+  return <Ctx.Provider value={{ status, signedIn, shortPassword, remind, forgetReminder }}>{children}</Ctx.Provider>;
 }
 
 export const useAuth = () => useContext(Ctx);

@@ -1,0 +1,46 @@
+// What a message of the settings may name: an approved address whole, though a word of it is also a saved password, and
+// that password nowhere else. The routes themselves are asked by tests/integration/saved-secrets.mjs.
+// Run: node --import tsx --test tests/unit/saved-secrets-words.test.ts
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Request, Response } from 'express';
+import { noSavedSecretsInWords } from '../../src/config/savedSecrets.ts';
+import { configData } from '../../src/config/index.ts';
+
+const saved = { approvedAddresses: configData.approvedAddresses, distributor: configData.distributor };
+after(() => { Object.assign(configData, saved); });
+
+/** The message as a route's answer gives it, with this password saved and these addresses approved. */
+function said(message: string, password: string, approved?: string[]): string {
+  configData.distributor = { altmountLogin: { username: 'synthetic-user', password } };
+  configData.approvedAddresses = approved;
+  let sent: { message?: string } = {};
+  const res = { json: (body: { message?: string }) => { sent = body; } } as unknown as Response;
+  noSavedSecretsInWords({} as Request, res, () => {});
+  res.json({ message });
+  return sent.message ?? '';
+}
+
+test('an approved address is named whole, though a word of it is the saved password', () => {
+  const words = 'Approved: these settings open at kaiju.example.net too.';
+  assert.equal(said(words, 'kaiju', ['kaiju.example.net']), words);
+  assert.equal(said('Open http://kaiju.example.net/account.', 'kaiju', ['kaiju.example.net']), 'Open http://kaiju.example.net/account.');
+});
+
+test('the password itself is still taken out, beside an approved address too', () => {
+  assert.equal(said('At kaiju.example.net the password kaiju was refused.', 'kaiju', ['kaiju.example.net']), 'At kaiju.example.net the password ••• was refused.');
+  assert.equal(said('http://kaiju:kaiju@kaiju.example.net/?k=kaiju', 'kaiju', ['kaiju.example.net']), 'http://•••:•••@kaiju.example.net/?k=•••');
+  assert.equal(said('At other.kaiju.example.net', 'kaiju', ['kaiju.example.net']), 'At other.•••.example.net', 'an address not approved');
+  assert.equal(said('At kaiju.example.net', 'kaiju'), 'At •••.example.net', 'none approved');
+});
+
+test('a password that is, or holds, an approved address is taken out', () => {
+  assert.equal(said('Refused: laptop:8080', 'laptop:8080', ['laptop:8080']), 'Refused: •••');
+  assert.equal(said('Refused: laptop:8080-long-one', 'laptop:8080-long-one', ['laptop:8080']), 'Refused: •••');
+  assert.equal(said('Refused: my-laptop:8080-long', 'my-laptop:8080-long', ['laptop:8080']), 'Refused: •••');
+});
+
+test('a password written in base64 or in small-letter address signs is taken out too', () => {
+  assert.equal(said(`Refused: Basic ${Buffer.from('a/long+password').toString('base64')}`, 'a/long+password'), 'Refused: Basic •••');
+  assert.equal(said('Refused: a%2flong%2bpassword', 'a/long+password'), 'Refused: •••');
+});

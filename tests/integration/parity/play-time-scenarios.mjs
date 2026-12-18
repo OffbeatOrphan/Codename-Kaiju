@@ -158,7 +158,7 @@ async function withTvdb(w, fn) {
 /**
  * A press of the Play entry on a daily show's date-named pack (offerDailyPackThenEpisode) checks the pack on S01E02's file,
  * found by its aired date, so the pack whose S01E02 is gone never reaches AltMount and the Play entry plays S01E02 from the
- * next Source. The same whether the press walks on its own (On Click) or joins its Head start (On Search).
+ * next Source. The same whether the press walks on its own (On Click) or joins its Ambush (On Search).
  */
 async function assertPlayEntryPlaysTheAiredEpisode(w, { id, pack, single }, headStart) {
   await withLogs(async lines => {
@@ -282,7 +282,7 @@ function mostAtOnce(times) {
 }
 
 /**
- * A run's visit as a log reader reads it: the list request, a Browse pause long enough for the Head start, then a
+ * A run's visit as a log reader reads it: the list request, a Browse pause long enough for the Ambush, then a
  * press of the Play entry. Returns Codename: Kaiju's lines, each after its time as `docker logs --timestamps` writes it, and the play.
  */
 async function capturedVisit(w, id) {
@@ -456,7 +456,7 @@ async function playEntryPlays(w, id, release) {
   return lines;
 }
 
-/** List a title and click the entry of this Release (the Head start off: the entry walks on alone). */
+/** List a title and click the entry of this Release (the Ambush off: the entry walks on alone). */
 async function entryPlays(w, id, clicked, release = clicked) {
   return withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
     const { result: r, lines } = await withLogs(async () => {
@@ -762,7 +762,7 @@ export const playTimeScenarios = [
   {
     // The list deadline: the fast indexer's answer holds a sure Source, so the list goes out at its time, not
     // the slow one's. That Source is dead; the slow indexer's healthy Source arrives after the list and joins the
-    // Head start's Walk, which waits for it instead of ending, and the Play entry plays it. The next list request shows it.
+    // Ambush's Walk, which waits for it instead of ending, and the Play entry plays it. The next list request shows it.
     id: 'a-late-source-joins-a-walk-whose-fast-sources-failed',
     async run(w) {
       const { id, fast: [dead], slow: [late] } = offerFastAndSlow(w, 'late', [{ tag: 'late-fast', kind: 'dead' }], [{ tag: 'late-slow' }]);
@@ -1007,7 +1007,7 @@ export const playTimeScenarios = [
   },
   {
     // The late copy joins the Release in the list's Regeneration group too, so a clicked list entry with no
-    // Head start (On Click) fetches its NZB from the slow indexer once the fast one refuses.
+    // Ambush (On Click) fetches its NZB from the slow indexer once the fast one refuses.
     id: 'a-late-copy-of-a-release-joins-its-sources-for-a-clicked-entry',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, () => withIndexer(w, w.second.entry, async () => {
       const { id, rel } = offerLateCopy(w, 'latecopyclick');
@@ -1027,7 +1027,7 @@ export const playTimeScenarios = [
   },
   {
     // The list goes out at once, sorted and unchecked, with the Play entry on top and the full list below: it waits
-    // for no check (the Head start's checks answer after it).
+    // for no check (the Ambush's checks answer after it).
     id: 'list-at-once-unchecked-play-entry-on-top',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'list-a' }, { tag: 'list-b' }, { tag: 'list-c', kind: 'dead' }]);
@@ -1059,7 +1059,7 @@ export const playTimeScenarios = [
     },
   },
   {
-    // The Head start switched off (Playback page): a list request grabs no NZB and checks nothing before a
+    // The Ambush switched off (Playback page): a list request grabs no NZB and checks nothing before a
     // press, and a press of the Play entry still plays (it walks on its own).
     id: 'head-start-off-a-list-grabs-nothing-before-a-press-and-the-press-plays',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
@@ -1070,13 +1070,13 @@ export const playTimeScenarios = [
       const { result: streams, lines } = await withLogs(async lines => {
         const out = await w.list('movie', id);
         await until(() => stepsOf(lines).some(s => s.step === 'list' && s.ref === id), 'the list line');
-        await new Promise(r => setTimeout(r, 750)); // a Head start grabs within milliseconds of the list
+        await new Promise(r => setTimeout(r, 750)); // a Ambush grabs within milliseconds of the list
         return out;
       });
       assert.equal(grabsOf(), 0, 'no NZB grabbed before a press');
       for (const s of sources) assert.equal(checked(w, s.tag), 0, `${s.tag} not checked before a press`);
       assert.equal(w.backend.submitted.length, before, 'nothing handed to AltMount before a press');
-      assert.equal(stepsOf(lines).filter(s => s.step === 'head_start' && s.ref === id).length, 0, 'no Head start line');
+      assert.equal(stepsOf(lines).filter(s => s.step === 'head_start' && s.ref === id).length, 0, 'no Ambush line');
       assert.equal(streams[0].name, PLAY_ENTRY_NAME);
       const r = await play(streams[0].url);
       assert.equal(r.status, 200, 'the Play entry plays');
@@ -1085,7 +1085,7 @@ export const playTimeScenarios = [
     }),
   },
   {
-    // Head start: a list request alone starts the Play entry's check and one AltMount import, the first healthy
+    // Ambush: a list request alone starts the Play entry's check and one AltMount import, the first healthy
     // Source; a press of the Play entry then plays it with no new import.
     id: 'head-start-checks-and-prepares-play-entry-before-a-play',
     async run(w) {
@@ -1101,13 +1101,13 @@ export const playTimeScenarios = [
       assert.deepEqual(w.backend.submitted.slice(before), ['hs-ok'], 'one AltMount import before any play, the first healthy Source');
       const r = await play(streams[0].url);
       assert.equal(r.status, 200, 'The Play entry plays');
-      assertBytes(r.body, sources[1].media, 'The Play entry plays the Source its Head start prepared');
+      assertBytes(r.body, sources[1].media, 'The Play entry plays the Source its Ambush prepared');
       assert.deepEqual(w.backend.submitted.slice(before), ['hs-ok'], 'the press makes no new import');
     },
   },
   {
     // The list's step lines: each list request writes its parts (filters, sort, build, Regeneration group,
-    // Head start) and one `list` line for the whole request with a trace of the process meanwhile; the first list of
+    // Ambush) and one `list` line for the whole request with a trace of the process meanwhile; the first list of
     // a title searched, the second came from the search cache. A log reader reads a warm list's time from them.
     id: 'a-list-writes-its-step-lines-and-process-trace',
     async run(w) {
@@ -1135,7 +1135,7 @@ export const playTimeScenarios = [
     },
   },
   {
-    // Head start, one title at a time: a list request for another title stops the unfinished check of the
+    // Ambush, one title at a time: a list request for another title stops the unfinished check of the
     // one before as it arrives, before its own search, so none of its Sources reaches AltMount; a press of
     // its Play entry later still plays, checked then.
     id: 'a-newer-list-request-stops-the-head-start-before-it',
@@ -1159,7 +1159,7 @@ export const playTimeScenarios = [
         });
         await new Promise(r => setTimeout(r, 1700)); // the first title's checks would have answered by now
         for (const tag of aTags) assert.equal(w.backend.submitsFor(tag), 0, `${tag} never reaches AltMount`);
-        assert.deepEqual(w.backend.submitted.slice(before), ['stop-b1'], 'only the newest title\'s Head start imports');
+        assert.deepEqual(w.backend.submitted.slice(before), ['stop-b1'], 'only the newest title\'s Ambush imports');
       } finally {
         w.news.slow('stop-a', 0);
       }
@@ -1170,7 +1170,7 @@ export const playTimeScenarios = [
     },
   },
   {
-    // Head start, one title at a time, stopped mid-import: a list request for another title while the first
+    // Ambush, one title at a time, stopped mid-import: a list request for another title while the first
     // title's import is under way stops its run. AltMount ends an import it has begun on its own (Codename: Kaiju cannot
     // stop it), but Codename: Kaiju hands it nothing more for the first title: that import fails and no next Source follows.
     id: 'a-newer-list-request-stops-the-head-start-mid-import',
@@ -1196,7 +1196,7 @@ export const playTimeScenarios = [
     },
   },
   {
-    // A player that asks for the list only when it plays (no Browse pause): the press joins the Head start just
+    // A player that asks for the list only when it plays (no Browse pause): the press joins the Ambush just
     // begun and plays, with one import.
     id: 'a-player-that-asks-only-at-play-still-plays',
     async run(w) {
@@ -1236,7 +1236,7 @@ export const playTimeScenarios = [
         const stopped = w.news.state.asks.filter(x => x.id.startsWith('claim-a') && x.closed !== undefined);
         assert.equal(stopped.length, 0, 'the waiting press\'s checks ran on, none stopped');
         assert.equal(w.backend.submitsFor('claim-a'), 1);
-        assert.equal(w.backend.submitsFor('claim-b'), 1, 'the newer title has its Head start too');
+        assert.equal(w.backend.submitsFor('claim-b'), 1, 'the newer title has its Ambush too');
       } finally {
         w.news.slow('claim-a', 0);
       }
@@ -1308,7 +1308,7 @@ export const playTimeScenarios = [
     },
   },
   {
-    // The same for a connect under way: with one health-check connection allowed, a Head start's check
+    // The same for a connect under way: with one health-check connection allowed, a Ambush's check
     // stuck in a stalled news server's greeting holds the only one, and its other check waits for it. The next title's
     // list request stops the Walk: that connect is closed before its search and the waiting one never opens, so the
     // next title's check gets the connection at once, not after the stuck connect's 10 s timeout.
@@ -1384,7 +1384,7 @@ export const playTimeScenarios = [
   },
   {
     // A player that left while its list entry was preparing gets nothing, so nothing was played: no `played` line
-    // (a log reader reads a visit's played Source from it). No Head start, so only the list entry prepares.
+    // (a log reader reads a visit's played Source from it). No Ambush, so only the list entry prepares.
     id: 'a-player-that-left-writes-no-played-line',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
       const { id, sources } = offerMovie(w, [{ tag: 'left-a' }]);
@@ -1414,8 +1414,8 @@ export const playTimeScenarios = [
     },
   },
   {
-    // A refusal during a Head start: AltMount refuses the first healthy Source before the press, so the
-    // Head start prepares the next one, and the press plays it with no new import. The Head start writes a play_failed
+    // A refusal during a Ambush: AltMount refuses the first healthy Source before the press, so the
+    // Ambush prepares the next one, and the press plays it with no new import. The Ambush writes a play_failed
     // line for the refused Source, so a log reader names it the top pick and counts a Regeneration, as for a press-started
     // Play entry.
     id: 'head-start-refusal-log-lines-a-log-reader-reads',
@@ -1428,7 +1428,7 @@ export const playTimeScenarios = [
       assert.deepEqual(w.backend.submitted.slice(before).filter(t => t !== 'hsr-refused'), ['hsr-ok'], 'the refusal makes one more import, the next Source');
       const hit = lines.findIndex(l => l.includes('/stream hit'));
       const failed = lines.findIndex(l => l.includes('"step":"play_failed"'));
-      assert.ok(failed >= 0 && failed < hit, 'the Head start wrote the refusal before the press');
+      assert.ok(failed >= 0 && failed < hit, 'the Ambush wrote the refusal before the press');
       const read = readPlay(lines, visit);
       assert.equal(read.played_source, sources[0].title, 'the top pick is the refused Source');
       assert.ok(read.cause, 'the refusal in Codename: Kaiju\'s words');
@@ -1452,7 +1452,7 @@ export const playTimeScenarios = [
     },
   },
   {
-    // A clicked list entry (the Head start off): the entry fails at the first byte and the next Source plays, so the
+    // A clicked list entry (the Ambush off): the entry fails at the first byte and the next Source plays, so the
     // checks name the clicked entry the top pick, with its cause. A click of the same entry in a later list reuses
     // the delivery (the Stremio dedup cache) and still names what it plays. A clicked entry that is the only Source
     // shows the failure video, read the same way.
@@ -1731,7 +1731,7 @@ export const playTimeScenarios = [
   },
   {
     // A list entry is checked when it is clicked: a healthy one plays after its articles are checked; a dead one
-    // never reaches AltMount and the play falls back to the next Source of the list. With the Head start off, so
+    // never reaches AltMount and the play falls back to the next Source of the list. With the Ambush off, so
     // nothing is checked before the click.
     id: 'list-entry-is-checked-on-click',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
@@ -1789,7 +1789,7 @@ export const playTimeScenarios = [
     },
   },
   {
-    // A list entry AltMount refuses falls back to the next Source (fresh title, nothing remembered: the Head start
+    // A list entry AltMount refuses falls back to the next Source (fresh title, nothing remembered: the Ambush
     // off, so no run of the Play entry has met the refusal first).
     id: 'list-entry-refused-falls-back-to-next',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
@@ -1929,20 +1929,20 @@ export const playTimeScenarios = [
       const r = await play(streams[1].url);
       assert.equal(r.status, 200);
       assertBytes(r.body, ssee.media, 'the click plays S04E07 from the S0407 pack');
-      // The list's Head start may upload the pack too: every upload is the pack's, none the next Source's.
+      // The list's Ambush may upload the pack too: every upload is the pack's, none the next Source's.
       const sent = w.backend.submitted.slice(before);
       assert.ok(sent.length > 0 && sent.every(t => t === ssee.tag), `only the pack reaches AltMount, no Regeneration: ${sent}`);
     },
   },
   {
-    // A press of the Play entry that walks on its own (On Click, no Head start) reads the play context the list made, so
-    // it looks for a daily show's episode file by its aired date as the Head start does.
+    // A press of the Play entry that walks on its own (On Click, no Ambush) reads the play context the list made, so
+    // it looks for a daily show's episode file by its aired date as the Ambush does.
     id: 'on-click-play-entry-finds-a-daily-episode-by-its-aired-date',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, () =>
       withTvdb(w, () => assertPlayEntryPlaysTheAiredEpisode(w, offerDailyPackThenEpisode(w, 'dailyclick'), false))),
   },
   {
-    // The same layout under On Search: the Head start finds the same file.
+    // The same layout under On Search: the Ambush finds the same file.
     id: 'head-start-finds-a-daily-episode-by-its-aired-date',
     run: w => withTvdb(w, () => assertPlayEntryPlaysTheAiredEpisode(w, offerDailyPackThenEpisode(w, 'dailysearch'), true)),
   },
@@ -1952,7 +1952,7 @@ export const playTimeScenarios = [
     id: 'play-entry-with-altmount-unreachable-not-dead',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'down-ok' }]);
-      w.backend.setDown(true); // before the list: its Head start meets AltMount down too
+      w.backend.setDown(true); // before the list: its Ambush meets AltMount down too
       try {
         const streams = await w.list('movie', id);
         assertFailureVideo(await play(streams[0].url));
@@ -1973,7 +1973,7 @@ export const playTimeScenarios = [
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'unanswered-a' }, { tag: 'unanswered-b' }]);
       const before = w.backend.submitted.length;
-      w.backend.setIndexerDown(503); // before the list: its Head start cannot get the NZBs either
+      w.backend.setIndexerDown(503); // before the list: its Ambush cannot get the NZBs either
       try {
         const streams = await w.list('movie', id);
         assertFailureVideo(await play(streams[1].url));
@@ -1998,7 +1998,7 @@ export const playTimeScenarios = [
       const before = w.backend.submitted.length;
       const saved = w.configData.healthChecks;
       let lines;
-      // Before the list: its Head start has no provider either.
+      // Before the list: its Ambush has no provider either.
       w.configData.healthChecks = { ...saved, providers: saved.providers.map(p => ({ ...p, enabled: false })) };
       try {
         const { result: streams, lines: captured } = await withLogs(async () => {
@@ -2058,7 +2058,7 @@ export const playTimeScenarios = [
     },
   },
   {
-    // A run of the Play entry that ends before checking anything settles its session: here the Head start found every
+    // A run of the Play entry that ends before checking anything settles its session: here the Ambush found every
     // Source dead, so the press's own run finds them all remembered dead and ends at once. The press goes on to the
     // failure video at once, not after the lobby's wait for a session that never answers.
     id: 'a-press-whose-play-entry-run-ends-early-goes-on-at-once',
@@ -2097,8 +2097,8 @@ export const playTimeScenarios = [
     }),
   },
   {
-    // The 30 grabs are one Walk's: a press that joins its title's Head start continues that Walk and
-    // its count, so the Head start and the press together grab 30 of the 40 gone Sources, not 30 each.
+    // The 30 grabs are one Walk's: a press that joins its title's Ambush continues that Walk and
+    // its count, so the Ambush and the press together grab 30 of the 40 gone Sources, not 30 each.
     id: 'a-press-that-joins-a-head-start-continues-its-walk',
     async run(w) {
       const tags = [...Array(40).keys()].map(i => `joingone-${i + 1}`);
@@ -2107,7 +2107,7 @@ export const playTimeScenarios = [
       try {
         const { result: r, lines } = await withLogs(async () => {
           const streams = await w.list('movie', id);
-          await until(() => w.backend.grabs.some(g => g.tag.startsWith('joingone-')), 'the Head start\'s first grab');
+          await until(() => w.backend.grabs.some(g => g.tag.startsWith('joingone-')), 'the Ambush\'s first grab');
           return play(streams[0].url);
         });
         assertFailureVideo(r);
@@ -2175,13 +2175,13 @@ export const playTimeScenarios = [
       try {
         await withLogs(async lines => {
           await w.list('movie', top.id);
-          await until(() => w.news.state.asks.some(a => a.id.startsWith(top.dropAt)), 'the Head start\'s Unscramble read');
+          await until(() => w.news.state.asks.some(a => a.id.startsWith(top.dropAt)), 'the Ambush\'s Unscramble read');
           await w.list('movie', b.id);
           await playEntryDone(lines, top.id);
         });
         assertStoppedBeforeSearch(w, top.dropAt, b.id);
         await new Promise(r => setTimeout(r, 500)); // a prepare that went on would upload now
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'the stopped Head start uploads nothing');
+        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'the stopped Ambush uploads nothing');
       } finally {
         w.news.slow(top.dropAt, 0);
       }
@@ -2356,7 +2356,7 @@ export const playTimeScenarios = [
       const goneTags = ['g404-a', 'g404-b', 'g404-c'];
       const { id, sources } = offerMovie(w, [...goneTags.map(tag => ({ tag, kind: 'gone' })), { tag: 'g404ok' }]);
       const goneGrabs = () => w.backend.grabs.filter(g => goneTags.includes(g.tag)).map(g => g.tag).sort();
-      w.backend.setDown(true); // before the list: its Head start meets AltMount down too
+      w.backend.setDown(true); // before the list: its Ambush meets AltMount down too
       try {
         const streams = await w.list('movie', id);
         assertFailureVideo(await play(streams[0].url));
@@ -2476,8 +2476,8 @@ export const keepAliveScenarios = [
   },
   {
     // Keep-alive: one rule for the time left. A request still waiting near the end of the player's 60 s
-    // window (at 55 s, 5 s to spare) answers with a self-redirect, whatever entry it plays: here a list entry whose
-    // one Source is still preparing, which held the request until its video came. No Head start: its Walk gives
+    // window (at 55 s, 5 s to spare) answers with a self-redirect, whatever enpoke the beast plays: here a list entry whose
+    // one Source is still preparing, which held the request until its video came. No Ambush: its Walk gives
     // AltMount 30 s for a movie and marks a Source that takes longer dead, which is the Walk's rule, not the player's.
     id: 'a-list-entry-still-preparing-at-55-s-redirects-to-itself',
     async run(w) {
@@ -3019,7 +3019,7 @@ export const scrambledSetScenarios = [
       const top = offerCaptured(w, 'pans-c');
       w.indexer.offer(top.id, [top.item]);
       const nameOf = new Map(top.set.parts.map(p => [p.firstId, p.name]));
-      // The list request's Head start checks the set (and prepares it): its run ends before the next scenario.
+      // The list request's Ambush checks the set (and prepares it): its run ends before the next scenario.
       await withLogs(async lines => { await w.list('movie', top.id); await playEntryDone(lines, top.id); });
       const sampled = w.news.state.stats.filter(id => nameOf.has(id)).map(id => nameOf.get(id));
       assert.equal(sampled.length, 3, `three samples, each a part's first article (${sampled.join(', ')})`);
@@ -3071,7 +3071,7 @@ async function askOnce(url, timeoutMs = 30000) {
  * The skip is logged once, the Play entry plays Healthy, and no refused Source is dead.
  */
 function assertRefusingIndexerSkipped(w, refuser, prefix, candidateCount = 1, { listEntry = false } = {}) {
-  // A clicked list entry walks on alone: the Head start off, so no run of the Play entry meets the refusal first.
+  // A clicked list entry walks on alone: the Ambush off, so no run of the Play entry meets the refusal first.
   const settings = listEntry ? { candidateCount, whenToResolve: 'on-tile-selection' } : { candidateCount };
   return withSettings(w, settings, () => withIndexer(w, refuser.entry, async () => {
     const id = `tt${nextImdb++}`;
@@ -3501,7 +3501,7 @@ export const tuningScenarios = [
     },
   },
   {
-    // The env override of when the Play entry begins: with the switch off the saved setting applies (the Head start by
+    // The env override of when the Play entry begins: with the switch off the saved setting applies (the Ambush by
     // default: a list request checks the top Source before any press), whatever the env says.
     id: 'when-the-play-entry-begins-follows-the-dev-switch-and-the-saved-setting-applies',
     async run(w) {
@@ -3512,17 +3512,17 @@ export const tuningScenarios = [
         return checked(w, tag) > 0;
       };
       assert.equal(await withEnv({ PLAY_WHEN_TO_RESOLVE: 'on-tile-selection' }, () => headStart('tune-begin-off')), true,
-        'switch off: the env is ignored, the saved setting (the Head start) checks the top Source at the list');
+        'switch off: the env is ignored, the saved setting (the Ambush) checks the top Source at the list');
       assert.equal(await withTuning(w, { PLAY_WHEN_TO_RESOLVE: 'on-tile-selection' }, () => headStart('tune-begin-on')), false,
         'switch on: the env holds the Play entry back until a press');
       assert.equal(await withSettings(w, { whenToResolve: 'on-tile-selection' }, () =>
         withEnv({ PLAY_WHEN_TO_RESOLVE: 'on-results' }, () => headStart('tune-begin-saved'))), false,
-      'switch off: the saved setting (no Head start) applies, not the env');
+      'switch off: the saved setting (no Ambush) applies, not the env');
     },
   },
   {
     // The switch to the next Source (25 s by default): a clicked list entry still loading after it gets the next Source
-    // prepared beside it. Its first Source takes 4 s; the env sets the switch to 1 s. No Head start, so only the list
+    // prepared beside it. Its first Source takes 4 s; the env sets the switch to 1 s. No Ambush, so only the list
     // entry prepares.
     id: 'the-switch-to-the-next-source-follows-the-dev-switch',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {

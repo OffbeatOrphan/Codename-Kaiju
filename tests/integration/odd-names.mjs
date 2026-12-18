@@ -296,9 +296,9 @@ const scenarios = [
     })),
   },
   {
-    // Try it's list is looked up too. No key is set, so Cinemeta answers: it knows a film of exactly
-    // the odd name from Try it's year, another film.
-    name: "Try it: another film found under the title's ID is dropped from its list, so it fails",
+    // Poke the Beast's list is looked up too. No key is set, so Cinemeta answers: it knows a film of exactly
+    // the odd name from Poke the Beast's year, another film.
+    name: "Poke the Beast: another film found under the title's ID is dropped from its list, so it fails",
     run: w => withNoKeys(w, async () => {
       tryItIn(w);
       w.cinemeta.add('tt7709901', { name: 'Codename Kaiju Plumber Brothers', year: '2023' });

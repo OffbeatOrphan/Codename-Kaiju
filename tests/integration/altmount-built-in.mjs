@@ -4,11 +4,14 @@
 // nothing; a provider change, through the route the settings app saves with or made while Codename: Kaiju was stopped,
 // reaches AltMount. In a real start's order: Codename: Kaiju starts before anything listens on AltMount's address (compose starts
 // both at once). Without the switch Codename: Kaiju never calls AltMount's setup routes (an AltMount of one's own).
-// The real server process (dist/server.js) on its own config; AltMount is a stateful fake on loopback.
+// The real server process (dist/server.js) on its own config; AltMount is a stateful fake on loopback, and so are the
+// two news servers a saved provider's login is tested at: one speaks TLS (a throwaway certificate), one does not.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
+import net from 'node:net';
+import tls from 'node:tls';
 import { spawn } from 'node:child_process';
 import { createAltmountSetupFake } from './parity/fake-altmount-setup.mjs';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
@@ -16,12 +19,36 @@ assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
 const report = { id: 'INT-ALTMOUNT-BUILT-IN-001', boundaries: ['The real server process (dist/server.js) on its own config.json and users.json',
-  'Stateful fake AltMount v0.4.0 API (users, Stremio switch, providers) on loopback', 'Synthetic provider details'], results: [] };
+  'Stateful fake AltMount v0.4.0 API (users, Stremio switch, providers) on loopback', 'Two fake news servers on loopback that check the login, one over TLS with a self-signed certificate', 'Synthetic provider details'], results: [] };
 
 const servers = [];
 const listenOn = async (handler, port = 0) => {
   const s = http.createServer(handler);
   await new Promise(r => s.listen(port, '127.0.0.1', r));
+  servers.push(s);
+  return s.address().port;
+};
+/** A news server on loopback that takes only `login`; over TLS when given a `certificate`. Resolves to its port. */
+const newsServer = async (login, certificate) => {
+  const talk = sock => {
+    let buf = '', user = '';
+    sock.on('error', () => {});
+    sock.write('200 synthetic news ready\r\n');
+    sock.on('data', d => {
+      buf += d.toString('latin1');
+      const lines = buf.split('\r\n');
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        if (line.startsWith('AUTHINFO USER ')) { user = line.slice(14); sock.write('381 password required\r\n'); }
+        else if (line.startsWith('AUTHINFO PASS ')) sock.write(user === login.username && line.slice(14) === login.password ? '281 welcome\r\n' : '481 Authentication failed\r\n');
+        else if (line.startsWith('QUIT')) sock.end('205 bye\r\n');
+        else sock.write('480 Authentication required\r\n');
+      }
+    });
+  };
+  const s = certificate ? tls.createServer(certificate, talk) : net.createServer(talk);
+  s.on('tlsClientError', () => {});
+  await new Promise(r => s.listen(0, '127.0.0.1', r));
   servers.push(s);
   return s.address().port;
 };
@@ -59,7 +86,8 @@ const call = async (method, path, body) => {
 };
 const step = async (id, fn) => { await fn(); report.results.push({ id, status: 'pass' }); };
 
-const PROVIDER = { name: 'Synthetic News', host: 'news.synthetic.invalid', port: 563, useTLS: true, username: 'synthetic-user', password: 'synthetic-pass-1', enabled: true, type: 'pool' };
+const FIRST_LOGIN = { username: 'synthetic-user', password: 'synthetic-pass-1' };
+const CHANGED_LOGIN = { username: 'synthetic-user', password: 'synthetic-pass-2' };
 
 try {
   fs.writeFileSync(configFile, JSON.stringify({ cacheEnabled: true, cacheTTL: 9000, indexers: [] }, null, 2));
@@ -95,15 +123,16 @@ try {
   });
 
   await step('adding the provider in Codename: Kaiju writes it to AltMount', async () => {
-    const r = await call('POST', '/api/health-check/providers', PROVIDER);
-    assert.equal(r.status, 201, JSON.stringify(r.json));
+    const pem = name => fs.readFileSync(`${root}/fixtures/self-signed-${name}.pem`);
+    const port = await newsServer(FIRST_LOGIN, { key: pem('key'), cert: pem('cert') });
+    const r = await call('POST', '/api/usenet/provider', { host: '127.0.0.1', port, useTLS: true, ...FIRST_LOGIN, connections: 30, verifyTlsCertificates: false });
+    assert.deepEqual([r.status, r.json.warning], [200, undefined], JSON.stringify(r.json));
     assert.equal(fake.state.providers.length, 1);
     const p = fake.state.providers[0];
     assert.deepEqual({ host: p.host, port: p.port, username: p.username, password: p.password, tls: p.tls, enabled: p.enabled, is_backup_provider: p.is_backup_provider },
-      { host: 'news.synthetic.invalid', port: 563, username: 'synthetic-user', password: 'synthetic-pass-1', tls: true, enabled: true, is_backup_provider: false });
+      { host: '127.0.0.1', port, username: 'synthetic-user', password: 'synthetic-pass-1', tls: true, enabled: true, is_backup_provider: false });
     // Connection caps: Codename: Kaiju's checks may hold 8 of the plan's connections, so AltMount gets the rest.
-    // This provider names no plan; the Usenet form shows 20 for it.
-    assert.equal(p.max_connections, 12, 'a plan of 20 less the 8 Codename: Kaiju\'s checks may hold');
+    assert.equal(p.max_connections, 22, 'a plan of 30 less the 8 Codename: Kaiju\'s checks may hold');
   });
 
   await step('a second start changes nothing in AltMount', async () => {
@@ -121,21 +150,25 @@ try {
 
   await step('changing the provider in Codename: Kaiju updates the same provider in AltMount', async () => {
     token = (await call('POST', '/api/auth/login', { username: 'synthetic', password: 'synthetic-login' })).json.token;
-    const id = (await call('GET', '/api/health-check/providers')).json[0].id;
-    const r = await call('PUT', `/api/health-check/providers/${id}`, { password: 'synthetic-pass-2', port: 119, useTLS: false });
-    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const { id } = saved().healthChecks.providers[0];
+    const port = await newsServer(CHANGED_LOGIN);
+    const r = await call('POST', '/api/usenet/provider', { host: '127.0.0.1', port, useTLS: false, ...CHANGED_LOGIN, connections: 30 });
+    assert.deepEqual([r.status, r.json.warning], [200, undefined], JSON.stringify(r.json));
+    assert.deepEqual(saved().healthChecks.providers.map(x => x.id), [id], 'the same provider, changed in place');
     assert.equal(fake.state.providers.length, 1);
     const p = fake.state.providers[0];
-    assert.deepEqual([p.password, p.port, p.tls], ['synthetic-pass-2', 119, false]);
+    assert.deepEqual([p.password, p.port, p.tls], ['synthetic-pass-2', port, false]);
   });
 
   await step('a provider changed while Codename: Kaiju was stopped reaches AltMount at the next start', async () => {
     await stopServer();
     const cfg = saved();
     cfg.healthChecks.providers[0].host = 'news2.synthetic.invalid';
+    delete cfg.healthChecks.providers[0].connections; // an older config's provider names no plan; the Usenet form shows 20 for it
     fs.writeFileSync(configFile, JSON.stringify(cfg, null, 2));
     await startServer({ ALTMOUNT_BUILT_IN: 'true', ALTMOUNT_URL: AM });
     await until('the new host in AltMount', () => fake.state.providers[0]?.host === 'news2.synthetic.invalid');
+    assert.equal(fake.state.providers[0].max_connections, 12, 'a plan of 20 less the 8 Codename: Kaiju\'s checks may hold');
     assert.equal(fake.state.providers.length, 1);
     assert.equal(fake.state.users.length, 1);
   });

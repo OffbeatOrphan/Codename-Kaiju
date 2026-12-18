@@ -40,6 +40,10 @@ It is off by default, so it is off in a Version. It has no switch in the setting
 { "devDiagnostics": true }
 ```
 
+## The log
+
+Every line Codename: Kaiju writes passes through [src/utils/appLog.ts](src/utils/appLog.ts), which takes out saved keys and passwords, install keys and what follows an address's `?`. Titles, release names and usernames are written only with **Detailed log** on (the Status page's switch, `detailedLog` in `config.json`, off by default): a line that writes one wraps it in `named()`. The test copies run with it on, since the checks read titles from the log. `tests/integration/app-log.mjs` reads the real server's whole log for what must not be in it.
+
 ## The tuning numbers
 
 The tuning numbers are env-only values that change how Codename: Kaiju plays. They live in one list, [src/config/tuning.ts](src/config/tuning.ts), and work only with the dev switch on: with it off each gives its default, and one startup line names those that were set and ignored (`Tuning numbers set but ignored, since the dev switch is off: …`). With it on the startup line names those in use. They are left out of `.env.example`, since a user who set one would change how Codename: Kaiju plays.

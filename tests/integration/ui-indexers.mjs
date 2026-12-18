@@ -92,6 +92,10 @@ try {
     const text = await r.text();
     return { status: r.status, json: text ? JSON.parse(text) : null };
   };
+  /** The indexers as Codename: Kaiju keeps them: no answer says a key. */
+  const savedConfig = () => JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8'));
+  const savedIndexers = () => savedConfig().indexers;
+  const savedIndexer = (name) => savedIndexers().find((i) => i.name === name);
   browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   await ctx.addInitScript((t) => localStorage.setItem('auth_token', t), user.token);
@@ -185,11 +189,17 @@ try {
     await dialog.getByRole('button', { name: 'Save and run a test search' }).click();
     await dialog.getByRole('status').getByText('Test search failed: the indexer answered “Incorrect user credentials”.').waitFor();
     assert.equal(await dialog.getByLabel('API key').inputValue(), 'still-wrong');
-    assert.equal((await api('/api/indexers')).json.find((i) => i.name === 'Refusing indexer').apiKey, 'synthetic-old-key');
+    assert.equal(savedIndexer('Refusing indexer').apiKey, 'synthetic-old-key');
     await dialog.getByLabel('API key').fill(FIXED_KEY);
     await dialog.getByRole('button', { name: 'Save and run a test search' }).click();
     await dialog.getByRole('status').getByText('Saved. The test search worked.').waitFor();
-    assert.equal((await api('/api/indexers')).json.find((i) => i.name === 'Refusing indexer').apiKey, FIXED_KEY);
+    assert.equal(savedIndexer('Refusing indexer').apiKey, FIXED_KEY);
+    // A new address without its key: the form says so, and nothing is saved.
+    await dialog.getByLabel('API key').fill('');
+    await dialog.getByLabel('API address').fill('http://127.0.0.1:9/api');
+    await dialog.getByRole('button', { name: 'Save and run a test search' }).click();
+    await dialog.getByText('Paste the API key too: a new address needs its key again.').waitFor();
+    assert.deepEqual([savedIndexer('Refusing indexer').apiKey, savedIndexer('Refusing indexer').url.startsWith(refusingUrl.replace(/\/$/, ''))], [FIXED_KEY, true]);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await row('Refusing indexer').getByText('Answering').waitFor();
@@ -235,7 +245,7 @@ try {
   });
 
   await check('Remove offers "Removed. Undo", never a confirm box; Undo puts the indexer back where it was, as it was', async () => {
-    const before = (await api('/api/indexers')).json;
+    const before = savedIndexers();
     let dialogs = 0;
     page.on('dialog', (d) => { dialogs++; void d.dismiss(); });
     await row('Limits indexer').getByRole('button', { name: 'Remove Limits indexer' }).click();
@@ -245,7 +255,7 @@ try {
     await table().getByRole('button', { name: /^Undo/ }).click();
     await row('Limits indexer').waitFor();
     assert.equal(await table().getByText('Removed Limits indexer.').count(), 0);
-    assert.deepEqual((await api('/api/indexers')).json, before);
+    assert.deepEqual(savedIndexers(), before, 'its key too');
     assert.equal(dialogs, 0, 'no alert or confirm');
   });
 
@@ -275,13 +285,13 @@ try {
     await rail.getByRole('button', { name: 'Add and run a test search' }).click();
     await rail.getByRole('status').getByText('NZBGeek is added. The test search worked.').waitFor();
     await row('NZBGeek').getByText('api.nzbgeek.info').waitFor();
-    const kept = (await api('/api/indexers')).json.find((i) => i.name === 'NZBGeek');
+    const kept = savedIndexer('NZBGeek');
     assert.deepEqual([kept.url, kept.apiKey, kept.enabled], [NZBGEEK + '/api', INDEXER_KEY, true]);
     await page.waitForFunction(() => document.activeElement?.getAttribute('placeholder') === 'Search indexers');
   });
 
   await check('title lookups: TMDB says its key works; TVDB is set up with a subscriber key and PIN and then says it works', async () => {
-    const lookups = page.getByRole('region', { name: 'Title lookups' });
+    const lookups = page.getByRole('region', { name: 'Finding titles' });
     await lookups.getByRole('listitem').filter({ hasText: 'TMDB' }).getByText('Key works').waitFor();
     await lookups.getByRole('listitem').filter({ hasText: 'TVDB' }).getByText('Not set').waitFor();
     await lookups.getByRole('button', { name: 'Set up TVDB' }).click();
@@ -315,6 +325,34 @@ try {
     await trigger.click();
     await page.getByLabel('Proxy address').fill('');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Saved. The proxy is off.').waitFor();
+  });
+
+  await check('a proxy with a login: the page says it is saved, never shows it, and a save of another choice keeps it', async () => {
+    const PROXY = 'http://name:synthetic-proxy-password@127.0.0.1:9';
+    const address = page.getByLabel('Proxy address');
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await address.fill(PROXY);
+    await save.click();
+    await page.getByText(/^Saved\. Searches to \d indexers? go through the proxy\.$/).waitFor();
+    await page.reload();
+    await row('Limits indexer').waitFor();
+    await page.getByRole('button', { name: /Indexer proxy/ }).click();
+    await page.getByText('Its username and password are saved.', { exact: false }).waitFor();
+    assert.equal(await address.inputValue(), 'http://127.0.0.1:9');
+    assert.ok(!(await page.content()).includes('synthetic-proxy-password'));
+    const box = page.getByRole('checkbox', { name: 'Limits indexer' });
+    const was = await box.isChecked();
+    await box.setChecked(!was);
+    await save.click();
+    await page.getByText(/^Saved\. Searches to \d indexers? go through the proxy\.$/).waitFor();
+    assert.deepEqual([savedConfig().proxyUrl, savedConfig().proxyIndexers['Limits indexer']], [PROXY, !was]);
+    await address.fill('http://127.0.0.2:9');
+    await save.click();
+    await page.getByText('Type the new proxy address with its own username and password', { exact: false }).waitFor();
+    assert.equal(savedConfig().proxyUrl, PROXY);
+    await address.fill('');
+    await save.click();
     await page.getByText('Saved. The proxy is off.').waitFor();
   });
 

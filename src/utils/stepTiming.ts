@@ -5,6 +5,7 @@
  * `docker logs`: the tag `[KAIJU-STEP] ` followed by a single-line JSON object.
  * Fields: step, source, ms, ok, t (end time, ISO), then ref / title / extras.
  * Lines never carry URLs or keys: callers pass names and numbers only.
+ * With Field Notes off (src/utils/appLog.ts) the log gets no title, ref or other name of them; a listener still does.
  * The dev switch (the `devDiagnostics` setting, off in a release): with it on, every line ends with `dev: true`,
  * and diagnostic lines and fields are written only while `devSwitchOn()`; with it off, the lines are exactly a release's.
  */
@@ -16,6 +17,8 @@ export const STEP_NAMES = [
   'indexer_page', 'play_check', 'nzb_fetch', 'unscramble', 'upload', 'import_wait', 'first_byte', 'played', 'play_failed',
   // The stream list's own steps: the whole request (`list`, with the process trace), then its parts.
   'list', 'list_filter', 'list_sort', 'list_build', 'regeneration_group', 'head_start',
+  // The title lookup's lines, dev switch only: what it waited for and the whole of it, and each request to a title place.
+  'title_lookup', 'title_request',
   // Kaiju Search's lines, dev switch only: one per indexer and way of asking, and one when strict alone leaves nothing.
   'search',
   // The video proxy's lines: one per reconnect to AltMount, and one when a video stream ends.
@@ -36,7 +39,7 @@ export interface StepFields {
 }
 
 const refStore = new AsyncLocalStorage<string>();
-/** Whose showing it is when not a Player's: `try-it`, setup's Try it. Its step lines and its Status page entry
+/** Whose showing it is when not a Player's: `try-it`, setup's Poke the Beast. Its step lines and its Status page entry
  *  are marked so (`by`). */
 export type ShowingBy = 'try-it';
 
@@ -60,7 +63,7 @@ export function withStepRef<T>(ref: string, fn: () => T): T {
   return refStore.run(ref, fn);
 }
 
-/** Run `fn` with every step line inside it marked as `by`'s (`by: "try-it"`): setup's Try it, a showing with no Player
+/** Run `fn` with every step line inside it marked as `by`'s (`by: "try-it"`): setup's Poke the Beast, a showing with no Player
  *  , so a tool tells its lines from a Player's. */
 export function withStepMark<T>(by: ShowingBy, fn: () => T): T {
   return byStore.run(by, fn);
@@ -148,6 +151,18 @@ export function stepReason(err: unknown): string {
 /** Time one page request to an indexer (`source` = indexer name, `page` 1 = first page). Never changes the result. */
 export function timeIndexerPage<T>(source: string, page: number, fn: () => Promise<T>): Promise<T> {
   return timeStep({ step: 'indexer_page', source, page }, fn);
+}
+
+/** With the dev switch on, say how long the title lookup waited: for one `place` (not ok when it missed its limit), or,
+ *  with none, the whole of it. */
+export function logTitleLookup(ms: number, place?: string, ok = true): void {
+  if (devSwitchOn()) logStep({ step: 'title_lookup', ...(place ? { place } : {}), ms, ok });
+}
+
+/** Time one request to a place the title lookup asks (`place`: Cinemeta, TMDB, TVDB, AniList; `ask`: what it is asked
+ *  for), with the dev switch on only. The line says `place`, never `source`: a source is an indexer's. Never changes the result. */
+export function timeTitleRequest<T>(place: string, ask: string, fn: () => Promise<T>, page?: number): Promise<T> {
+  return devSwitchOn() ? timeStep({ step: 'title_request', place, ask, ...(page === undefined ? {} : { page }) }, fn) : fn();
 }
 
 /** Parse one log line (docker prefixes allowed); null when it is not a step line. */

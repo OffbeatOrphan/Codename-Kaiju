@@ -86,11 +86,13 @@ async function createFakeTmdb(listen) {
 export const USENET_LOGIN = { username: 'synthetic-viewer', password: 'synthetic-news-password' };
 
 /**
- * A Usenet provider that checks the login: it greets, then answers AUTHINFO with 281 only for USENET_LOGIN
- * and 481 otherwise, as a real provider does. `logins` lists each attempt as { username, ok }.
+ * A Usenet provider that checks the login: it greets, then answers AUTHINFO with 281 only for the account's login
+ * (USENET_LOGIN until a suite changes `account`, as a viewer does at their provider) and 481 otherwise, as a real
+ * provider does. `logins` lists each attempt as { username, ok }.
  */
 async function startFakeUsenetLogin() {
   const logins = [];
+  const account = { ...USENET_LOGIN };
   const sockets = new Set();
   const server = net.createServer((sock) => {
     sockets.add(sock);
@@ -105,7 +107,7 @@ async function startFakeUsenetLogin() {
       for (const line of lines) {
         if (line.startsWith('AUTHINFO USER ')) { user = line.slice(14); sock.write('381 password required\r\n'); }
         else if (line.startsWith('AUTHINFO PASS ')) {
-          const ok = user === USENET_LOGIN.username && line.slice(14) === USENET_LOGIN.password;
+          const ok = user === account.username && line.slice(14) === account.password;
           logins.push({ username: user, ok });
           sock.write(ok ? '281 welcome\r\n' : '481 Authentication failed\r\n');
         } else if (line.startsWith('QUIT')) sock.end('205 bye\r\n');
@@ -115,14 +117,15 @@ async function startFakeUsenetLogin() {
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return {
-    host: '127.0.0.1', port: server.address().port, logins,
+    host: '127.0.0.1', port: server.address().port, logins, account,
     async close() { for (const s of sockets) s.destroy(); await new Promise((r) => server.close(() => r())); },
   };
 }
 
 /**
  * Start the fakes, write Codename: Kaiju's config.json pointing at them (with `config` merged over it) and start the real
- * server. Returns { base, backend, news, indexer, tmdb, tvdb, usenet, altmount, setupUser(), kill(), restart(), stop(), log() }.
+ * server. Returns { base, backend, news, indexer, tmdb, tvdb, usenet, altmount, setupUser(), savedProviders(), kill(), restart(),
+ * stop(), log() }.
  * - `usenet`: a provider that checks the login (USENET_LOGIN); not in the config.
  * - `altmountBuiltIn: true`: Codename: Kaiju runs as with the compose file's ALTMOUNT_BUILT_IN, against `altmount`,
  *   the stateful fake of AltMount's setup API (`altmount.state.providers` holds what Codename: Kaiju wrote).
@@ -204,6 +207,8 @@ export async function createUiWorld({ root, config = {}, altmountBuiltIn = false
       if (!r.ok) throw new Error('setup failed: ' + JSON.stringify(j));
       return { token: j.token, manifestKey: j.manifests[0].id, username, password };
     },
+    /** The Usenet providers as Codename: Kaiju keeps them in its config.json: no settings answer says a password. */
+    savedProviders: () => JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).healthChecks?.providers ?? [],
     log: () => out,
     /** Stop Codename: Kaiju alone; restart() starts it again. */
     kill,

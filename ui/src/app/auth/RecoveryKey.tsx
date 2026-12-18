@@ -27,7 +27,7 @@ export function RecoveryKey({ value, onDone, doneText = 'I kept it' }: { value: 
         Keep this recovery key somewhere safe, such as your password manager. It gets you back in if you forget your
         login, and it is shown only now.
       </p>
-      <code aria-label="Recovery key" className="self-start rounded-sm border border-border-strong bg-raised px-3 py-2 text-[16px] font-semibold tracking-[0.06em] break-all">
+      <code aria-label="Recovery key" className="self-start rounded-sm border border-border-strong bg-raised px-3 py-2 text-[16px] font-semibold tracking-[0.06em] break-words">
         {value}
       </code>
       <div className="flex flex-wrap items-center gap-3">

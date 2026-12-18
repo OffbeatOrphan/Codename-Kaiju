@@ -194,7 +194,7 @@ func (c *check) tell(typ, reason string) {
 // window is how many STATs this check may keep waiting now: an even part of what all checks may.
 func (c *check) window() int { return max(1, c.share/int(c.g.checks.Load())) }
 
-// fetch gets first pieces for the backend and holds them, until the function it gives is called. The check ends when one is
+// fetch gets the first pieces not held yet for the backend and holds them, until the function it gives is called. The check ends when one is
 // gone, whatever its STAT said. One that does not come for another reason is asked for by the backend itself.
 func (c *check) fetch(firsts []string) (stop func()) {
 	ctx, cancel := context.WithCancel(c.ctx)
@@ -210,16 +210,13 @@ func (c *check) fetch(firsts []string) (stop func()) {
 				if ctx.Err() != nil || !c.stands() {
 					return
 				}
-				ans := nntp.Wait(ctx, c.g.up.Submit(ctx, nntp.Request{Verb: nntp.BODY, MsgID: m, Priority: nntp.Prepare, Side: nntp.KaijuSide}))
-				switch {
-				case ans.Missing():
+				ans := c.reg.Body(ctx, c.g.up, nntp.Request{MsgID: m, Priority: nntp.Prepare, Side: nntp.KaijuSide}) // holds it
+				if ans.Missing() {
 					c.reg.MarkMissing(m)
 					select {
 					case c.lost <- struct{}{}:
 					default:
 					}
-				case ans.Present() && ans.Body != nil:
-					c.reg.Hold(m, ans.Body)
 				}
 			}
 		})

@@ -13,7 +13,7 @@ function EditForm({ ix, onSaved }: { ix: IndexerRow; onSaved: () => void }) {
   const [result, setResult] = useState<SaveResult>({ phase: 'idle' });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!apiKey.trim() && url.trim() === ix.url) return setError('Paste the new API key from the indexer.');
+    if (!apiKey.trim()) return setError(url.trim() === ix.url ? 'Paste the new API key from the indexer.' : 'Paste the API key too: a new address needs its key again.');
     setError(undefined);
     setResult({ phase: 'busy' });
     const r = await updateIndexer(ix.name, { url: url.trim(), apiKey });
@@ -31,7 +31,7 @@ function EditForm({ ix, onSaved }: { ix: IndexerRow; onSaved: () => void }) {
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
         placeholder="Saved; paste a new key to change it"
-        hint="On the indexer’s profile or API page. Empty keeps the saved key."
+        hint="On the indexer’s profile or API page. A new address needs its key again."
         error={error}
       />
       <FormFooter result={result} busyText="Running a test search…">

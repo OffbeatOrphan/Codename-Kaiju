@@ -1,5 +1,5 @@
-// Setup step 3, Try it and install: locked with its reason in words until the provider, the TMDB key and an
-// indexer have passed. Once open, Try it plays a well-known title as a showing with no Player: Codename: Kaiju searches
+// Setup step 3, Poke the Beast and install: locked with its reason in words until the provider, the TMDB key and an
+// indexer have passed. Once open, Poke the Beast plays a well-known title as a showing with no Player: Codename: Kaiju searches
 // it, hunts down its list as Pulse Hunt does and waits for the video, then says what it proved. Past the Slow showing's
 // 60 s the server says it is still waiting and the page asks again for the end. Finish setup ends on the Install page.
 // On an installed computer whose desktop sleeps by itself when plugged in (the install found it), its Install
@@ -61,10 +61,10 @@ function TryIt({ run, again }: { run: Run; again: () => void }) {
   const r = run.phase === 'done' ? run.result : null;
   const waiting = run.phase === 'busy' ? run.waiting : undefined;
   return (
-    <Block title="Try it" note="Codename: Kaiju plays a well-known title by itself">
+    <Block title="Poke the Beast" note="Codename: Kaiju plays a well-known title by itself">
       <dl className="m-0">
         <Line label="Searched">{r?.title ?? waiting?.title ?? 'The Super Mario Bros. Movie (2023)'}</Line>
-        <Line label="Found">{r?.found !== undefined ? `${r.found} Source${r.found === 1 ? '' : 's'}` : '…'}</Line>
+        <Line label="Found">{r?.found !== undefined ? `${r.found} ${r.found === 1 ? 'Source' : 'Sources'}` : '…'}</Line>
         {r?.played && (
           <>
             <Line label="Played">
@@ -107,7 +107,7 @@ export function TryItStep() {
 
   const go = useCallback(() => {
     setRun({ phase: 'busy' });
-    // Still waiting past the Slow showing's 60 s: say so, and ask for the end of the same Try it.
+    // Still waiting past the Slow showing's 60 s: say so, and ask for the end of the same Poke the Beast.
     const answered = (reply: { status: number; body: TryResult & { message?: string } }): void => {
       if (reply.status !== 200) setRun({ phase: 'failed', text: reply.body?.message ?? `Codename: Kaiju answered ${reply.status}. Try again.` });
       else if (reply.body.waiting) {
@@ -134,7 +134,7 @@ export function TryItStep() {
   const reason = state && lockReason(state);
   return (
     <div className="flex flex-col gap-6">
-      <PageHead title="Try it and install" sub="Setup, step 3 of 3. See Codename: Kaiju find and check a release, then add it to your player." />
+      <PageHead title="Poke the Beast and install" sub="Setup, step 3 of 3. See Codename: Kaiju find and check a release, then add it to your player." />
       <MainAndRail
         main={
           status === 'login_required' ? (
@@ -149,7 +149,7 @@ export function TryItStep() {
           ) : !state ? null : reason ? (
             <Locked reason={reason}>
               <p className="m-0 text-text-muted">
-                Try it and install opens when the Usenet provider, the TMDB key and an indexer have passed their tests, so
+                Poke the Beast and install opens when the Usenet provider, the TMDB key and an indexer have passed their tests, so
                 what you install can play.
               </p>
             </Locked>

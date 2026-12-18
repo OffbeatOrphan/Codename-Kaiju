@@ -2,7 +2,10 @@
 // are its own, whether it passed its check, was refused, or plays, and the real pieces held ready for the backend.
 package copies
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // Copy is one copy as Codename: Kaiju registered it.
 type Copy struct {
@@ -49,19 +52,31 @@ type Registry struct {
 	copies  map[string]*entry
 	owner   map[string]string // piece -> copy ID
 	extra   map[string]bool
+	first   map[string]bool // a first piece of the copy that owns it
 	missing map[string]bool
 	held    map[string][]byte
 	refused chan struct{}
+
+	readings map[string]*reading // bodies under way for Codename: Kaiju itself (Body)
+	loose    []loose             // bodies read of pieces no copy holds, oldest first
 }
 
 func NewRegistry() *Registry {
-	return &Registry{copies: map[string]*entry{}, owner: map[string]string{}, extra: map[string]bool{}, missing: map[string]bool{}, held: map[string][]byte{}, refused: make(chan struct{})}
+	return &Registry{copies: map[string]*entry{}, owner: map[string]string{}, extra: map[string]bool{}, first: map[string]bool{}, missing: map[string]bool{},
+		held: map[string][]byte{}, refused: make(chan struct{}), readings: map[string]*reading{}}
 }
 
 // Register adds a copy, or puts a new one in the place of one with the same ID. A piece two copies share is the later one's.
+// The first pieces held of the one before it, or read before there was a copy (Body), are the new one's.
 func (r *Registry) Register(c Copy) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	before := map[string][]byte{}
+	for _, m := range c.FirstPieces {
+		if body := r.held[m]; body != nil {
+			before[m] = body
+		}
+	}
 	r.forget(c.ID)
 	r.copies[c.ID] = &entry{copy: c, overdue: map[string]bool{}}
 	for _, m := range c.Pieces {
@@ -71,6 +86,19 @@ func (r *Registry) Register(c Copy) {
 		r.owner[m] = c.ID
 		r.extra[m] = true
 	}
+	for _, m := range slices.Concat(c.Pieces, c.Extras) {
+		delete(r.first, m)
+	}
+	for _, m := range c.FirstPieces {
+		if r.owner[m] != c.ID {
+			continue
+		}
+		r.first[m] = true
+		if body := before[m]; body != nil {
+			r.held[m] = body
+		}
+	}
+	r.takeLooseLocked(c.ID)
 }
 
 // Forget drops a copy, its held pieces and what was remembered of them.
@@ -90,6 +118,7 @@ func (r *Registry) forget(id string) {
 			if r.owner[m] == id {
 				delete(r.owner, m)
 				delete(r.extra, m)
+				delete(r.first, m)
 				delete(r.missing, m)
 				delete(r.held, m)
 			}

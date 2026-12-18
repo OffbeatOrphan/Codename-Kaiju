@@ -105,6 +105,8 @@ export interface SearchConfig {
 export interface Config {
   /** The dev switch: diagnostic lines and fields, for development only; off in a release. */
   devDiagnostics: boolean;
+  /** Field Notes: titles, release names and usernames are written to the log too (src/utils/appLog.ts). */
+  detailedLog: boolean;
   indexers: UsenetIndexer[];
   proxyMode?: 'disabled' | 'http';  // Proxy mode for indexer requests
   proxyUrl?: string;           // HTTP proxy URL (e.g. http://localhost:8888)
@@ -112,7 +114,7 @@ export interface Config {
   searchConfig?: SearchConfig; // The title lookups' keys
   filters?: FilterConfig;       // Sorting and filtering options (default/fallback)
   healthChecks?: HealthCheckConfig; // Health check settings for NZB verification
-  play?: PlayConfig; // How Codename: Kaiju plays: the Play entry, the Head start, walking on
+  play?: PlayConfig; // How Codename: Kaiju plays: the Play entry, the Ambush, walking on
   entryStyle?: EntryStyle;     // How each stream list entry reads (absent: Detailed)
   altmountUrl?: string;
   altmountApiKey?: string;
@@ -153,10 +155,10 @@ export interface HealthCheckConfig {
   verifyTlsCertificates: boolean; // Reject NNTP servers with invalid TLS certificates (default on)
 }
 
-/** How the Play entry, the Head start and walking on play (always on). Only `whenToResolve`, `healthCheckIndexers`
+/** How the Play entry, the Ambush and walking on play (always on). Only `whenToResolve`, `healthCheckIndexers`
  *  and `oddNamesLookedUp` are saved settings; the rest is env only, for tuning. */
 export interface PlayConfig {
-  whenToResolve: 'on-results' | 'on-tile-selection';   // When the Play entry's Walk begins — on the list request (the Head start, the default) or on a press of the Play entry
+  whenToResolve: 'on-results' | 'on-tile-selection';   // When the Play entry's Walk begins — on the list request (the Ambush, the default) or on a press of the Play entry
   candidateCount: number;              // Sources the Play-time check checks at once, top down (1-10, default 3; env only)
   waitTimes: { movies: number; tv: number; seasonPack: number };  // Backend prepare wait times (0-90s, 0 = wait forever; env only)
   healthCheckIndexers?: Record<string, boolean>;
@@ -165,12 +167,20 @@ export interface PlayConfig {
   oddNamesLookedUp: 'before-list' | 'at-play';
 }
 
-// Device manifest — each represents a Stremio installation
+// Device manifest — each represents a Stremio installation: a Device profile, its install key (`id`) and name.
+// The first of a user's manifests is the default profile, whose Results settings are config.json's `filters`;
+// every other one keeps its own here (src/config/deviceProfiles.ts).
 export interface Manifest {
   id: string;
   name: string;
   createdAt: string;
   lastUsedAt?: string;
+  /** A Device profile's own three Results settings (not the default profile's). */
+  filters?: FilterConfig;
+  /** The address this profile's player last reached the add-on at, such as "http://192.168.1.20:1337" (the address warning). */
+  playerAddress?: string;
+  /** A Device profile's free-text note; absent when none. */
+  note?: string;
 }
 
 // User account for authentication
@@ -193,8 +203,10 @@ export interface User {
 export interface UsersData {
   jwtSecret: string;
   users: User[];
-  /** False when Codename: Kaiju has no sign-in (setup's "No sign-in", or turned off on Account). Absent: on. */
+  /** Read only by older Versions, for which false is "no sign-in": always written true with a login, so that going back keeps it. */
   signIn?: boolean;
+  /** The one-time move to Device profiles has run: each user's first manifest named King of the Kaiju. */
+  deviceProfiles?: true;
 }
 
 // Raw search result from Newznab API
@@ -205,7 +217,7 @@ export interface NZBSearchResult {
   pubDate: string;      // When it was posted
   category: string;     // Movie/TV category
   isSeasonPack?: boolean;           // True if this is a full-season download
-  estimatedEpisodeSize?: number;    // Estimated per-episode size (pack size / episode count)
+  estimatedEpisodeSize?: number;    // Estimated per-episode size (size / episodes of the pack, or of a file of several)
   attributes: {         // Extra metadata
     size?: string;
     grabs?: string;     // How many times downloaded

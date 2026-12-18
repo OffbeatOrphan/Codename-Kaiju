@@ -15,6 +15,7 @@ import {
   getAnitraktMovieByMalId, getAnitraktTvByMalId, getAnimeListByAnidbId,
   isDatabaseLoaded,
 } from './animeDatabase.js';
+import { named } from '../utils/appLog.js';
 
 /**
  * Parse an anime ID from a Stremio request ID string.
@@ -268,7 +269,7 @@ export function resolveAnimeId(parsed: ParsedAnimeId): ResolvedAnimeIds | null {
     episode,
   };
 
-  console.log(`🎌 Anime resolved: ${parsed.prefix}:${parsed.id}${parsed.episode !== undefined ? ':' + parsed.episode : ''} → ${supplementImdb || 'no IMDB'}${title ? ' (' + title + ')' : ''}${season !== undefined ? ' S' + String(season).padStart(2, '0') : ''}${episode !== undefined ? 'E' + String(episode).padStart(2, '0') : ''}`);
+  console.log(`🎌 Anime resolved: ${parsed.prefix}:${parsed.id}${parsed.episode !== undefined ? ':' + parsed.episode : ''} → ${supplementImdb || 'no IMDB'}${title ? ' (' + named(title) + ')' : ''}${season !== undefined ? ' S' + String(season).padStart(2, '0') : ''}${episode !== undefined ? 'E' + String(episode).padStart(2, '0') : ''}`);
 
   return result;
 }

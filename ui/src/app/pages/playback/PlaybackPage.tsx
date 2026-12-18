@@ -1,4 +1,4 @@
-// The Playback page: the Head start switch and the name lookup's switch, each worded by what it costs, saving at
+// The Playback page: the Ambush switch and the name lookup's switch, each worded by what it costs, saving at
 // once. The rail shows the Play entry as a player lists it.
 import { useEffect, useState } from 'react';
 import { Block, MainAndRail, PageHead } from '@/components/layout';
@@ -25,7 +25,7 @@ function HeadStart({ load, setPlayback }: { load: Load; setPlayback: (p: Playbac
   return (
     <div data-search-target="head-start" className="flex flex-col gap-2 px-4 py-3">
       <SavingSwitch
-        label="Head start"
+        label="Ambush"
         cost={`Start checking when a title is opened: about ${playback.downloads} indexer downloads each time`}
         checked={playback.headStart}
         save={async (on) => setPlayback(await saveHeadStart(on))}
@@ -41,7 +41,7 @@ function HeadStart({ load, setPlayback }: { load: Load; setPlayback: (p: Playbac
 }
 
 /** When odd Source names are looked up (the name lookup): before the list goes out (on, the default) or when a
- *  Source is about to play. Shown once the settings are in: the Head start's block says loading, signed out or failed. */
+ *  Source is about to play. Shown once the settings are in: the Ambush's block says loading, signed out or failed. */
 function NameLookup({ playback, setPlayback }: { playback: Playback; setPlayback: (p: Playback) => void }) {
   return (
     <div data-search-target="name-lookup" className="flex flex-col gap-2 px-4 py-3">
@@ -100,7 +100,7 @@ export function PlaybackPage() {
                 <Block title="Checking names" note="Saves at once">
                   <NameLookup playback={load.playback} setPlayback={(playback) => setLoad({ state: 'ready', playback })} />
                 </Block>
-                <Block title="Distributor tuning" note="Connection split, check thresholds, and timeouts">
+                <Block title="Yamata Reactor" note="Shares out your Usenet connections. Playing always comes first.">
                   <DistributorTuning />
                 </Block>
               </>

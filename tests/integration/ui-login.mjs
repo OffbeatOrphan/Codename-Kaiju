@@ -1,14 +1,15 @@
-// The login through a real browser: a sign-in is optional, changing the login keeps the viewer in, and a locked-out
+// The login through a real browser: the settings always need one, changing the login keeps the viewer in, and a locked-out
 // viewer gets back in from the sign-in page. The real Codename: Kaiju server serves the built UI with its fakes on
-// loopback (ui-world/world.mjs); headless Chromium is the viewer. Checked: setup's "No sign-in" opens every settings
-// page and API without a session while the addon routes still need their manifest key; Account turns sign-in on (a
-// login and its recovery key) and off (the current password confirms); "Forgot your login?" takes the recovery key, a
+// loopback (ui-world/world.mjs); headless Chromium is the viewer. Checked: a copy that an
+// older Version ran with no sign-in asks for a login on every page, keeps its settings and install link with it, and its
+// players go on meanwhile (over HTTP: login-needed.mjs); "Forgot your login?" takes the recovery key, a
 // Usenet provider's password or the one-time code Codename: Kaiju writes to config/reset-code.txt, says a wrong answer
-// in words (no limit on tries), and leaves the settings untouched.
+// in words, and leaves the settings untouched; after five wrong ones the page counts down the wait (over HTTP: sign-in.mjs).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import { chromium } from 'playwright';
+import { AxeBuilder } from '@axe-core/playwright';
 import { createUiWorld, UI_WORLD_BOUNDARIES } from './ui-world/world.mjs';
 
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
@@ -17,9 +18,12 @@ assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
 const report = { id: 'INT-UI-LOGIN-001', boundaries: UI_WORLD_BOUNDARIES, results: [] };
 
-// A fresh install, but holding a block provider that is switched off: its password still proves the owner.
+// A copy with no sign-in, as an older Version leaves it, holding a block provider that is switched off: its password still proves the owner.
 const BLOCK_PASSWORD = 'synthetic-block-provider-password';
-const FRESH = {
+const LINK = '11111111-1111-4111-8111-111111111111';
+const OLD_USERS = { jwtSecret: 'synthetic-jwt-secret', signIn: false, deviceProfiles: true, users: [{ id: 'synthetic-user', username: '', passwordHash: '',
+  createdAt: '2026-11-01T00:00:00.000Z', manifests: [{ id: LINK, name: 'King of the Kaiju', createdAt: '2026-11-01T00:00:00.000Z' }] }] };
+const OLD_CONFIG = {
   healthChecks: { providers: [{ id: 'block-1', name: 'Block', host: '127.0.0.1', port: 9, useTLS: false, username: 'synthetic-block',
     password: BLOCK_PASSWORD, enabled: false, type: 'backup' }] },
   indexers: [],
@@ -38,11 +42,13 @@ const check = async (id, fn) => {
 
 let world, browser;
 try {
-  world = await createUiWorld({ root, config: FRESH });
+  fs.mkdirSync(root + '/config', { recursive: true });
+  fs.writeFileSync(root + '/config/users.json', JSON.stringify(OLD_USERS));
+  world = await createUiWorld({ root, config: OLD_CONFIG });
   const { base } = world;
   browser = await chromium.launch();
-  const open = async (path, { width = 1440, token } = {}) => {
-    const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, reducedMotion: 'reduce' });
+  const open = async (path, { width = 1440, token, colorScheme } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, reducedMotion: 'reduce', colorScheme });
     if (token) await ctx.addInitScript((t) => { if (!sessionStorage.getItem('ck-test-seeded')) { localStorage.setItem('auth_token', t); sessionStorage.setItem('ck-test-seeded', '1'); } }, token);
     const page = await ctx.newPage();
     await page.goto(base + path);
@@ -54,33 +60,6 @@ try {
     const r = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     return { status: r.status, body: await r.json().catch(() => null) };
   };
-
-  await check('setup\'s "No sign-in" goes on to Connect with no login; every settings page and API then opens without a session, and the addon routes still need their key', async () => {
-    const { ctx, page } = await open('/setup/login');
-    await page.getByText('anyone on your network can then open these settings', { exact: false }).waitFor();
-    await page.getByRole('button', { name: 'No sign-in' }).click();
-    await page.locator('main h1').filter({ hasText: 'Connect' }).waitFor();
-    assert.equal(await page.evaluate(() => localStorage.getItem('auth_token')), null, 'no session was needed');
-    const state = await call('/api/setup/state');
-    assert.equal(state.status, 200, 'the setup state answers with no session');
-    assert.equal(state.body.passed.login, true, 'the login step counts as done');
-    assert.equal((await call('/api/config')).status, 200, 'the settings API answers with no session');
-    assert.equal((await call('/api/auth/status')).body.signIn, false);
-    for (const [path, title] of SETTINGS_PAGES) {
-      await page.goto(base + path);
-      await page.locator('main h1').filter({ hasText: title }).waitFor();
-      assert.equal(await page.getByRole('button', { name: 'Sign in' }).count(), 0, `${path} asks no sign-in`);
-    }
-    await page.goto(base + '/account');
-    await page.getByText('Sign-in is off', { exact: true }).waitFor();
-    await ctx.close();
-    // The addon routes are unchanged: the manifest answers at its key only.
-    const users = JSON.parse(fs.readFileSync(root + '/config/users.json', 'utf8'));
-    const key = users.users[0].manifests[0].id;
-    assert.equal((await fetch(`${base}/stremio/${key}/manifest.json`)).status, 200, 'the manifest at its key');
-    assert.equal((await fetch(`${base}/stremio/00000000-0000-4000-8000-000000000000/manifest.json`)).status, 404, 'a wrong key is still refused');
-  });
-
 
   const login = (username, password) => call('/api/auth/login', { method: 'POST', body: { username, password } });
   const settingsFile = () => fs.readFileSync(root + '/config/config.json', 'utf8');
@@ -96,22 +75,78 @@ try {
   };
   let me = { username: 'owner', password: 'synthetic-login-1' }, token, firstKey, key;
 
-  await check('Account turns sign-in on: a login with its recovery key shown once (Copy, Download), the page stays signed in, and the API then needs a session', async () => {
+  await check('a copy an older Version ran with no sign-in: every settings page asks for a login in plain words, for it alone, and players go on', async () => {
+    for (const [path] of [['/'], ...SETTINGS_PAGES, ['/setup/login'], ['/setup/connect']]) {
+      const { ctx, page } = await open(path);
+      await page.locator('main h1').filter({ hasText: 'Create a login' }).waitFor();
+      await page.getByText('this copy has none yet', { exact: false }).waitFor();
+      await page.getByText('Your players keep playing', { exact: false }).waitFor();
+      assert.deepEqual(await page.locator('main').getByRole('button').allTextContents(), ['Show', 'Show', 'Create login'], path);
+      assert.equal(await page.getByRole('region', { name: 'New Version' }).count(), 0);
+      await ctx.close();
+    }
+    assert.equal((await call('/api/config')).status, 401);
+    assert.equal((await fetch(`${base}/stremio/${LINK}/manifest.json`)).status, 200, 'the manifest at its key');
+    assert.equal((await fetch(`${base}/stremio/00000000-0000-4000-8000-000000000000/manifest.json`)).status, 404, 'a wrong key is still refused');
+  });
+
+  await check('the page that asks for a login holds at every width, light and dark: no sideways scrolling, no axe violations, every control reached by Tab', async () => {
+    for (const colorScheme of ['light', 'dark']) for (const width of [1440, 390]) {
+      const { ctx, page } = await open('/account', { width, colorScheme });
+      await page.getByRole('button', { name: 'Create login' }).click(); // its errors shown too
+      await page.getByText('Choose a username.', { exact: true }).waitFor();
+      await page.getByText('Use at least 10 characters.', { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `${width}`);
+      assert.deepEqual((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), [], `${width} ${colorScheme}`);
+      await page.getByLabel('Username').focus();
+      const reached = [];
+      for (let i = 0; i < 5; i++) {
+        await page.keyboard.press('Tab');
+        reached.push(await page.evaluate(() => document.activeElement.getAttribute('aria-label') ?? document.activeElement.labels?.[0]?.textContent ?? document.activeElement.textContent));
+      }
+      assert.deepEqual(reached.map((r) => r.replace(/At least.*$/, '').trim()), ['Password', 'Show password', 'Password again', 'Show password again', 'Create login']);
+      await ctx.close();
+    }
+  });
+
+  await check('a page open since before the update, still waiting for it to end, loads itself again and asks for the login', async () => {
+    const { ctx, page } = await open('/account');
+    // What an older Version said while it ran: no login needed, and an update under way.
+    await page.route('**/api/auth/status', (r) => r.fulfill({ json: { status: 'authenticated', manifests: [] } }));
+    await page.route('**/api/version', (r) => r.fulfill({ json: { newest: null, before: null, last: null, running: '0.0.1',
+      update: { phase: 'working', words: 'Updating: Codename: Kaiju will be back in about a minute.' } } }));
+    await page.reload();
+    await page.getByText('will be back in about a minute', { exact: false }).waitFor();
+    await page.unrouteAll();
+    await page.locator('main h1').filter({ hasText: 'Create a login' }).waitFor({ timeout: 15_000 });
+    await ctx.close();
+  });
+
+  await check('the login is made there, its recovery key shown once (Copy, Download), and the page asked for opens; the settings and install link are the same', async () => {
+    const settings = settingsFile();
     const { ctx, page } = await open('/account');
     await page.getByLabel('Username').fill(me.username);
     await page.getByLabel('Password', { exact: true }).fill(me.password);
+    await page.getByLabel('Password again', { exact: true }).fill('something-else');
+    await page.getByRole('button', { name: 'Create login' }).click();
+    await page.getByText("The two passwords don't match.").waitFor();
     await page.getByLabel('Password again', { exact: true }).fill(me.password);
-    await page.getByRole('button', { name: 'Turn sign-in on' }).click();
-    firstKey = await keptKey(page, 'I kept it');
+    await page.getByRole('button', { name: 'Create login' }).click();
+    firstKey = await keptKey(page, 'I kept it, open my settings');
     await page.getByText(`Signed in as ${me.username}`).waitFor();
+    assert.equal(await page.getByRole('button', { name: /sign-in/i }).count(), 0, 'nothing turns sign-in on or off');
     token = await page.evaluate(() => localStorage.getItem('auth_token'));
-    assert.ok(token, 'the page keeps its new session');
-    assert.equal((await call('/api/config')).status, 401, 'the API needs a session again');
+    assert.equal((await call('/api/config')).status, 401, 'the API needs the session');
     assert.equal((await call('/api/config', { token })).status, 200);
-    assert.equal((await call('/api/auth/status')).body.signIn, true);
+    const links = (await call('/api/profiles', { token })).body.map((p) => p.key);
+    assert.deepEqual(links, [LINK]);
+    assert.equal(settingsFile(), settings, 'config.json is untouched');
     await page.reload();
     await page.getByText(`Signed in as ${me.username}`).waitFor();
     await ctx.close();
+    const other = await open('/indexers');
+    await other.page.getByRole('button', { name: 'Sign in' }).waitFor();
+    await other.ctx.close();
   });
 
   await check('Account changes the username and the password in one form: the current password confirms, errors show by their field, the page stays signed in and a new recovery key replaces the old', async () => {
@@ -171,7 +206,7 @@ try {
     await ctx.close();
   });
 
-  await check('"Forgot your login?" with a Usenet provider\'s password (a block provider, switched off): a wrong one is said in words, the right one can turn sign-in off', async () => {
+  await check('"Forgot your login?" with a Usenet provider\'s password (a block provider, switched off): a wrong one is said in words, the right one sets a new login', async () => {
     const settings = settingsFile();
     const { ctx, page } = await open('/status');
     await page.getByRole('button', { name: 'Forgot your login?' }).click();
@@ -182,41 +217,21 @@ try {
     await box.getByText(/^That isn't the password of any Usenet provider Codename: Kaiju holds\.$/).waitFor();
     await box.getByLabel('Usenet provider password', { exact: true }).fill(BLOCK_PASSWORD);
     await box.getByRole('button', { name: 'Check' }).click();
-    await box.getByRole('radio', { name: 'Turn sign-in off' }).check();
-    await box.getByRole('button', { name: 'Turn sign-in off' }).click();
-    await box.waitFor({ state: 'detached' });
+    await box.getByLabel('New username').waitFor();
+    assert.equal(await box.getByRole('radio').count(), 0, 'a new login is the one way on');
+    me = { username: 'owner-by-provider', password: 'synthetic-login-5' };
+    await box.getByLabel('New username').fill(me.username);
+    await box.getByLabel('New password', { exact: true }).fill(me.password);
+    await box.getByLabel('New password again', { exact: true }).fill(me.password);
+    await box.getByRole('button', { name: 'Set login and sign in' }).click();
+    key = await keptKey(page, 'I kept it, sign me in');
     await page.locator('main').getByText('Connections').first().waitFor();
-    assert.equal((await call('/api/config')).status, 200, 'everything opens without a session');
-    assert.equal((await call('/api/auth/status')).body.signIn, false);
+    assert.equal((await login(me.username, me.password)).status, 200);
     assert.equal(settingsFile(), settings, 'config.json is untouched by the reset');
     await ctx.close();
   });
 
-  await check('Account turns sign-in off only with the current password, said in words when wrong', async () => {
-    // On again first (the API, as the page did above).
-    const on = await call('/api/account/sign-in', { method: 'POST', body: { on: true, username: me.username, password: me.password } });
-    assert.equal(on.status, 200);
-    key = on.body.recoveryKey;
-    const { ctx, page } = await open('/account', { token: on.body.token });
-    await page.getByText(`Signed in as ${me.username}`).waitFor();
-    await page.getByRole('button', { name: 'Turn sign-in off' }).click();
-    await page.getByText('anyone on your network can open these settings', { exact: false }).first().waitFor();
-    const confirm = page.locator('[data-search-target="sign-in"]');
-    await confirm.getByLabel('Current password', { exact: true }).fill('not-the-password');
-    await confirm.getByRole('button', { name: 'Turn sign-in off' }).click();
-    await confirm.getByText('The current password is wrong.').waitFor();
-    assert.equal((await call('/api/config')).status, 401, 'still on');
-    await confirm.getByLabel('Current password', { exact: true }).fill(me.password);
-    await confirm.getByRole('button', { name: 'Turn sign-in off' }).click();
-    await page.getByText('Sign-in is off', { exact: true }).waitFor();
-    assert.equal((await call('/api/config')).status, 200, 'off: the API opens without a session');
-    await ctx.close();
-    const again = await call('/api/account/sign-in', { method: 'POST', body: { on: true, username: me.username, password: me.password } });
-    assert.equal(again.status, 200);
-    key = again.body.recoveryKey;
-  });
-
-  await check('"Lost both?" writes a one-time code to config/reset-code.txt and the log; a wrong code is said in words; the right one sets a new login once; the settings are untouched', async () => {
+  await check('"Lost both?" writes a one-time code to config/reset-code.txt, not to the log; a wrong code is said in words; the right one sets a new login once; the settings are untouched', async () => {
     const settings = settingsFile();
     const { ctx, page } = await open('/indexers');
     await page.getByRole('button', { name: 'Forgot your login?' }).click();
@@ -225,7 +240,7 @@ try {
     await box.getByText('Codename: Kaiju wrote a one-time code', { exact: false }).waitFor();
     const file = fs.readFileSync(root + '/config/reset-code.txt', 'utf8');
     const code = file.match(/reset code: ([A-Z0-9]{4}-[A-Z0-9]{4})/)[1];
-    assert.match(world.log(), new RegExp(`Login reset code: ${code}`), 'the code is in the log too');
+    assert.ok(!world.log().includes(code), 'the code is in its file alone');
     await box.getByLabel('Code from config/reset-code.txt').fill('AAAA-AAAA');
     await box.getByRole('button', { name: 'Check' }).click();
     await box.getByText(/^That isn't the code in config\/reset-code\.txt\.$/).waitFor();
@@ -240,35 +255,46 @@ try {
     me = { username: 'owner-coded', password: 'synthetic-login-4' };
     assert.equal((await login(me.username, me.password)).status, 200);
     assert.ok(!fs.existsSync(root + '/config/reset-code.txt'), 'the used code is gone');
-    const reused = await call('/api/auth/recovery', { method: 'POST', body: { proof: { kind: 'code', value: code }, signInOff: true } });
+    const reused = await call('/api/auth/recovery', { method: 'POST', body: { proof: { kind: 'code', value: code }, login: me } });
     assert.equal(reused.status, 403, 'a code works once');
     assert.match(reused.body.error, /No code is waiting/);
     assert.equal(settingsFile(), settings, 'config.json is untouched by the reset');
     await ctx.close();
   });
 
-  await check('wrong answers have no limit: after a 6th wrong code the right one works, after a 6th wrong key the right key works; each wrong one is said in words', async () => {
-    const recover = (proof) => call('/api/auth/recovery', { method: 'POST', body: { proof } });
-    assert.equal((await call('/api/auth/recovery/code', { method: 'POST' })).status, 200);
-    const code = fs.readFileSync(root + '/config/reset-code.txt', 'utf8').match(/reset code: (\S+)/)[1];
-    let r;
-    for (let i = 0; i < 6; i++) r = await recover({ kind: 'code', value: 'WRONG-CODE' });
-    assert.equal(r.status, 403);
-    assert.equal(r.body.error, "That isn't the code in config/reset-code.txt.", 'said in words, with no tries counted');
-    r = await recover({ kind: 'code', value: code });
-    assert.equal(r.status, 200, 'the right code still works');
-    assert.equal(r.body.ok, true);
-    for (let i = 0; i < 6; i++) r = await recover({ kind: 'recovery-key', value: 'WRONG-KEY' });
-    assert.equal(r.status, 403);
-    assert.equal(r.body.error, "That isn't the recovery key.");
-    r = await recover({ kind: 'recovery-key', value: key });
-    assert.equal(r.status, 200, 'the right key still works');
-    assert.equal(r.body.ok, true);
-    for (let i = 0; i < 6; i++) r = await recover({ kind: 'provider-password', value: 'not-a-provider-password' });
-    assert.equal(r.body.error, "That isn't the password of any Usenet provider Codename: Kaiju holds.");
-    r = await recover({ kind: 'provider-password', value: BLOCK_PASSWORD });
-    assert.equal(r.status, 200, 'the right password still works');
-    assert.equal(r.body.ok, true);
+  await check('after five wrong tries the sign-in and "Forgot your login?" say how many seconds are left and count them down; nobody is locked out', async () => {
+    const { ctx, page } = await open('/account');
+    const signIn = async (password) => {
+      const answered = page.waitForResponse('**/api/auth/login');
+      await page.getByLabel('Username').fill(me.username);
+      await page.getByLabel('Password', { exact: true }).fill(password);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      return (await answered).status();
+    };
+    for (let i = 0; i < 4; i++) assert.equal(await signIn('wrong'), 401);
+    await page.getByText('Wrong username or password. Check both and try again.', { exact: true }).waitFor();
+    for (const wait of [1, 2]) {
+      assert.equal(await signIn('wrong'), 401);
+      await page.getByText(`Check both. Try again in ${wait} second`, { exact: false }).waitFor();
+      await page.getByText('You can try again now.', { exact: false }).first().waitFor();
+    }
+    assert.equal(await signIn('wrong'), 401);
+    const shown = page.getByRole('status').filter({ hasText: 'Try again in' });
+    for (const left of [4, 3]) await shown.locator('[aria-hidden]').filter({ hasText: `Try again in ${left} seconds.` }).waitFor();
+    assert.equal(await shown.locator('.sr-only').textContent(), 'Try again in 4 seconds.', 'read out once, not each second');
+    assert.equal(await signIn(me.password), 429, 'the right password waits too');
+    await page.getByText(/^Too many wrong tries\. Try again in/).waitFor();
+    assert.deepEqual((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), []);
+    await page.getByRole('button', { name: 'Forgot your login?' }).click();
+    const box = page.getByRole('dialog', { name: 'Forgot your login?' });
+    await box.getByLabel('Recovery key', { exact: true }).fill(key);
+    await box.getByRole('button', { name: 'Check' }).click();
+    await box.getByText(/^Too many wrong tries\. Try again in/).waitFor();
+    await box.getByText('You can try again now.', { exact: false }).first().waitFor();
+    await box.getByRole('button', { name: 'Check' }).click();
+    await box.getByLabel('New username').waitFor();
+    await ctx.close();
+    assert.equal((await login(me.username, me.password)).status, 200);
   });
 
   report.status = report.results.every((r) => r.status === 'pass') ? 'pass' : 'fail';

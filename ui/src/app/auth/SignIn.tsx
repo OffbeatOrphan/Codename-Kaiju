@@ -9,6 +9,7 @@ import { Button, FormFooter, TextField, type SaveResult } from '@/components/for
 import { api } from '@/lib/api';
 import { useAuth } from './auth';
 import { ForgotLogin } from './Forgot';
+import { wrongTry } from './Wait';
 
 const schema = z.object({
   username: z.string().trim().min(1, 'Enter your username.'),
@@ -29,14 +30,14 @@ export function SignInForm() {
   });
   const submit = handleSubmit(async (v) => {
     setResult({ phase: 'busy' });
-    const r = await api<{ token?: string; error?: string; message?: string }>('/api/auth/login', { method: 'POST', body: v });
-    if (r.status === 200 && r.body.token) return signedIn(r.body.token);
+    const r = await api<{ token?: string; shortPassword?: boolean; wait?: number; error?: string; message?: string }>('/api/auth/login', { method: 'POST', body: v });
+    if (r.status === 200 && r.body.token) return signedIn(r.body.token, r.body.shortPassword);
     setResult({
       phase: 'done',
       ok: false,
       text:
-        r.status === 401
-          ? 'Wrong username or password. Check both and try again.'
+        r.status === 401 || r.status === 429
+          ? wrongTry(r, r.body.wait ? 'Wrong username or password. Check both.' : 'Wrong username or password. Check both and try again.')
           : (r.body.message ?? r.body.error ?? `Codename: Kaiju answered ${r.status}.`),
     });
   });

@@ -1,0 +1,45 @@
+name: Package flaws
+# Known flaws in the packages the app ships with and is built with, and in the Go program and its standard library.
+# On every pull request, and once a day, as a flaw can be found in a package that did not change.
+# Fails on a new high or critical one (scripts/package-flaws.mjs; reasons in scripts/unreachable-flaws.json). Go's list
+# gives no severity: any flaw in code the Go program can call fails.
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '43 14 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-flaws-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  flaws:
+    name: Package flaws
+    if: github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: The app's and the settings app's packages
+        run: node scripts/package-flaws.mjs
+      # The newest Go of go.mod's version, as the image's build takes
+      - uses: actions/setup-go@v5
+        if: always()
+        with:
+          go-version-file: distributor/go.mod
+          check-latest: true
+          cache: false
+      - name: The Go program
+        if: always()
+        working-directory: distributor
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

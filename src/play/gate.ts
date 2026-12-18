@@ -8,7 +8,7 @@
  * most after ready. A copy let go is refused, its AltMount job cancelled and deleted, then forgotten, in that order.
  *
  * The Distributor knows a piece by one copy only, and AltMount joins two uploads of one name. So showings that have the
- * same pieces at once (a Head start and a click, two episodes of one RAR pack) share one registration, which is let go
+ * same pieces at once (a Ambush and a click, two episodes of one RAR pack) share one registration, which is let go
  * with the last of them; and an upload is not begun anew until AltMount gave up the one let go before it.
  *
  * A copy that is ready stays registered, the last MAX_READY of them, and plays again at once with no new check. One no

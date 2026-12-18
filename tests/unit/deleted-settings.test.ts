@@ -9,7 +9,7 @@ import { CAPS_VERSION, migrateLegacyCaps } from '../../src/config/capsMigration.
 
 const provider = { id: 'p1', name: 'News', host: 'news.example', port: 563, useTLS: true, username: 'u', password: 'p', enabled: true, type: 'pool' };
 
-test('the deleted settings are dropped; providers, the connection cap, TLS and the Head start choice stay', () => {
+test('the deleted settings are dropped; providers, the connection cap, TLS and the Ambush choice stay', () => {
   const c: Record<string, unknown> = {
     healthChecks: {
       enabled: true, mode: 'full', archiveInspection: false, sampleCount: 7, nzbsToInspect: 6,
@@ -126,11 +126,11 @@ test('the delivery, buffer, User-Agent, search cache and Source memory settings 
   assert.deepEqual(c, { altmountUrl: 'http://altmount.example' });
 });
 
-// The old Regeneration settings: the Play entry, the Head start and walking on are just how Codename: Kaiju plays.
+// The old Regeneration settings: the Play entry, the Ambush and walking on are just how Codename: Kaiju plays.
 // Its main switch, "when a clicked entry fails", the preference mode and both sets of wait times, the sources checked
 // at once, the articles to sample and the archive switch go, and so does the AltMount prepare cap (env only now).
-// The Head start's own choice and the per-indexer opt-out stay.
-test('the old Regeneration settings and the AltMount prepare cap are dropped; the Head start choice stays', () => {
+// The Ambush's own choice and the per-indexer opt-out stay.
+test('the old Regeneration settings and the AltMount prepare cap are dropped; the Ambush choice stays', () => {
   const c: Record<string, unknown> = {
     altmountUrl: 'http://altmount.example', altmountPrepareTimeout: 120,
     play: {

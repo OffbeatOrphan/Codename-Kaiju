@@ -193,7 +193,7 @@ try {
         await line(o.page).waitFor();
         const m = await o.page.evaluate(() => ({
           over: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-          xs: ['section[aria-label="New Version"]', '[role=search]', 'main'].map((s) => document.querySelector(s).getBoundingClientRect().x),
+          xs: ['section[aria-label="New version"]', '[role=search]', 'main'].map((s) => document.querySelector(s).getBoundingClientRect().x),
         }));
         assert.equal(m.over, false, `${path} ${width}: scrolls sideways`);
         assert.equal(new Set(m.xs).size, 1, `${path} ${width}: left edges ${m.xs}`);

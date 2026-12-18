@@ -3,7 +3,7 @@
  * answers are merged so each Source is listed once.
  *
  * - **By ID**: with every ID the indexer's caps list for the kind of title (a film: IMDb, TMDB, TVDB; a show: IMDb,
- *   TMDB (the show's id, with the season and episode), TVDB, TVmaze), one query per ID. Codename: Kaiju fetches a Newznab indexer's caps itself when it has none saved and
+ *   TMDB (the show's id, with the season and episode), TVDB), one query per ID. Codename: Kaiju fetches a Newznab indexer's caps itself when it has none saved and
  *   keeps them (`indexerCaps.ts`); an indexer whose caps are still unknown (the fetch failed) is asked by IMDb,
  *   the ID every Newznab indexer has answered by default; one whose caps list no ID for the kind is asked by name only (caps marked
  *   read, `src/config/capsMigration.ts`: an empty list saved before then meant unknown, so it is still asked by IMDb).
@@ -21,7 +21,7 @@ import type { ReleaseSource } from '../play/types.js';
 import { originsOf, type OtherNames } from '../anime/otherNames.js';
 
 /** A way of asking an indexer: by one of its IDs, or by name (`text`, the searchers' own word for it). */
-export type SearchWay = 'imdb' | 'tmdb' | 'tvdb' | 'tvmaze' | 'text';
+export type SearchWay = 'imdb' | 'tmdb' | 'tvdb' | 'text';
 /** Where a name the search asks by came from: the title's main name, or the place that gave the other name
  *  (`kitsu`: the Kitsu title of the offline anime lists, when the stylized-title rule searched by another;
  *  `tmdb-original`, `tmdb-alternative`: a foreign title's original and alternative titles on TMDB). */
@@ -116,7 +116,7 @@ const idFirst = (ways: FoundBy[]): FoundBy[] => [...ways.filter(isIdWay), ...way
 
 const ID_PARAMS: Record<'movie' | 'tv', [string, SearchWay][]> = {
   movie: [['imdbid', 'imdb'], ['tmdbid', 'tmdb'], ['tvdbid', 'tvdb']],
-  tv: [['imdbid', 'imdb'], ['tmdbid', 'tmdb'], ['tvdbid', 'tvdb'], ['tvmazeid', 'tvmaze']],
+  tv: [['imdbid', 'imdb'], ['tmdbid', 'tmdb'], ['tvdbid', 'tvdb']],
 };
 
 /** The ID ways an indexer is asked for a kind of title, from its caps: IMDb when its caps are unknown (never fetched);
@@ -212,7 +212,7 @@ export function mergeReleases<T extends { title?: string; size?: number; indexer
 // --------------------------------------------------------------------------- the dev switch's search lines
 
 /** One indexer as a search asked it: its name, the IDs it was asked by (none when it was asked by name only), and
- *  `byName` false when it was asked by no name (a title with no Latin name). */
+ *  `byName` false when it was asked by no name at all (a title with no Latin name, or none in time and none held). */
 export interface AskedIndexer { source: string; ids: SearchWay[]; byName?: false }
 
 type Marked = { title: string; size?: number; flow: 'sure' | 'maybe'; flowWhy: string; proof?: string; indexerName?: string; foundBy?: FoundBy[] };

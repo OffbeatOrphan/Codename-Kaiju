@@ -8,15 +8,19 @@
 // also answers those as captured: search by IMDb id, a show's or film's extended record and translations, a show's
 // episodes pages; a show a scenario adds under the same IMDb id comes first. A request the captures do not hold for a
 // captured show or film answers 500 naming it: capture it.
-// Contract: { url, key, addShow(imdbId, name, episodes[{ season, episode, aired, absolute? }], native?, aliases?), addTranslation(imdbId, language, name), addNamesake(name, year)
+// Contract: { url, key, addShow(imdbId, name, episodes[{ season, episode, aired, absolute? }], native?, aliases?), addShowById(id, name, episodes)
+// (a show found only by its TVDB ID), addTranslation(imdbId, language, name), addNamesake(name, year)
 // (TVDB's search by name finds another show of that name), holdSearch(ms) (its search by name answers that late; 0 at
-// once), hide(imdbId) (TVDB finds no show
-// under it, captured or added, until the returned undo), asked[], searched[] (each search by name's query), logins[] (each login's body) }. TVDB_SUBSCRIBER is a subscriber key that logs in only with its PIN.
+// once), holdTranslation(ms) (an added show's English name likewise), hide(imdbId) (TVDB finds no show
+// under it, captured or added, until the returned undo), asked[], searched[] (each search by name's query), logins[] (each login's body),
+// tokens[] (the token each accepted call came with; a key has a token of its own, TVDB_TOKENS) }. TVDB_SUBSCRIBER is a
+// subscriber key that logs in only with its PIN.
 
-const TOKEN = 'synthetic-tvdb-token';
 export const TVDB_KEY = 'synthetic-tvdb-key';
 /** A subscriber ("user-supported") key: TVDB logs it in only with its PIN. */
 export const TVDB_SUBSCRIBER = { key: 'synthetic-tvdb-subscriber-key', pin: '4242' };
+/** The token each key logs in to. */
+export const TVDB_TOKENS = { [TVDB_KEY]: 'synthetic-tvdb-token', [TVDB_SUBSCRIBER.key]: 'synthetic-tvdb-subscriber-token' };
 const PAGE_SIZE = 500;
 
 /** A series record as real TVDB writes it (search and episodes replies), synthetic values. */
@@ -63,8 +67,10 @@ export async function createFakeTvdb(listen, captures = {}) {
   const asked = [];
   const searched = []; // each search by name's query, as asked
   const logins = []; // each login's body, as sent
+  const tokens = []; // the token of each call after a login, as accepted
   let nextId = 900001;
   let searchHoldMs = 0; // holdSearch
+  let translationHoldMs = 0; // holdTranslation
   const url = await listen(async (req, res) => {
     // Codename: Kaiju can go away mid-request (a suite stops it with SIGKILL): an unanswered read must not end the suite.
     const chunks = [];
@@ -78,9 +84,11 @@ export async function createFakeTvdb(listen, captures = {}) {
       try { body = JSON.parse(Buffer.concat(chunks).toString()); apikey = body.apikey; } catch { /* no body */ }
       logins.push(body);
       const subscriber = apikey === TVDB_SUBSCRIBER.key && body.pin === TVDB_SUBSCRIBER.pin;
-      return apikey === TVDB_KEY || subscriber ? json(200, { status: 'success', data: { token: TOKEN } }) : refuse(401, 'InvalidAPIKey: apikey invalid');
+      return apikey === TVDB_KEY || subscriber ? json(200, { status: 'success', data: { token: TVDB_TOKENS[apikey] } }) : refuse(401, 'InvalidAPIKey: apikey invalid');
     }
-    if (req.headers.authorization !== `Bearer ${TOKEN}`) return json(401, { message: 'Unauthorized' });
+    const token = Object.values(TVDB_TOKENS).find(t => req.headers.authorization === `Bearer ${t}`);
+    if (!token) return json(401, { message: 'Unauthorized' });
+    tokens.push(token);
     // A show a scenario adds comes before the captures (its search by IMDb id, its episodes).
     const added = /^\/v4\/search\/remoteid\/([^/]+)$/.exec(path);
     if (added && hidden.has(decodeURIComponent(added[1]))) return json(200, { status: 'success', data: [] });
@@ -113,6 +121,7 @@ export async function createFakeTvdb(listen, captures = {}) {
     // An added show in another language: its English name, as TVDB translates it.
     const english = /^\/v4\/series\/(\d+)\/translations\/eng$/.exec(path);
     if (english && byId.get(Number(english[1]))?.native) {
+      if (translationHoldMs > 0) await new Promise(r => setTimeout(r, translationHoldMs));
       return json(200, { status: 'success', data: { name: byId.get(Number(english[1])).name, overview: null, language: 'eng', aliases: [] } });
     }
     const eps = /^\/v4\/series\/(\d+)\/episodes\/default$/.exec(path);
@@ -133,6 +142,7 @@ export async function createFakeTvdb(listen, captures = {}) {
     asked,
     searched,
     logins,
+    tokens,
     /** A show TVDB knows under this IMDB id, with its episodes ({ season, episode, aired: 'YYYY-MM-DD' }). */
     hide(imdbId) {
       hidden.add(imdbId);
@@ -146,6 +156,8 @@ export async function createFakeTvdb(listen, captures = {}) {
       shows.set(imdbId, show);
       byId.set(show.id, show);
     },
+    /** A show TVDB knows under its own ID `id`, with its episodes, and under no IMDb ID (an anime of the offline lists). */
+    addShowById(id, name, episodes) { byId.set(id, { id, name, episodes }); },
     /** Another show of this name from `year`, which TVDB's search by name finds beside an added one (a remake's
      *  namesake). An added show is from 2026. */
     addNamesake(name, year) { namesakes.push({ id: nextId++, name, year }); },
@@ -158,5 +170,7 @@ export async function createFakeTvdb(listen, captures = {}) {
     },
     /** TVDB's search by name (remake detection) answers `ms` late from now on; 0, at once. */
     holdSearch(ms) { searchHoldMs = ms; },
+    /** An added show's English name answers `ms` late from now on; 0, at once. */
+    holdTranslation(ms) { translationHoldMs = ms; },
   };
 }

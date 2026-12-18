@@ -1,6 +1,6 @@
 // An anime title's TMDB ids from the offline anime databases: a film's id (Fribb, Anitrakt's film entry, Anime-Lists
 // `tmdbid`) is kept apart from the show's TV id (Anime-Lists `tmdbtv`, Anitrakt's TV entry), since an episode is asked
-// by TMDB only with the TV id (searchOrchestrator's seededIds). The databases' downloads are faked; nothing is written.
+// by TMDB only with the TV id (searchOrchestrator's idsOfTitle). The databases' downloads are faked; nothing is written.
 // Run: npm run test:unit
 import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';

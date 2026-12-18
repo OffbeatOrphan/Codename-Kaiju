@@ -1,5 +1,5 @@
 // Package server serves NNTP doors for downstream clients (AltMount with its
-// guards, and Codename: Kaiju as a plain pass-through) backed by one shared upstream pool.
+// guards, and Codename: Kaiju as a pass-through that shares first pieces) backed by one shared upstream pool.
 package server
 
 import (
@@ -46,8 +46,8 @@ type Door struct {
 	Name   string // "altmount" | "kaiju"
 	Listen string // host:port
 	Side   nntp.Side
-	Guards bool             // true for altmount: all guards on; false for kaiju: plain pass-through at nntp.Check
-	Copies *copies.Registry // this backend's copies
+	Guards bool             // true for altmount: all guards on; false for kaiju: a pass-through at nntp.Check
+	Copies *copies.Registry // this backend's copies; for kaiju, those whose first pieces it shares (Registry.Body)
 }
 
 // Server owns open NNTP doors, live configuration, and per-door state.

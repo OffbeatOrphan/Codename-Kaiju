@@ -13,7 +13,7 @@ import { config } from '../config/index.js';
 import { parseQuality, parseCodec, parseSource, parseVisualTag, parseAudioTag, parseReleaseGroup, parseCleanTitle, parseYear, parseEdition, parseLanguage, resolutionToDisplay, formatBytes, formatAge, formatBitrate, parseDurationAttr, buildStreamFilename } from '../parsers/metadataParsers.js';
 import type { Stream } from '../types.js';
 import { requestContext } from '../requestContext.js';
-import { createRegenerationGroup, regenerationGroupCount, isPlayEntryActive, type RegenerationCandidate } from '../play/index.js';
+import { createRegenerationGroup, linkRefsOf, regenerationGroupCount, isPlayEntryActive, type RegenerationCandidate } from '../play/index.js';
 import { releaseSourcesOf } from './kaijuSearch.js';
 import { timeStepSync } from '../utils/stepTiming.js';
 import { encodeTileEnvelope, toContentType } from '../play/redirectHelpers.js';
@@ -47,8 +47,8 @@ function getPathPrefix(): string {
 
 export interface StreamBuildContext {
   allResults: any[];
-  /** What a play of this list is for: stored on the Regeneration group, and its episode packed into a season
-   *  pack's tile envelope for when the group is gone. */
+  /** What a play of this list is for: stored on the Regeneration group, and its episode packed into each
+   *  entry's tile envelope for when the group is gone. */
   play: PlayContext;
   now: number;
   runtime?: number;
@@ -108,8 +108,9 @@ export function buildStreams(ctx: StreamBuildContext): StreamBuildOutput {
   }
 
   const streams: Stream[] = [];
+  const refs = linkRefsOf(allResults.map(r => ({ nzbUrl: r.link, title: r.title, indexerName: r.indexerName, searchExitIp: r.searchExitIp })));
 
-  for (const result of allResults) {
+  for (const [at, result] of allResults.entries()) {
     const resolution = parseQuality(result.title);
     const resolutionDisplay = resolutionToDisplay(resolution);
     const quality = parseSource(result.title);
@@ -164,23 +165,18 @@ export function buildStreams(ctx: StreamBuildContext): StreamBuildOutput {
     // Single-param tile URL. Infuse and other iOS external-player handoff
     // chains truncate everything after the first `&` in the URL they
     // receive, so all tile state is packed into one base64url-JSON envelope
-    // under `t`. The handler reads `fbg`+`idx` to look up the candidate in
-    // the in-memory Regeneration group; `url`/`title`/`indexer` ride along as
-    // a single-shot stand-in for when the group has been evicted.
-    const candidateIdx = regenerationCandidates
-      ? regenerationCandidates.findIndex(c => c.nzbUrl === result.link && c.title === result.title)
-      : -1;
+    // under `t`. `ref` names the Source Codename: Kaiju keeps (streamLinks.ts):
+    // the link never holds its address. `fbg` is the list's Regeneration
+    // group; the Source plays without it once the group is gone. `title` only
+    // says which release the link is of: no play reads it.
     const base = `${getBaseUrl()}${getPathPrefix()}/${streamManifestKey}/play/stream/${encodeURIComponent(streamFilename || result.title || 'stream')}`;
     const tileT = encodeTileEnvelope({
       ...(regenerationGroupId ? { fbg: regenerationGroupId } : {}),
-      ...(candidateIdx >= 0 ? { idx: candidateIdx } : {}),
       ...(sessionKey ? { sk: sessionKey } : {}),
-      ...(result.isSeasonPack ? episodeForTile(play) : {}),
+      ...episodeForTile(play, result.isSeasonPack),
       ty,
-      url: result.link,
+      ref: refs[at],
       title: result.title,
-      indexer: result.indexerName || '',
-      ...(result.searchExitIp ? { ip: result.searchExitIp } : {}),
     });
     streams.push({
       name: streamName,

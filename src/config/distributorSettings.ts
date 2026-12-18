@@ -55,9 +55,9 @@ const LABELS: Record<keyof EffectiveDistributorSettings, string> = {
   piece_inflight: 'Body requests per connection',
   stat_inflight: 'Stat requests per connection',
   send_threshold: 'Send threshold (pieces)',
-  gate_threshold: 'Gate threshold (pieces)',
+  gate_threshold: 'Pieces to check before letting it out',
   slow_copy_sec: 'Slow copy timeout (seconds)',
-  gate_wait_sec: 'Gate wait timeout (seconds)',
+  gate_wait_sec: 'Longest time to hold a release (seconds)',
   retry_late_sec: 'Late check retry (seconds)',
   silent_provider_sec: 'Silent provider timeout (seconds)',
   quiet_zone_ms: 'Quiet zone (ms)',
@@ -104,13 +104,13 @@ export function parseDistributorSettings(input: unknown): {
   overrides: DistributorSettings;
 } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new Error('Distributor settings must be a JSON object.');
+    throw new Error('The Yamata Reactor\'s settings must be a JSON object.');
   }
 
   const raw = input as Record<string, unknown>;
   for (const key of Object.keys(raw)) {
     if (!ALLOWED_KEYS.has(key)) {
-      throw new Error(`Unknown Distributor setting: ${key}.`);
+      throw new Error(`Unknown Yamata Reactor setting: ${key}.`);
     }
   }
 

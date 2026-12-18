@@ -43,7 +43,7 @@ const TAKING_MS = 30_000;
 
 const FINAL = ['updated', 'went back', 'nothing changed'];
 const STATES = ['updating', 'going back', ...FINAL];
-const NO_ANSWER = 'The Kaiju Version Helper on the computer did not answer.';
+const NO_ANSWER = 'The updater on the computer did not answer.';
 
 interface Result {
   state: string;
@@ -167,7 +167,7 @@ export class Updating {
         note: 'Without an answer, the update starts by itself once no video has played for 2 minutes, up to an hour after your click.' };
       const mine = r && this.answers(r, c) ? r : null;
       if (byHand(c) || mine?.state === 'going back') return this.working(c, goingBack(c));
-      if (c.untaken) return this.working(c, `The Kaiju Version Helper did not answer, so Codename: Kaiju fetched a fresh one. Updating to ${c.to}: this can take a few minutes.`);
+      if (c.untaken) return this.working(c, `The updater did not answer, so Codename: Kaiju fetched a fresh one. Updating to ${c.to}: this can take a few minutes.`);
       if (c.again || this.fetching) return this.working(c, `The first try didn't work. Updating to ${c.to} once more: this can take a few minutes.`);
       return this.working(c);
     }

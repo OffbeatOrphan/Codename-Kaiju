@@ -11,6 +11,7 @@ import http from 'node:http';
 import { createFakeAltmount } from './parity/fake-altmount.mjs';
 import { API_KEY } from './parity/fake-altmount.mjs';
 import { assertBytes } from './parity/bytes.mjs';
+import { linkContents } from './parity/links.mjs';
 import { useFakeNews } from './parity/fake-nntp.mjs';
 import crypto from 'node:crypto';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
@@ -44,7 +45,7 @@ try {
   const kaiju = await listen(app);
   const mediaFor = tag => Buffer.from(`Codename: Kaiju delivery bytes for ${tag}: 0123456789abcdefghijklmnopqrstuvwxyz`);
   const downloadKey = crypto.createHash('sha256').update(API_KEY).digest('hex');
-  const tileUrl = (nzb, title) => `${kaiju}/stremio/synthetic-manifest/play/stream/movie.mkv?t=` + Buffer.from(JSON.stringify({ url: nzb, title, indexer: 'Delivery', ty: 'movie' })).toString('base64url');
+  const tileUrl = (nzb, title) => `${kaiju}/stremio/synthetic-manifest/play/stream/movie.mkv?t=` + linkContents({ nzbUrl: nzb, title, indexerName: 'Delivery' }, { ty: 'movie' });
   const leaks = text => text.includes(API_KEY) || text.includes(downloadKey) || /download_key/i.test(text);
   const headerText = h => [...h.entries()].map(([k, v]) => `${k}: ${v}`).join('\n');
   const results = [];

@@ -12,6 +12,7 @@ import { foldResultsSettings, validateResultsSettings } from './resultsSettings.
 import { foldEntryStyle, validateEntryStyle, type EntryStyle } from './entryStyle.js';
 
 function applySettings(settings: {
+  detailedLog?: boolean;
   altmountUrl?: string;
   altmountApiKey?: string;
   altmountCategory?: string;
@@ -47,6 +48,7 @@ function applySettings(settings: {
   if (settings.streamDisplayConfig === undefined) delete display.streamDisplayConfig;
   foldEntryStyle(display);
   if (display.entryStyle !== undefined) validateEntryStyle(display.entryStyle);
+  if (settings.detailedLog !== undefined) configData.detailedLog = settings.detailedLog;
   if (settings.altmountUrl !== undefined) {
     configData.altmountUrl = settings.altmountUrl;
   }
@@ -85,18 +87,13 @@ function applySettings(settings: {
     import('../play/playEntry.js').then(m => m.cancelAllPlayEntryWalks?.()).catch(() => {});
   }
   if (settings.searchConfig !== undefined) {
-    // Clear the cached TVDB bearer token if the API key changed. The token is
-    // cached for 23h and tied to the key it was issued with; without this, a
-    // key swap keeps using the stale token until the cache expires (or until
-    // the next 401 response triggers findOnTvdb's existing retry path).
-    // Cached series episode data is keyed by tvdbId and doesn't need
-    // invalidation: the same series returns the same episodes regardless of
-    // which key fetched them.
-    const prevTvdbKey = configData.searchConfig?.tvdbApiKey;
-    const nextTvdbKey = settings.searchConfig.tvdbApiKey;
-    if (prevTvdbKey !== nextTvdbKey) {
-      console.log('🔗 TVDB API key changed, clearing cached token');
-      import('../idResolver.js').then(m => m.clearTvdbToken?.()).catch(() => {});
+    // A changed TVDB key or PIN: the kept token belongs to the old one, so it is dropped and a new one fetched at once
+    // (after this save, by the new settings). Cached series episode data is keyed by tvdbId and stays: the same series
+    // returns the same episodes whichever key fetched them.
+    const saved = configData.searchConfig, next = settings.searchConfig;
+    if ((saved?.tvdbApiKey ?? '') !== (next.tvdbApiKey ?? '') || (saved?.tvdbPin ?? '') !== (next.tvdbPin ?? '')) {
+      console.log('🔗 TVDB key or PIN changed, dropping the old token');
+      import('../idResolver.js').then(m => m.clearTvdbToken()).catch(() => {});
     }
     // The search switches an old page still sends are dropped below (dropDeletedSettings).
     configData.searchConfig = settings.searchConfig;

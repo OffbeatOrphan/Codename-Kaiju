@@ -10,7 +10,7 @@
  */
 
 import type { Config, SearchConfig, HealthCheckConfig, PlayConfig, FilterConfig } from '../types.js';
-import { PREFER_DEFAULT } from './resultsSettings.js';
+import { defaultResultsSettings } from './resultsSettings.js';
 import { DEFAULT_ENTRY_STYLE, type EntryStyle } from './entryStyle.js';
 import { DEFAULT_INDEXER_TIMEOUT_SECONDS, DEFAULT_ALTMOUNT_CATEGORY } from '../types.js';
 import { configData } from './schema.js';
@@ -58,6 +58,9 @@ export const config: Config = {
   get devDiagnostics() {
     return configData.devDiagnostics === true;
   },
+  get detailedLog() {
+    return configData.detailedLog === true;
+  },
   get indexers() {
     return configData.indexers;
   },
@@ -88,7 +91,7 @@ export const config: Config = {
     return configData.searchConfig || {};
   },
   get filters(): FilterConfig {
-    return configData.filters || { sortOrder: PREFER_DEFAULT, enabledPriorities: { resolution: {} } };
+    return configData.filters || defaultResultsSettings();
   },
   get healthChecks(): HealthCheckConfig {
     const hc = configData.healthChecks;

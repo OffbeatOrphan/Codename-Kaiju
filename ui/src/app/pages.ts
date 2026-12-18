@@ -18,7 +18,7 @@ export const pages: Page[] = [
   { id: 'results', path: '/results', title: 'Results', summary: 'Which releases your player lists, and in what order.' },
   { id: 'playback', path: '/playback', title: 'Playback', summary: 'How Codename: Kaiju starts a play.' },
   { id: 'install', path: '/install', title: 'Install', summary: 'Add Codename: Kaiju to your player.' },
-  { id: 'account', path: '/account', title: 'Account', summary: 'Your login, the Version Codename: Kaiju runs, and the credits it owes.' },
+  { id: 'account', path: '/account', title: 'Account', summary: 'Your login, where these settings open, the version Codename: Kaiju runs, and the credits it owes.' },
 ];
 
 export interface SetupStep {
@@ -31,5 +31,5 @@ export interface SetupStep {
 export const setupSteps: SetupStep[] = [
   { n: 1, path: '/setup/login', title: 'Create login' },
   { n: 2, path: '/setup/connect', title: 'Connect' },
-  { n: 3, path: '/setup/try', title: 'Try it and install' },
+  { n: 3, path: '/setup/try', title: 'Poke the Beast and install' },
 ];

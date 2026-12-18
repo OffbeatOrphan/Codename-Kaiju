@@ -28,6 +28,7 @@ export const PLAY_TIME_BOUNDARIES = ['Fake indexer answers every search with the
  * `Infinity` holds every answer until it is slowed less, which sends the held ones at once, so a test orders events
  * by it rather than by the clock. Each search's `answered` says when its answer went out.
  * `names` lists each search by name as asked ({ t, q, season, ep }), so a scenario sees the names Codename: Kaiju asked by.
+ * Each search's `ids` are the IDs it was asked by, by their Newznab parameter (`{ tvdbid: '81189' }`; none for a name query).
  * Each search's `ua` is the User-Agent it came with (indexers see `Codename-Kaiju/<version>`).
  * `refuseSearches(how)` answers every search so from then on (`{ status: 500 }`, or `{ status: 200, body }` with a
  * Newznab error payload, such as "limit reached"), still counting it in `searches`; undefined answers again.
@@ -39,7 +40,7 @@ async function createFakeIndexer(listen, { refuseGrabs } = {}) {
   const offers = new Map(); // imdb id without "tt" -> [{ title, link, size }]
   const named = new Map(); // a name query's text (`q`) -> [{ title, link, size }]
   const requests = [];
-  const searches = []; // { imdbid, at, answered, ua }
+  const searches = []; // { imdbid, ids, at, answered, ua }
   const names = []; // { t, q, season, ep }
   const held = []; // answers of searches held until the indexer is slowed less (see `slow`)
   const grabbedTags = [];
@@ -80,7 +81,8 @@ async function createFakeIndexer(listen, { refuseGrabs } = {}) {
       return;
     }
     requests.push(u.searchParams.get('t'));
-    const search = { imdbid: u.searchParams.get('imdbid'), at: Date.now(), answered: undefined, ua: req.headers['user-agent'] };
+    const ids = Object.fromEntries([...u.searchParams].filter(([k]) => /^(imdb|tmdb|tvdb|tvmaze)id$/.test(k)));
+    const search = { imdbid: u.searchParams.get('imdbid'), ids, at: Date.now(), answered: undefined, ua: req.headers['user-agent'] };
     searches.push(search);
     if (u.searchParams.get('q')) names.push({ t: u.searchParams.get('t'), q: u.searchParams.get('q'), season: u.searchParams.get('season'), ep: u.searchParams.get('ep') });
     if (searchRefusal) { search.answered = Date.now(); refuse(res, searchRefusal); return; }
@@ -141,11 +143,12 @@ function sourceSwitch(listen) {
 
 /**
  * Start Codename: Kaiju's real modules (from `root`/dist) with the fakes around them. Returns the world the scenarios take:
- * { root, kaiju, backend, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, list, config,
+ * { root, kaiju, backend, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, config,
  * configData, stats, nzbFixture, load }; `load(path)` imports a module of Codename: Kaiju's (`archive/unscramble`) for a
- * number it exports.
+ * number it exports. `anime`: synthetic anime added to the offline lists (parity/fake-anime-lists.mjs, `added`), which
+ * load at startup.
  */
-export async function createPlayTimeWorld({ root, listen }) {
+export async function createPlayTimeWorld({ root, listen, anime }) {
   const load = p => import(root + '/dist/' + p + '.js');
   // Codename: Kaiju's address goes into the stream list's links (the request's baseUrl), so it listens first.
   let app;
@@ -193,12 +196,20 @@ export async function createPlayTimeWorld({ root, listen }) {
   const tmdbSource = sourceSwitch(listen);
   const tmdb = Object.assign(await createFakeTmdb(tmdbSource.listen, fixture('tmdb/proof-titles.json')), { source: tmdbSource });
   const anilist = await createFakeAnilist(listen, fixture('anilist/proof-titles.json'));
-  const animeLists = await createFakeAnimeLists(listen, `${root}/fixtures/anime-lists`);
+  const animeLists = await createFakeAnimeLists(listen, `${root}/fixtures/anime-lists`, anime);
+  // TVmaze, which Codename: Kaiju asks nothing: an ID for any show, as its lookup by IMDb id answers one it knows.
+  const tvmaze = { asked: [] };
+  const tvmazeUrl = await listen((req, res) => {
+    tvmaze.asked.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ id: 4760, name: 'A synthetic show' }));
+  });
   const { default: axios } = await import(root + '/node_modules/axios/index.js');
   axios.interceptors.request.use(cfg => {
     if (cfg.url) {
       cfg.url = animeLists.rewrite(cfg.url.replace('https://api4.thetvdb.com', tvdb.url).replace('https://v3-cinemeta.strem.io', cinemeta.url)
-        .replace('https://api.themoviedb.org', tmdb.url).replace('https://graphql.anilist.co', anilist.url));
+        .replace('https://api.themoviedb.org', tmdb.url).replace('https://graphql.anilist.co', anilist.url)
+        .replace('https://api.tvmaze.com', tvmazeUrl));
     }
     return cfg;
   });
@@ -211,7 +222,7 @@ export async function createPlayTimeWorld({ root, listen }) {
   app = express();
   // The player's mount, as server.ts has it (Codename: Kaiju makes no self-request).
   app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ config, handleStream }));
-  // Setup's Try it: its route as server.ts mounts it, with Try it as server.ts runs it; setup's lock is open.
+  // Setup's Poke the Beast: its route as server.ts mounts it, with Poke the Beast as server.ts runs it; setup's lock is open.
   const { createSetupRoutes } = await load('routes/setup');
   const { tryIt } = await load('setup/tryIt');
   app.use('/api/setup', createSetupRoutes({ getSetupState: () => ({ installUnlocked: true }), tryIt, finish: () => {} }));
@@ -226,5 +237,5 @@ export async function createPlayTimeWorld({ root, listen }) {
   const stats = await load('statsTracker');
   // Captured NZBs (tests/fixtures/nzbs, scrubbed), copied next to the scenarios by in-namespace.sh.
   const nzbFixture = name => fs.readFileSync(`${root}/fixtures/nzbs/${name}`, 'utf8');
-  return { root, kaiju, backend, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, list, config, configData, stats, nzbFixture, load };
+  return { root, kaiju, backend, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, config, configData, stats, nzbFixture, load };
 }

@@ -12,6 +12,7 @@
 import { config } from '../config/index.js';
 import { SEARCH_SWITCHES } from '../config/searchSwitches.js';
 import { isBareArchivePart, matchedJunkKind, safeLogTitle, JUNK_EMOJI } from './junkFilter.js';
+import { named } from '../utils/appLog.js';
 
 /**
  * Baseline junk filter — strips bare archive parts and NZB containers that
@@ -30,7 +31,7 @@ export function stripBareArchiveParts(allResults: any[]): any[] {
   });
   if (dropped.length > 0) {
     console.log(`${JUNK_EMOJI} Junk filter: removed ${dropped.length} non-release(s) (${kept.length} remaining)`);
-    for (const d of dropped) console.log(`   ✂️  "${safeLogTitle(d.title)}" (${d.kind})`);
+    for (const d of dropped) console.log(`   ✂️  "${named(safeLogTitle(d.title))}" (${d.kind})`);
   }
   return kept;
 }
@@ -64,7 +65,7 @@ export function deduplicateByIndexerContent(allResults: any[]): any[] {
     for (const d of duplicates) byIndexer.set(d.indexer, (byIndexer.get(d.indexer) || 0) + 1);
     const breakdown = [...byIndexer.entries()].map(([name, n]) => `${name}: ${n}`).join(', ');
     console.log(`🔁 Indexer-content dedup: removed ${duplicates.length} duplicate(s) [${breakdown}] (${deduped.length} remaining)`);
-    for (const d of duplicates) console.log(`   ✂️  "${d.title}" [${d.indexer}]`);
+    for (const d of duplicates) console.log(`   ✂️  "${named(d.title)}" [${d.indexer}]`);
   }
   return deduped;
 }
@@ -99,7 +100,7 @@ export function deduplicateByUrl(allResults: any[]): any[] {
 
   if (duplicates.length > 0) {
     console.log(`🔗 URL dedup: removed ${duplicates.length} duplicate(s) (${deduped.length} remaining)`);
-    for (const d of duplicates) console.log(`   ✂️  "${d.title}" (duplicate of ${d.indexer} result)`);
+    for (const d of duplicates) console.log(`   ✂️  "${named(d.title)}" (duplicate of ${d.indexer} result)`);
   }
 
   return deduped;

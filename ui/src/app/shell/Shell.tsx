@@ -11,6 +11,7 @@ import { SearchBox } from '@/search/SearchBox';
 import { HelperBroken } from './HelperBroken';
 import { Wordmark } from './Wordmark';
 import { useVersion } from './useVersion';
+import { PasswordReminder } from '@/auth/PasswordReminder';
 import { VersionLine } from '@/version/VersionLine';
 import { useFailingIndexers } from '@/indexers/failing';
 
@@ -145,6 +146,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <PhoneBar failing={failing} />
         <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-4 pt-5 pb-28 sm:px-8 sm:pt-6">
           <VersionLine />
+          <PasswordReminder />
           <HelperBroken />
           <div role="search" className="w-full sm:max-w-[420px]">
             <SearchBox />

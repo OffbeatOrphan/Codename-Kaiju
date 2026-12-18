@@ -156,7 +156,7 @@ export function ProviderForm({
   }, [reset]);
 
   const submit = handleSubmit(async (v) => {
-    if (v.username && !v.password && !(saved?.hasPassword && saved.host === v.host && saved.username === v.username)) {
+    if (v.username && !v.password && !(saved?.hasPassword && saved.host === v.host && saved.port === Number(v.port) && saved.username === v.username)) {
       setError('password', { message: 'Enter the password for this account.' });
       return;
     }
@@ -183,7 +183,9 @@ export function ProviderForm({
     );
   }
 
-  const keepsPassword = saved?.hasPassword;
+  // The saved password stays with the server, port and username it was saved for.
+  const [host, port, username] = watch(['host', 'port', 'username']);
+  const keepsPassword = saved?.hasPassword && saved.host === host.trim() && saved.port === Number(port) && saved.username === username.trim();
   const useTLS = watch('useTLS');
   return (
     <form noValidate className="flex flex-col gap-4" onSubmit={submit}>

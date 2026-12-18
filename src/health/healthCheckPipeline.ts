@@ -9,8 +9,8 @@
  * plain video, stored RAR5, a stored RAR4 set properly named and stored 7z.
  * Everything else is blocked before a segment is sampled.
  *
- * First, before it asks Usenet anything, it blocks a Source whose NZB leaves out an article of a file the video needs
- * (`nzbHoles.ts`), for this indexer's Source only.
+ * First, before it asks Usenet anything, it blocks a Source whose NZB leaves out an article of a file the video needs,
+ * or whole volumes of its RAR set (`nzbHoles.ts`), for this indexer's Source only.
  *
  * Before it samples, it reads the video's length from the file's first bytes (`videoLength`): a plain video's
  * first article (one read more), or the archive header it read anyway (a stored RAR or 7z whose video comes first).
@@ -32,6 +32,7 @@ import { noteFirstArticle } from '../archive/unscramble.js';
 import { checkArticlesMultiProvider } from './articleChecker.js';
 import { whyAltMountCannotStream, whyAltMountCannotFindEpisode, altMountEpisodeNames, whyReleaseLacksEpisode, archiveVideoNames } from './altmountPassRule.js';
 import { seasonEpisodeOf } from '../backends/altmount.js';
+import { named } from '../utils/appLog.js';
 
 /**
  * The index of the video file the episode selector picks: in a season pack of loose
@@ -151,8 +152,8 @@ async function checkNzb(
       return path.replace(/\.nzb$/i, '').substring(0, 30);
     } catch { return nzbUrl.substring(0, 30); }
   })();
-  const log = (msg: string) => console.log(`  [${nzbLabel}] ${msg}`);
-  const warn = (msg: string) => console.warn(`  [${nzbLabel}] ${msg}`);
+  const log = (msg: string) => console.log(`  [${named(nzbLabel)}] ${msg}`);
+  const warn = (msg: string) => console.warn(`  [${named(nzbLabel)}] ${msg}`);
 
   try {
     // Download and parse NZB
@@ -199,7 +200,7 @@ async function checkNzb(
     let fileType = '';
     // A pack of loose videos checked on the wanted episode's file: a verdict for that episode only.
     let episodeOnly = false;
-    // An article this indexer's NZB leaves out of a file the video needs, and whether only the asked episode needs it.
+    // An article or a RAR volume this indexer's NZB leaves out of what the video needs, and whether only the asked episode needs it.
     let hole: ReturnType<typeof holeInArchive>;
 
     if (videoFiles.length > 0) {
@@ -212,7 +213,7 @@ async function checkNzb(
       // Nor a pack whose files name other episodes of the season and not the asked one.
       const notFound = asked && (whyAltMountCannotFindEpisode(names, asked.season, asked.episode) ?? whyReleaseLacksEpisode(names, asked.season, asked.episode)?.reason);
       if (notFound) {
-        log(`→ Blocked: ${notFound}`);
+        log(`→ Blocked: ${named(notFound)}`);
         return { status: 'blocked', message: notFound, playable: false, password, containerType, episodeOnly: true };
       }
       const wanted = wantedVideoIndex(names, options.episodePattern);
@@ -234,7 +235,7 @@ async function checkNzb(
       });
       // A bare disc image is not playable on the Backends; do not sample it.
       if (isDiscImageName(extractFilename(largest.subject))) {
-        log(`→ Blocked: disc image (${extractFilename(largest.subject)})`);
+        log(`→ Blocked: disc image (${named(extractFilename(largest.subject))})`);
         return {
           status: 'blocked',
           message: 'Disc image',
@@ -242,7 +243,7 @@ async function checkNzb(
           password,
         };
       }
-      log(`→ Blocked: no video or archive file named (largest: ${extractFilename(largest.subject)})`);
+      log(`→ Blocked: no video or archive file named (largest: ${named(extractFilename(largest.subject))})`);
       return {
         status: 'blocked',
         message: 'No video or archive file named',
@@ -252,12 +253,14 @@ async function checkNzb(
     }
 
     if (hole) {
-      const message = `The NZB leaves out article ${hole.article} of ${hole.file}`;
+      const message = hole.article === undefined
+        ? `The NZB leaves out whole volumes of its RAR set, the lowest ${hole.file}`
+        : `The NZB leaves out article ${hole.article} of ${hole.file}`;
       log(`→ Blocked: ${message}`);
       return { status: 'blocked', message, playable: false, password, containerType, sourceOnly: true, ...(hole.episodeOnly ? { episodeOnly: true } : {}) };
     }
 
-    log(`Checking ${fileType}: ${extractFilename(fileToCheck.subject)}`);
+    log(`Checking ${fileType}: ${named(extractFilename(fileToCheck.subject))}`);
 
     // For archives, inspect the header to determine compression and contents
     // Try each enabled provider until one succeeds (pool providers first, then backups)
@@ -361,7 +364,7 @@ async function checkNzb(
 
           log(`Archive: ${archiveInfo.format}, encrypted=${archiveInfo.encrypted}, compression=${archiveInfo.compression}, ${archiveInfo.files.length} files${containerType ? ` [${containerType}]` : ''}`);
           if (archiveInfo.files.length > 0) {
-            log(`  files: ${archiveInfo.files.slice(0, 3).map(f => f.name).join(', ')}`);
+            log(`  files: ${archiveInfo.files.slice(0, 3).map(f => named(f.name)).join(', ')}`);
           }
 
           break; // Inspection succeeded — stop trying providers
@@ -379,7 +382,7 @@ async function checkNzb(
       const names = { checked: extractFilename(fileToCheck.subject), parts: archiveFiles.map(f => extractFilename(f.subject)) };
       const blockedBecause = whyAltMountCannotStream(archiveInfo, names, release, nzbPassword?.from);
       if (blockedBecause) {
-        log(`→ Blocked: ${blockedBecause}`);
+        log(`→ Blocked: ${named(blockedBecause)}`);
         return {
           status: 'blocked',
           message: blockedBecause,
@@ -394,7 +397,7 @@ async function checkNzb(
       const asked = seasonEpisodeOf(options.episodePattern);
       const lacks = asked && listsWholeRelease(archiveInfo, fileToCheck, archiveFiles) && whyReleaseLacksEpisode(archiveVideoNames(archiveInfo), asked.season, asked.episode)?.reason;
       if (lacks) {
-        log(`→ Blocked: ${lacks}`);
+        log(`→ Blocked: ${named(lacks)}`);
         return { status: 'blocked', message: lacks, playable: false, password, containerType, episodeOnly: true };
       }
       // The part's first article the header read took is remembered for Unscramble, so the prepare does not read
@@ -535,7 +538,7 @@ async function checkNzb(
       };
     }
     const errorMsg = (error as Error).message;
-    console.error(`❌ Health check error for ${nzbUrl.substring(0, 100)}:`, errorMsg);
+    console.error(`❌ Health check error for ${nzbUrl}:`, errorMsg);
     return {
       status: 'error',
       message: `Check failed: ${errorMsg}`,

@@ -40,7 +40,7 @@ try {
   });
   const world = await createUiWorld({
     root,
-    // The Head start off, so the stream list asks for the list only.
+    // The Ambush off, so the stream list asks for the list only.
     config: {
       headStartMigrated: true,
       play: { whenToResolve: 'on-tile-selection' },

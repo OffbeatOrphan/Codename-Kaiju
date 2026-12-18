@@ -54,7 +54,7 @@ export async function createFakeCinemeta(listen, capture, showCapture, proofTitl
   return {
     url,
     searched,
-    add(imdbId, { name, year }) { titles.set(imdbId, { name, year }); },
+    add(imdbId, { name, year, country, genres }) { titles.set(imdbId, { name, year, country, genres }); },
     addShow(imdbId, { name, year, episodes, country, genres }) { shows.set(imdbId, { name, year, episodes, country, genres }); },
   };
 }

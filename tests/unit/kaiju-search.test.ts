@@ -7,6 +7,7 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
+import axios from 'axios';
 import { configData } from '../../src/config/index.ts';
 import { indexerSearch, kaijuSearch, type SearchContext } from '../../src/addon/searchOrchestrator.ts';
 import { listRuleOf, withListRule } from './list-rule-of.ts';
@@ -151,6 +152,23 @@ test('the ID search asks with every ID the indexer supports; an indexer whose ca
   ], 'found by two IDs, listed once per indexer');
 });
 
+// Only an IMDb ID is looked up: an anime film the lists give no IMDb ID is searched by the IDs it came with and by name.
+test('a film with no IMDb ID is searched by its TMDB ID and by name, and TVDB is not asked for it', async () => {
+  const asked: Asked[] = [], tvdb: string[] = [];
+  const url = await listen(fakeIndexer('Ninja', ['imdbid', 'tmdbid', 'tvdbid'], { tmdbid: [BOTH] }, [NAME_ONLY], asked));
+  configData.searchConfig = { tvdbApiKey: 'k' };
+  configData.indexers = [{ name: 'Ninja', url, apiKey: 'k', enabled: true, caps: { movieSearchParams: ['q', 'imdbid', 'tmdbid', 'tvdbid'], tvSearchParams: ['q'] } }];
+  const watch = axios.interceptors.request.use(cfg => {
+    if (!cfg.url?.includes('thetvdb.com')) return cfg;
+    tvdb.push(cfg.url);
+    throw new Error('TVDB is not reached from this test');
+  });
+  try { await quiet(() => indexerSearch(...withListRule({ ...matrix, imdbId: 'kitsu:1234', animeResolvedIds: { tmdbId: '603' } }))); } finally { axios.interceptors.request.eject(watch); }
+  assert.deepEqual(asked.filter(a => a.t === 'movie').map(a => a.ids), [{ tmdbid: '603' }]);
+  assert.ok(asked.some(a => a.t === 'search'), 'and by name');
+  assert.deepEqual(tvdb, [], 'TVDB asked nothing');
+});
+
 // Caps replies as indexers sent them (tests/fixtures/indexer-caps/README.md): DrunkenSlug's and NinjaCentral's `t=caps`,
 // and DrunkenSlug's answer to a wrong key, a Newznab <error> sent with HTTP 200.
 const capsFixture = (name: string) => fs.readFileSync(new URL(`../fixtures/indexer-caps/${name}`, import.meta.url), 'utf8');
@@ -223,6 +241,45 @@ test('a name search keeps a release the strict rule passes though the loose rule
   const results = await quiet(() => indexerSearch(...withListRule({ type: 'series', imdbId: 'tt9288030', title: 'Reacher', year: '2022', season: 1, episode: 1, isAnime: false })));
   assert.deepEqual(asked.map(a => [a.t, a.q]), [['search', 'Reacher S01E01']], 'caps that list no ID: asked by name only');
   assert.deepEqual(results.map(r => r.title), [reacher]);
+});
+
+// A show posted in files of several episodes: no episode search finds S04E29 inside S04E28E29E30, only the season's
+// search does. Real release names, from the indexers' answers for Tom & Jerry Kids Show S04E29.
+const kidsShow: SearchContext = { type: 'series', imdbId: 'tt0198254', title: 'Tom & Jerry Kids Show', year: '1990', season: 4, episode: 29, episodesInSeason: 39, isAnime: false };
+const CHAINED = 'Tom.and.Jerry.Kids.Show.S04E28E29E30.Bride.of.McWolfenstein..Hillbilly.Hootenanny..El.Smoocho.MULTI.1080p.HMAX.WEB-DL.DDP2.0.H.264-AndreMor';
+const RANGE = 'Tom and Jerry Kids Show (1990) - S04E28-E30 - Bride of McWolfenstein and Hillbilly Hootenanny and El Smoocho [HMAX][WEBDL-1080p][EAC3 2.0][x264]-AndreMor';
+const SEASON_4 = 'Tom..Jerry.Kids.Show.1990.S04.1080p.AMZN.UPSCALE.WEB.AAC.2.0.H.265-tokar86a'; // its & dropped
+const OTHER_EPISODES = [
+  'Tom.and.Jerry.Kids.Show.S04E31E32E33.Droopy.Hockey..Hawkeye.Tom..No.Tom.Like.the.Present.MULTI.1080p.HMAX.WEB-DL.DDP2.0.H.264-AndreMor',
+  'Tom and Jerry Kids Show (1990) - S04E25-E27 - Mutton for Punishment and Cat Counselor Cal and Termite Terminator [HMAX][WEBDL-1080p][EAC3 2.0][x264]-AndreMor',
+  'Tom and Jerry Kids Show (1990) - S04E18 - Droopnet [HDTV-1080p][AAC 1.0][h265]',
+  'Tom.and.Jerry.Kids.Show.S03E28E29E30.1080p.HMAX.WEB-DL.DDP2.0.H.264-AndreMor', // invented: another season
+  'Tom.and.Jerry.Kids.Show.S04E28E30.1080p.HMAX.WEB-DL.DDP2.0.H.264-AndreMor', // invented: a chain that leaves 29 out
+];
+
+for (const [how, supports] of [['by name only', []], ['by ID and by name', ['imdbid']]] as const) {
+  test(`the season's search keeps a file of several episodes that holds the episode, as no season pack, its size shared by its own episodes (asked ${how})`, async () => {
+    const url = await listen(fakeIndexer('Ninja', [...supports], {}, { 'Tom & Jerry Kids Show S04': [CHAINED, RANGE, SEASON_4, ...OTHER_EPISODES] }, []));
+    configData.indexers = [{ name: 'Ninja', url, apiKey: 'k', enabled: true, caps: { movieSearchParams: ['q'], tvSearchParams: ['q', ...supports] } }];
+    const results = await quiet(() => indexerSearch(...withListRule(kidsShow)));
+    const listed = Object.fromEntries(results.map(r => [r.title, { pack: r.isSeasonPack ?? false, perEpisode: r.estimatedEpisodeSize }]));
+    assert.deepEqual(listed, {
+      [CHAINED]: { pack: false, perEpisode: 1333333333 }, // 4 GB over the file's 3 episodes
+      [RANGE]: { pack: false, perEpisode: 1333333333 },
+      [SEASON_4]: { pack: true, perEpisode: 102564103 }, // the fake's 4 GB over the season's 39 episodes
+    });
+  });
+}
+
+test("the season's search under an other name of the show keeps a file of several episodes too, and the list holds it, sure", async () => {
+  // As in the play that found nothing: only the search `Tom and Jerry Kids Show S04` gave the files.
+  const asked: Asked[] = [];
+  const url = await listen(fakeIndexer('Ninja', [], {}, { 'Tom and Jerry Kids Show S04': [CHAINED, ...OTHER_EPISODES] }, asked));
+  configData.indexers = [{ name: 'Ninja', url, apiKey: 'k', enabled: true, caps: { movieSearchParams: ['q'], tvSearchParams: ['q'] } }];
+  const otherNames = { list: [{ name: 'Tom and Jerry Kids Show', from: 'tmdb' as const, ask: 'asked' as const }], atOnce: false };
+  const [ctx, rule] = withListRule({ ...kidsShow, otherNames });
+  const listed = await quiet(async () => rule.keeps(await indexerSearch(ctx, rule)));
+  assert.deepEqual(listed.map(r => [r.title, r.isSeasonPack ?? false, r.flow]), [[CHAINED, false, 'sure']], asked.map(a => a.q).join(' | '));
 });
 
 // Extra proof: a release that fits another TMDB/TVDB name of the title is kept, and sure. Real release names

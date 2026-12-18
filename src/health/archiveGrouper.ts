@@ -36,11 +36,13 @@ export function groupArchiveParts(archiveFiles: NzbFile[]): NzbFile[][] {
 /** How a split set names its parts: `.partNN.rar`; `.rar`, `.rNN`, `.sNN`; `.7z.NNN`; `.zip.NNN`; or a number alone. */
 export type PartNaming = 'part.rar' | 'rar' | '7z' | 'zip' | 'number';
 
+export interface ArchivePart { set: string; order: number; naming: PartNaming }
+
 /**
  * The set a (lower-cased) archive file name is a part of, its place in it and how it is named, or null for a name with no
  * part suffix (a single `.7z`, `.zip`).
  */
-export function archivePartOf(filename: string): { set: string; order: number; naming: PartNaming } | null {
+export function archivePartOf(filename: string): ArchivePart | null {
   // .part001.rar, .part002.rar, etc.
   const partRar = filename.match(/^(.+)\.part(\d+)\.rar$/);
   if (partRar) return { set: partRar[1], order: parseInt(partRar[2]), naming: 'part.rar' };
@@ -69,6 +71,28 @@ export function archivePartOf(filename: string): { set: string; order: number; n
   return null;
 }
 
+/** The name of the RAR volume at `order` (as `archivePartOf` counts, to .r99) in the set of the volume `name`, its number as wide. */
+export function volumeNameLike(name: string, naming: PartNaming, order: number): string {
+  const [, stem, digits = ''] = (naming === 'part.rar' ? /^(.+)\.part(\d+)\.rar$/i : /^(.+)\.r(?:ar|(\d+))$/i).exec(name)!;
+  const numbered = (n: number) => String(n).padStart(digits.length || 2, '0');
+  if (naming === 'part.rar') return `${stem}.part${numbered(order)}.rar`;
+  return order === 0 ? `${stem}.rar` : `${stem}.r${numbered(order - 1)}`;
+}
+
+/**
+ * `archivePartOf` for each of these files, read beside the others: `x.part1.rar` beside an `x.part1.r00` is the first
+ * volume of that old-style set (named Part1), not part 1 of a `.partN.rar` set.
+ */
+export function archivePartsOf(files: NzbFile[]): Array<ArchivePart | null> {
+  const names = files.map(f => extractFilename(f.subject).toLowerCase());
+  const parts = names.map(archivePartOf);
+  const oldStyle = new Set(parts.flatMap(p => (p?.naming === 'rar' && p.order > 0 ? [p.set] : [])));
+  return parts.map((part, i) => {
+    const stem = names[i].replace(/\.rar$/, '');
+    return part?.naming === 'part.rar' && oldStyle.has(stem) ? { set: stem, order: 0, naming: 'rar' } : part;
+  });
+}
+
 /** The end of a side set's name, beside the main one and with no episode in it: `name.subs.rar`, `name-proof.rar`. */
 const SIDE_SET = /[ ._-](?:subs?|vobsubs?|subtitles?|proof|sample)(?:\.(?:7z|zip))?$/;
 /** The most of the other sets' bytes the side sets may have together. A release's own name can end in Multi-Subs too. */
@@ -87,9 +111,9 @@ export interface ArchiveSet { files: NzbFile[]; /** files with a random name eac
  */
 export function archiveSets(archiveFiles: NzbFile[]): ArchiveSet[] {
   const named = new Map<string, NzbFile[]>();
-  for (const file of archiveFiles) {
-    const name = extractFilename(file.subject).toLowerCase();
-    const set = archivePartOf(name)?.set ?? name;
+  const parts = archivePartsOf(archiveFiles);
+  for (const [i, file] of archiveFiles.entries()) {
+    const set = parts[i]?.set ?? extractFilename(file.subject).toLowerCase();
     named.set(set, [...(named.get(set) ?? []), file]);
   }
   const main = [...named].filter(([name]) => !SIDE_SET.test(name));

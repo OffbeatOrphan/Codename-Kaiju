@@ -26,6 +26,7 @@ import { requireHealthySource, SourceOnlyError } from './playTimeCheck.js';
 import { hasBigHole, prepareWithGate, type GateCopy } from './gate.js';
 import { WalkLimits, WALK_MAX_GRABS } from './walk.js';
 import { grabRelease, markSourceAlone, refusedBy } from './releaseGrab.js';
+import { linkedSource, linkRefsOf } from './streamLinks.js';
 import { encodeTileEnvelope, parseTilePayload } from './redirectHelpers.js';
 import { serveVideo } from './delivery.js';
 import { keepAlive } from './keepAlive.js';
@@ -34,6 +35,7 @@ import { resolveBaseUrl } from '../utils/urlHelpers.js';
 import { tuningInt } from '../config/tuning.js';
 import { lookUpOdd, TITLE_LOOKUP_CAP_MS } from '../lookups/nameLookup.js';
 import type { StreamData, RegenerationCandidate, RegenerationGroup, ReleaseSource } from './types.js';
+import { named } from '../utils/appLog.js';
 
 const pipelineAsync = promisify(pipeline);
 
@@ -117,7 +119,7 @@ function shouldLogStreamRequest(title: string, event: 'request' | 'disconnect'):
     state.disconnects = 0;
     state.lastLogAt = now;
     if (reqs > 0 || discs > 0) {
-      console.log(`  \u{1F4CA} Streaming ${title}: ${reqs} request${reqs !== 1 ? 's' : ''}, ${discs} disconnect${discs !== 1 ? 's' : ''} in last ${STREAM_LOG_INTERVAL_MS / 1000}s`);
+      console.log(`  \u{1F4CA} Streaming ${named(title)}: ${reqs} request${reqs !== 1 ? 's' : ''}, ${discs} disconnect${discs !== 1 ? 's' : ''} in last ${STREAM_LOG_INTERVAL_MS / 1000}s`);
     }
     // Evict stale entries to prevent unbounded map growth
     for (const [key, s] of streamLogState) {
@@ -189,7 +191,7 @@ export type PlayedSource = { title: string; indexerName?: string; flow?: string;
 /**
  * A showing played: its press ends on the Status page as played, Search memory learns the way that
  * found the Source, and the `played` step line goes out, naming the Source's flow, proof and (dev switch) numbers. The
- * one maker of it: a Player's press, and setup's Try it. `once`: the entry whose line went out in the last 15 s
+ * one maker of it: a Player's press, and setup's Poke the Beast. `once`: the entry whose line went out in the last 15 s
  * is not written again (a Range probe or a seek). Returns what the Status page recorded.
  */
 export function showingPlayed(source: PlayedSource, videoPath: string | undefined, press: Press | undefined, play: PlayContext | undefined, once?: string): PlayRecord | undefined {
@@ -205,7 +207,7 @@ export function showingPlayed(source: PlayedSource, videoPath: string | undefine
   return recorded;
 }
 
-/** The lobby's line for a press of the Play entry it serves, once per video in LOBBY_LOG_THROTTLE_MS (range probes and seeks repeat it). */
+/** The lobby's line for a press of the Play enpoke the beast serves, once per video in LOBBY_LOG_THROTTLE_MS (range probes and seeks repeat it). */
 function logLobbyServe(sessionKey: string, videoPath: string): void {
   const now = Date.now();
   const last = lobbyServeLogged.get(videoPath);
@@ -271,7 +273,7 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
   const source: BackendSource = { nzbUrl, title, contentType, episodePattern, episodesInSeason: play?.episodesInSeason, isSeasonPack, indexerName, searchExitIp };
   const budgetStart = Date.now();
 
-  console.log(`\n${logPrefix}\u{1F3AC} Preparing stream (${backend.label}): ${title}${episodePattern ? ` (selecting ${episodePattern})` : ''} [${contentType || 'unknown'}] \u23F1\uFE0F no limit`);
+  console.log(`\n${logPrefix}\u{1F3AC} Preparing stream (${backend.label}): ${named(title)}${episodePattern ? ` (selecting ${episodePattern})` : ''} [${contentType || 'unknown'}] \u23F1\uFE0F no limit`);
 
   // Step 0: Already prepared? Authoritative freshness signal for
   // already-downloaded content. Runs unconditionally: it's the primary defense
@@ -281,9 +283,9 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
   const existing = await backend.findPrepared(source, { logPrefix });
   if (existing) {
     if (isVideoPathBroken(existing.videoPath)) {
-      console.log(`${logPrefix}\u{1F6AB} Prepared video skipped (video path broken): ${existing.videoPath}`);
+      console.log(`${logPrefix}\u{1F6AB} Prepared video skipped (video path broken): ${named(existing.videoPath)}`);
     } else {
-      console.log(`${logPrefix}\u2705 Stream ready (${backend.label}, already prepared): ${title}\n`);
+      console.log(`${logPrefix}\u2705 Stream ready (${backend.label}, already prepared): ${named(title)}\n`);
       return existing;
     }
   }
@@ -294,7 +296,7 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
   if (ready && !isVideoPathBroken(ready.videoPath)) {
     try {
       await backend.probe(ready, { logPrefix, title, source: indexerName });
-      console.log(`${logPrefix}\u2705 Stream ready (${backend.label}, reused): ${title}\n`);
+      console.log(`${logPrefix}\u2705 Stream ready (${backend.label}, reused): ${named(title)}\n`);
       return ready;
     } catch (err) {
       markVideoPathBroken(ready.videoPath);
@@ -347,7 +349,7 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
   }
 
   const totalElapsed = Math.round((Date.now() - budgetStart) / 1000);
-  console.log(`${logPrefix}\u2705 Stream ready (${backend.label}): ${title} (${totalElapsed}s total)\n`);
+  console.log(`${logPrefix}\u2705 Stream ready (${backend.label}): ${named(title)} (${totalElapsed}s total)\n`);
 
   clearVideoPathBroken(video.videoPath);
   return video;
@@ -357,20 +359,20 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
 // Failure Video
 // ============================================================================
 
-const FAILURE_VIDEO_PATH = path.resolve(
-  fs.existsSync(path.resolve('ui/dist/nzb_failure_video.mp4'))
-    ? 'ui/dist/nzb_failure_video.mp4'
-    : 'ui/public/nzb_failure_video.mp4'
-);
+const videoFile = (name: string): string =>
+  path.resolve(fs.existsSync(path.resolve(`ui/dist/${name}`)) ? `ui/dist/${name}` : `ui/public/${name}`);
+const FAILURE_VIDEO_PATH = videoFile('nzb_failure_video.mp4');
+/** "This link is too old. Go back and open the title again": made as the failure video is, 3 hours of one still. */
+const OPEN_AGAIN_VIDEO_PATH = videoFile('open_title_again_video.mp4');
 
 /**
- * Serve the failure video (a 3-hour static "Stream Unavailable" screen).
+ * Serve a video that says why nothing plays (the failure video: a 3-hour static "Stream Unavailable" screen).
  * The extreme duration ensures Stremio never considers the episode "completed"
  * so it won't mark it as watched or auto-advance to the next episode.
  */
-async function sendFailureVideo(req: Request, res: ExpressResponse): Promise<void> {
+async function sendFailureVideo(req: Request, res: ExpressResponse, file = FAILURE_VIDEO_PATH): Promise<void> {
   try {
-    const stat = fs.statSync(FAILURE_VIDEO_PATH);
+    const stat = fs.statSync(file);
     const fileSize = stat.size;
 
     res.setHeader('Content-Type', 'video/mp4');
@@ -394,7 +396,7 @@ async function sendFailureVideo(req: Request, res: ExpressResponse): Promise<voi
         res.status(206);
         res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
         res.setHeader('Content-Length', end - start + 1);
-        const readStream = fs.createReadStream(FAILURE_VIDEO_PATH, { start, end });
+        const readStream = fs.createReadStream(file, { start, end });
         try {
           await pipelineAsync(readStream, res);
         } catch (err) {
@@ -408,7 +410,7 @@ async function sendFailureVideo(req: Request, res: ExpressResponse): Promise<voi
 
     res.status(200);
     res.setHeader('Content-Length', fileSize);
-    const readStream = fs.createReadStream(FAILURE_VIDEO_PATH);
+    const readStream = fs.createReadStream(file);
     try {
       await pipelineAsync(readStream, res);
     } catch (err) {
@@ -520,8 +522,8 @@ export async function handleStream(
   let tPackUserPick = false;
   let tPackRc: number | undefined;
   let tPackCi: number | undefined;
-  // Search-time exit IP sourced from the FBG candidate (if `idx` points to one)
-  // or the envelope's `ip` field. Hydrates the sentinel candidate built below so
+  // Search-time exit IP sourced from the FBG candidate (if the group holds the Source)
+  // or the Source the link names. Hydrates the sentinel candidate built below so
   // verifyProxyCircuit has a baseline when the FBG is missing (the Play entry off, no
   // `fbg` in URL, or group TTL expired).
   let tPackSearchExitIp: string | undefined;
@@ -542,17 +544,23 @@ export async function handleStream(
     play = regenerationGroupId ? getRegenerationGroup(regenerationGroupId)?.context : undefined;
     contentType = play?.type;
   } else {
-    // Regular result tile. fbg+idx points into the in-memory Regeneration group;
-    // url/title/indexer ride along as a stand-in for when the group has been
-    // evicted (TTL elapsed) so a single-shot resolution is still possible.
+    // Regular result tile. Its Source is the one Codename: Kaiju keeps under the link's reference; the
+    // Regeneration group, while it is there, adds the Release's other Sources. A link from before references, and
+    // one whose Source is no longer kept, plays nothing: the viewer is told to open the title again.
+    const linked = linkedSource(payload.ref);
+    if (!linked) {
+      console.log('🔗 A link made before an update, or no longer known: the viewer is told to open the title again');
+      await sendFailureVideo(req, res, OPEN_AGAIN_VIDEO_PATH);
+      return;
+    }
     const group = regenerationGroupId ? getRegenerationGroup(regenerationGroupId) : undefined;
-    const cand = payload.idx !== undefined && group ? group.candidates[payload.idx] : undefined;
-    nzbUrl = cand?.nzbUrl ?? payload.url ?? '';
-    title = cand?.title ?? payload.title ?? '';
-    indexerName = cand?.indexerName ?? payload.indexer ?? '';
+    const cand = group?.candidates.find(c => c.nzbUrl === linked.nzbUrl && c.title === linked.title);
+    nzbUrl = linked.nzbUrl;
+    title = linked.title;
+    indexerName = cand?.indexerName ?? linked.indexerName;
     play = group?.context ?? playContextOfTile(payload);
     contentType = group?.context.type ?? payload.ty;
-    tPackSearchExitIp = cand?.searchExitIp ?? payload.ip;
+    tPackSearchExitIp = cand?.searchExitIp ?? linked.searchExitIp;
     clickedSources = cand?.sources;
     tPackSp = payload.seasonpack === 1 ? '1' : undefined;
     tPackUserPick = true;
@@ -561,7 +569,7 @@ export async function handleStream(
   const sessionKey = tPackSessionKey;
 
   // Play entry clicks send only `sk` (no nzb/title) and rely on the lobby block below.
-  // Regular requests must still provide nzb+title.
+  // Regular requests name a kept Source by now.
   const isPlayEntryRequest = !userPick && !!sessionKey && !nzbUrl && isPlayEntryActive();
   if (!isPlayEntryRequest && (!nzbUrl || !title)) {
     res.status(400).send('Missing required parameters: nzb, title');
@@ -586,7 +594,7 @@ export async function handleStream(
 
   const regenerationOn = isPlayEntryActive();
 
-  // Check whether this request should produce detailed logs.
+  // Check whether this request should produce field notess.
   // During Regeneration, a single stream title may generate multiple
   // self-redirect requests. shouldLogStreamRequest returns true for the
   // first request and then emits a compact summary every 30 s.
@@ -631,6 +639,7 @@ export async function handleStream(
       : `${play.flow.name}${play.flow.year ? ` (${play.flow.year})` : ''}`) : (candidates[0]?.title || title || 'A title'),
     releases: [...candidates, ...(regenerationGroupId ? getRegenerationGroup(regenerationGroupId)?.candidates ?? [] : [])].map(c => c.title),
     fresh: redirectCount === 0 && candidateStart === 0,
+    ...(typeof req.params.manifestKey === 'string' ? { profileKey: req.params.manifestKey } : {}),
   });
   if (redirectCount > 0 || candidateStart > 0) {
     console.log(`📦 Decoded rc=${redirectCount} ci=${candidateStart} from t-envelope`);
@@ -673,7 +682,7 @@ export async function handleStream(
   // does not walk the list a second time.
   let walkFoundNoSource = false;
   if (!userPick && isPlayEntryActive() && sessionKey) {
-    // No session for this title (no Head start: off, stopped by a newer list request, or a player that only
+    // No session for this title (no Ambush: off, stopped by a newer list request, or a player that only
     // asks at play): The Play entry starts here, so the await-flow below picks up the new session promise.
     if (!getSessionPromise(sessionKey)) {
       let group = regenerationGroupId ? getRegenerationGroup(regenerationGroupId) : undefined;
@@ -688,12 +697,12 @@ export async function handleStream(
         }
       }
       if (getSessionPromise(sessionKey)) {
-        // The new list's Head start began the title's Walk: the press waits on it below.
+        // The new list's Ambush began the title's Walk: the press waits on it below.
       } else if (!group?.candidates?.length) {
         console.log(`▶️ Play entry pressed but no Regeneration group (sk=${sessionKey}, fbg=${regenerationGroupId}) — falling through`);
       } else {
         console.log(`▶️ Play entry walk began on the press [${sessionKey}]`);
-        // Its Walk reads the list's play context, so it looks for the episode the Head start would have.
+        // Its Walk reads the list's play context, so it looks for the episode the Ambush would have.
         playEntryFromCandidates(group.context, group.candidates, globalConfig.play!).catch(err => console.error('❌ Play entry error (on-tile-selection):', err));
       }
     }
@@ -756,7 +765,7 @@ export async function handleStream(
     }
     if (usable) {
       const idxTag = usable.candidateIndex !== undefined ? `#${usable.candidateIndex} ` : '';
-      console.log(`▶️ Play entry [${sessionKey}] Primary path no longer available — Regeneration on backup: ${idxTag}${usable.title} [${usable.indexerName}]`);
+      console.log(`▶️ Play entry [${sessionKey}] Primary path no longer available — Regeneration on backup: ${idxTag}${named(usable.title)} [${usable.indexerName}]`);
       await serveVideo(req, res, usable);
       return;
     }
@@ -768,8 +777,7 @@ export async function handleStream(
     }
     // Fall-through: after Play-entry-vetted backups exhausted, redirect to the first
     // untried Regeneration group candidate. Encoded as the canonical tile
-    // envelope so the handler's user-pick path takes over (presence of
-    // url/title/indexer in the payload implies user-pick); sequential
+    // envelope so the handler's user-pick path takes over; sequential
     // iteration walks the rest of the chain in one handleStream invocation,
     // skipping broken candidates via prepareStream's library-pre-check + dedup.
     const groupForFallthrough = regenerationGroupId ? getRegenerationGroup(regenerationGroupId) : undefined;
@@ -779,15 +787,14 @@ export async function handleStream(
       const remaining = groupForFallthrough.candidates.filter(c => !triedUrls.has(c.nzbUrl)).length;
       const filename = encodeURIComponent(nextCandidate.title || 'stream');
       const fallthroughT = encodeTileEnvelope({
-        url: nextCandidate.nzbUrl,
+        ref: linkRefsOf([nextCandidate])[0],
         title: nextCandidate.title,
-        indexer: nextCandidate.indexerName,
         // Carry the resolved type so an install whose Regeneration group
         // is later evicted still files this candidate under the right category.
         ...(contentType === 'movie' || contentType === 'series' ? { ty: contentType } : {}),
         ...(regenerationGroupId ? { fbg: regenerationGroupId } : {}),
         ...(sessionKey ? { sk: sessionKey } : {}),
-        ...(nextCandidate.isSeasonPack ? episodeForTile(groupForFallthrough.context) : {}),
+        ...episodeForTile(groupForFallthrough.context, nextCandidate.isSeasonPack),
       });
       const fallthroughUrl = new URL(`${resolveBaseUrl(req)}${req.baseUrl}/stream/${filename}?t=${fallthroughT}`);
       console.log(`▶️ Play entry: ${playBackups?.backupStreams?.length ?? 0} Play entry backup(s) exhausted — falling through to Regeneration group (${remaining} candidate(s) remaining)`);
@@ -880,7 +887,7 @@ export async function handleStream(
     const recalled = recall(first, play);
     if (recalled.dead || !(isPreparing(first, play) || (recalled.ready && !isVideoPathBroken(recalled.ready.videoPath)))) return 'unusable';
     wentBack = true;
-    console.log(`↩️ ${why}: back to the first Source, still usable [1/${maxCandidates}]: ${first.title}`);
+    console.log(`↩️ ${why}: back to the first Source, still usable [1/${maxCandidates}]: ${named(first.title)}`);
     try {
       const waited = await keep.wait(getOrCreateStream(first, play, { verbose, walk }));
       if (!waited.done) {
@@ -891,7 +898,7 @@ export async function handleStream(
       return 'stopped';
     } catch (error) {
       if (isClientDisconnect(error)) return 'stopped';
-      console.error(`❌ Stream failed [1/${maxCandidates}] ${first.title}: ${(error as Error).message}`);
+      console.error(`❌ Stream failed [1/${maxCandidates}] ${named(first.title)}: ${(error as Error).message}`);
       logPlayFailed(first.title, first.indexerName, error);
       failedFor(play, first);
       return 'failed';
@@ -942,7 +949,7 @@ export async function handleStream(
 
     // Skip candidates already known to be dead.
     if (recall(candidate, play).dead) {
-      if (logDeadSkips) console.log(`\u23ED\uFE0F Source memory (dead, skipped) [${i + 1}/${maxCandidates}]: ${candidate.title}`);
+      if (logDeadSkips) console.log(`\u23ED\uFE0F Source memory (dead, skipped) [${i + 1}/${maxCandidates}]: ${named(candidate.title)}`);
       continue;
     }
 
@@ -966,14 +973,14 @@ export async function handleStream(
       const answer = await lookUpOdd(candidate.title, play.flow, play.imdbId, { capMs: TITLE_LOOKUP_CAP_MS });
       if (req.socket.destroyed) return;
       if (answer.verdict === 'another') {
-        console.log(`\u23ED\uFE0F Skipped [${i + 1}/${maxCandidates}]: its name is another title's, "${answer.other}" (${answer.service}) — ${candidate.title}`);
+        console.log(`\u23ED\uFE0F Skipped [${i + 1}/${maxCandidates}]: its name is another title's, "${named(answer.other)}" (${answer.service}) — ${named(candidate.title)}`);
         continue;
       }
     }
 
     try {
       if (i > 0) {
-        console.log(`🔄 Trying backup [${i + 1}/${maxCandidates}]: ${candidate.title} [${candidate.indexerName}]`);
+        console.log(`🔄 Trying backup [${i + 1}/${maxCandidates}]: ${named(candidate.title)} [${candidate.indexerName}]`);
       }
 
       // The first-Source switch: on a play's first request, the first Source with a next one behind it
@@ -992,14 +999,14 @@ export async function handleStream(
           return;
         }
         // Not a failure: leave it warming, don't mark it dead, try the next.
-        console.log(`⏩ Still preparing after ${Math.round(switchMs / 1000)}s, trying next source (kept warming) [${i + 1}/${maxCandidates}]: ${candidate.title}`);
+        console.log(`⏩ Still preparing after ${Math.round(switchMs / 1000)}s, trying next source (kept warming) [${i + 1}/${maxCandidates}]: ${named(candidate.title)}`);
         warming = i;
         continue;
       }
       const streamData = waited.value;
 
       if (i > 0) {
-        console.log(`▶️ Backup stream loaded [${i + 1}/${maxCandidates}]: ${candidate.title} [${candidate.indexerName}]`);
+        console.log(`▶️ Backup stream loaded [${i + 1}/${maxCandidates}]: ${named(candidate.title)} [${candidate.indexerName}]`);
       }
 
       await deliver(candidate, streamData);
@@ -1010,7 +1017,7 @@ export async function handleStream(
       // list had run out; a Source of an indexer that refused is passed by.
       if (error instanceof WalkLimitError) {
         if (error.ceiling) break;
-        console.log(`⏭️ Passed by [${i + 1}/${maxCandidates}] (${error.message}): ${candidate.title}`);
+        console.log(`⏭️ Passed by [${i + 1}/${maxCandidates}] (${error.message}): ${named(candidate.title)}`);
         continue;
       }
       // Proxy circuit aborted (VPN IP changed / baseline unavailable / etc.) -
@@ -1033,7 +1040,7 @@ export async function handleStream(
       }
 
       const err = error as Error;
-      console.error(`\u274C Stream failed [${i + 1}/${maxCandidates}] ${candidate.title}: ${err.message}`);
+      console.error(`\u274C Stream failed [${i + 1}/${maxCandidates}] ${named(candidate.title)}: ${err.message}`);
       logPlayFailed(candidate.title, candidate.indexerName, err);
       failedFor(play, candidate);
     }

@@ -1,13 +1,14 @@
 // The Account page through a real browser: the real Codename: Kaiju server serves the built UI
 // with its fakes on loopback (ui-world/world.mjs), and headless Chromium, as the viewer, changes the password on
-// /account and then signs in through the API with the old and the new one (the username change, sign-in on and off and
-// the resets are ui-login.mjs). Also: a wrong current password or two new passwords that differ say so by the form and
+// /account (a short one from an older Version at first, which the pages remind of) and then signs in through the API with the old and the new one (the username change, an
+// older copy's first login and the resets are ui-login.mjs). Also: a wrong current password or two new passwords that differ say so by the form and
 // keep what was typed; a change Codename: Kaiju can't save changes nothing; a session signed in before the change, even in
 // the same second, is signed out; signed in, no overflow at five widths; signed out, the page asks to sign in (the app's sign-in) and then offers the change; the credits TMDB's and TVDB's terms require show once, on Account only; and the
 // signed-in page has zero axe violations and every control reached by Tab.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import bcrypt from 'bcryptjs';
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 import { createUiWorld, UI_WORLD_BOUNDARIES } from './ui-world/world.mjs';
@@ -35,9 +36,13 @@ const check = async (id, fn) => {
 
 let world, browser;
 try {
+  let user = { username: 'viewer', password: 'four' };
+  fs.mkdirSync(root + '/config', { recursive: true });
+  fs.writeFileSync(root + '/config/users.json', JSON.stringify({ jwtSecret: 'synthetic-jwt-secret', signIn: true, deviceProfiles: true, users: [{ id: 'synthetic-user',
+    username: user.username, passwordHash: bcrypt.hashSync(user.password, 10), createdAt: '2026-11-01T00:00:00.000Z',
+    manifests: [{ id: '11111111-1111-4111-8111-111111111111', name: 'King of the Kaiju', createdAt: '2026-11-01T00:00:00.000Z' }] }] }));
   world = await createUiWorld({ root });
   const { base } = world;
-  let user = await world.setupUser();
   browser = await chromium.launch();
   const login = (username, password) => fetch(base + '/api/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }),
@@ -58,6 +63,53 @@ try {
     again: page.getByLabel('New password again', { exact: true }),
     save: page.getByRole('button', { name: 'Save login' }),
     status: page.getByRole('status').filter({ hasText: /\S/ }),
+  });
+
+  await check('a password shorter than a new one may be signs in, with a reminder on the page until Not now, and on Account until a longer one is set', async () => {
+    for (const [width, colorScheme] of [[1440, 'light'], [390, 'dark']]) {
+      const { ctx, page } = await open({ width, colorScheme });
+      await page.goto(base + '/playback');
+      await page.getByLabel('Username').fill(user.username);
+      await page.getByLabel('Password', { exact: true }).fill(user.password);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      const line = page.getByRole('region', { name: 'Your password' });
+      await line.getByText('Your password has fewer than 10 characters.', { exact: false }).waitFor();
+      assert.deepEqual((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), [], `${width} ${colorScheme}`);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `${width}`);
+      if (width === 1440) {
+        await line.getByRole('button', { name: 'Not now' }).click();
+        await page.goto(base + '/account');
+      } else await line.getByRole('link', { name: 'Choose a longer one' }).click();
+      await page.getByText('It still works, but a longer one is harder to guess', { exact: false }).waitFor();
+      assert.equal(await line.count(), 0, 'said once there');
+      assert.deepEqual((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), [], `Account, ${width} ${colorScheme}`);
+      if (width === 390) {
+        const f = form(page);
+        await f.current.fill(user.password);
+        await f.next.fill('synthetic-password');
+        await f.again.fill('synthetic-password');
+        await f.save.click();
+        await page.getByRole('button', { name: 'I kept it' }).click();
+        assert.equal(await page.getByText('fewer than 10 characters', { exact: false }).count(), 0);
+        await page.reload();
+        await page.getByText(`Signed in as ${user.username}`).waitFor();
+        assert.equal(await page.getByText('fewer than 10 characters', { exact: false }).count(), 0, 'nor after a reload');
+        user = { ...user, password: 'synthetic-password', token: await page.evaluate(() => localStorage.getItem('auth_token')) };
+      }
+      await ctx.close();
+    }
+  });
+
+  await check('opening the settings renews the sign-in: the browser keeps the new one', async () => {
+    const { ctx, page } = await open();
+    const kept = () => page.evaluate(() => localStorage.getItem('auth_token'));
+    await new Promise((r) => setTimeout(r, 1100)); // a sign-in is dated in whole seconds
+    await page.evaluate((t) => localStorage.setItem('auth_token', t), user.token);
+    await page.reload();
+    await page.getByText(`Signed in as ${user.username}`).waitFor();
+    const until = (t) => JSON.parse(Buffer.from(t.split('.')[1], 'base64url')).exp;
+    assert.ok(until(await kept()) > until(user.token), 'it lasts longer than the one it was opened with');
+    await ctx.close();
   });
 
   await check('changing the password works: the page says so, the old password stops working, the new one signs in', async () => {
@@ -120,6 +172,26 @@ try {
     await ctx.close();
   });
 
+  await check('after five wrong tries the current password waits: the field counts the seconds down, then the right one works', async () => {
+    const { ctx, page } = await open({ token: user.token });
+    const f = form(page);
+    await f.current.fill('not-the-password');
+    for (let i = 0; i < 5; i++) {
+      const answered = page.waitForResponse('**/api/account/login');
+      await f.save.click();
+      assert.equal((await answered).status(), 403);
+    }
+    await page.getByText('The current password is wrong. Try again in 1 second.', { exact: false }).waitFor();
+    await page.getByText('You can try again now.', { exact: false }).first().waitFor();
+    await f.current.fill(user.password);
+    await f.next.fill('synthetic-password-after');
+    await f.again.fill('synthetic-password-after');
+    await f.save.click();
+    await page.getByRole('button', { name: 'I kept it' }).click();
+    user = { ...user, password: 'synthetic-password-after', token: await page.evaluate(() => localStorage.getItem('auth_token')) };
+    await ctx.close();
+  });
+
   await check('a change Codename: Kaiju cannot save says "Not changed" and changes nothing: the old password still signs in and the session stays', async () => {
     // The change never goes live in memory before the write succeeds, so "Not changed" never signs the viewer out.
     const { ctx, page } = await open({ token: user.token });
@@ -127,13 +199,13 @@ try {
     await f.current.fill(user.password);
     await f.next.fill('synthetic-password-unsaved');
     await f.again.fill('synthetic-password-unsaved');
-    const file = root + '/config/users.json';
-    fs.chmodSync(file, 0o444); // a read-only config folder, as on a wrong volume owner
+    const folder = root + '/config';
+    fs.chmodSync(folder, 0o555); // a read-only config folder, as on a wrong volume owner
     try {
       await f.save.click();
       await f.status.filter({ hasText: 'Not changed: Codename: Kaiju could not save the login.' }).waitFor();
     } finally {
-      fs.chmodSync(file, 0o644);
+      fs.chmodSync(folder, 0o755);
     }
     assert.equal((await login(user.username, user.password)).status, 200, 'the old password still signs in');
     assert.equal((await login(user.username, 'synthetic-password-unsaved')).status, 401, 'the unsaved one does not');
@@ -164,7 +236,7 @@ try {
     // a timer. Run late, between `fill`'s focus and its typing, it put the next password in the other field.
     for (const { next, again, says } of [
       { next: 'synthetic-password-5', again: 'synthetic-password-6', says: 'The two new passwords differ.' },
-      { next: 'abc', again: 'abc', says: 'Use at least 4 characters, or leave it empty to keep the password.' },
+      { next: '123456789', again: '123456789', says: 'Use at least 10 characters, or leave it empty to keep the password.' },
     ]) {
       const { ctx, page } = await open({ token: user.token });
       const sent = [];

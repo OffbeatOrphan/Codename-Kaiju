@@ -1,7 +1,7 @@
 /**
  * External ID Resolver
  *
- * Resolves IMDB IDs (from Stremio) to external service IDs (TMDB, TVDB, TVmaze)
+ * Resolves IMDB IDs (from Stremio) to external service IDs (TMDB, TVDB)
  * for use with Newznab indexer search parameters.
  *
  * Caches resolved IDs for 24 hours since these mappings are essentially permanent.
@@ -12,52 +12,27 @@ import NodeCache from 'node-cache';
 import { config } from './config/index.js';
 import { SEARCH_SWITCHES } from './config/searchSwitches.js';
 import { tvdbLoginBody } from './lookups/keyTests.js';
+import { timeTitleRequest } from './utils/stepTiming.js';
+import { aboutTitle, named } from './utils/appLog.js';
 
 // Cache resolved IDs for 24 hours
 const idCache = new NodeCache({ stdTTL: 86400 });
 
-/**
- * Resolve an IMDB ID to an external service ID for use as a Newznab search parameter.
- * Returns { idParam, idValue } on success, or null on failure (caller should fall back to IMDB).
- */
-export async function resolveExternalId(
-  imdbId: string,
-  type: 'movie' | 'series',
-  targetService: 'tmdb' | 'tvdb' | 'tvmaze'
-): Promise<{ idParam: string; idValue: string } | null> {
-  const cacheKey = `id:${imdbId}:${targetService}`;
-  const cached = idCache.get<{ idParam: string; idValue: string }>(cacheKey);
-  if (cached) {
-    console.log(`🔗 ID cache hit: ${imdbId} → ${targetService} = ${cached.idValue}`);
-    return cached;
-  }
+/** A title's ID at another place, as a Newznab search takes it. */
+export interface ExternalId { idParam: string; idValue: string }
 
-  try {
-    let result: { idParam: string; idValue: string } | null = null;
+/** A title's TMDB and TVDB IDs, as far as they are known. */
+export interface TitleIds { tmdb?: ExternalId; tvdb?: ExternalId }
 
-    switch (targetService) {
-      case 'tmdb':
-        result = await resolveTmdbId(imdbId, type);
-        break;
-      case 'tvdb':
-        result = await resolveTvdbId(imdbId, type);
-        break;
-      case 'tvmaze':
-        result = await resolveTvmazeId(imdbId);
-        break;
-    }
+export const tmdbIdOf = (id: number | string): ExternalId => ({ idParam: 'tmdbid', idValue: String(id) });
+export const tvdbIdOf = (id: number | string): ExternalId => ({ idParam: 'tvdbid', idValue: String(id) });
 
-    if (result) {
-      idCache.set(cacheKey, result);
-      console.log(`🔗 Resolved ${imdbId} → ${targetService} = ${result.idValue}`);
-    }
+/** Keep the ID a place found the title under, as soon as it is known: a name or runtime that fails or comes late after it
+ *  loses no ID. Kept twice as long as the names (24 h), so a name still known never stands without its ID. */
+const keepId = (imdbId: string, place: keyof TitleIds, id: ExternalId): void => { idCache.set(`id:${imdbId}:${place}`, id, 2 * 86400); };
 
-    return result;
-  } catch (error) {
-    console.warn(`⚠️  Failed to resolve ${targetService} ID for ${imdbId}:`, (error as Error).message);
-    return null;
-  }
-}
+/** The IDs the lookups of a title got so far from TMDB and TVDB (the Title lookup's, or an earlier one's); asks nobody. */
+export const knownIds = (imdbId: string): TitleIds => ({ tmdb: idCache.get<ExternalId>(`id:${imdbId}:tmdb`), tvdb: idCache.get<ExternalId>(`id:${imdbId}:tvdb`) });
 
 /** A title's original title on TMDB and the language it is in (ISO 639-1, as TMDB gives it: `es`, `ko`). */
 export interface TmdbOriginal { title: string; language?: string }
@@ -67,14 +42,19 @@ const originalOf = (title: unknown, language: unknown): TmdbOriginal | undefined
     ? { title, ...(typeof language === 'string' && language ? { language } : {}) }
     : undefined;
 
+/** TMDB genre ID for Animation. */
+const TMDB_ANIMATION_GENRE_ID = 16;
+
+const isAnimationGenres = (genreIds: unknown): boolean | undefined =>
+  Array.isArray(genreIds) ? genreIds.includes(TMDB_ANIMATION_GENRE_ID) : undefined;
+
 /**
  * Shared TMDB /find lookup — returns both the numeric ID and the canonical title.
- * Used by resolveTmdbId() (for ID resolution) and resolveTitleFromTmdb() (for title resolution).
  */
 async function findOnTmdb(
   imdbId: string,
   type: 'movie' | 'series'
-): Promise<{ id: number; title: string; year?: string; original?: TmdbOriginal } | null> {
+): Promise<{ id: number; title: string; year?: string; original?: TmdbOriginal; isAnimation?: boolean } | null> {
   const apiKey = config.searchConfig?.tmdbApiKey;
   if (!apiKey) {
     console.warn('⚠️  TMDB API key not configured');
@@ -84,53 +64,39 @@ async function findOnTmdb(
   // Detect v4 Read Access Token (JWT format, long) vs v3 API key (short hex)
   const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
 
-  const response = await axios.get(`https://api.themoviedb.org/3/find/${imdbId}`, {
+  const response = await timeTitleRequest('TMDB', 'title', () => axios.get(`https://api.themoviedb.org/3/find/${imdbId}`, {
     params: {
       external_source: 'imdb_id',
       ...(isReadAccessToken ? {} : { api_key: apiKey }),
     },
     headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
     timeout: 5000,
-  });
+  }));
 
   const data = response.data;
 
   if (type === 'movie' && data.movie_results?.length > 0) {
     const movie = data.movie_results[0];
+    keepId(imdbId, 'tmdb', tmdbIdOf(movie.id));
     const year = movie.release_date?.match(/^\d{4}/)?.[0];
-    return { id: movie.id, title: movie.title, year, original: originalOf(movie.original_title, movie.original_language) };
+    return {
+      id: movie.id, title: movie.title, year,
+      original: originalOf(movie.original_title, movie.original_language),
+      isAnimation: isAnimationGenres(movie.genre_ids),
+    };
   } else if (type === 'series' && data.tv_results?.length > 0) {
     const show = data.tv_results[0];
+    keepId(imdbId, 'tmdb', tmdbIdOf(show.id));
     const year = show.first_air_date?.match(/^\d{4}/)?.[0];
-    return { id: show.id, title: show.name, year, original: originalOf(show.original_name, show.original_language) };
+    return {
+      id: show.id, title: show.name, year,
+      original: originalOf(show.original_name, show.original_language),
+      isAnimation: isAnimationGenres(show.genre_ids),
+    };
   }
 
   console.warn(`⚠️  No TMDB ${type} result found for ${imdbId}`);
   return null;
-}
-
-/**
- * TMDB: Find by IMDB ID — returns the numeric TMDB ID for Newznab search params.
- * Also caches the canonical title as a side effect for resolveTitleFromTmdb().
- * Supports both v3 API key (query param) and v4 Read Access Token (Bearer header).
- */
-async function resolveTmdbId(
-  imdbId: string,
-  type: 'movie' | 'series'
-): Promise<{ idParam: string; idValue: string } | null> {
-  const result = await findOnTmdb(imdbId, type);
-  if (!result) return null;
-
-  // Cache the canonical title and year as side effects (avoids a second API call in resolveTitleFromTmdb)
-  if (result.title) {
-    idCache.set(`title:tmdb:${imdbId}`, result.title);
-  }
-  if (result.year) {
-    idCache.set(`year:tmdb:${imdbId}`, result.year);
-  }
-  if (result.original) idCache.set(`original:tmdb:${imdbId}`, result.original);
-
-  return { idParam: 'tmdbid', idValue: result.id.toString() };
 }
 
 /**
@@ -154,11 +120,11 @@ export async function resolveTmdbExternalIds(
   const pathSeg = type === 'movie' ? 'movie' : 'tv';
 
   try {
-    const response = await axios.get(`https://api.themoviedb.org/3/${pathSeg}/${tmdbId}/external_ids`, {
+    const response = await timeTitleRequest('TMDB', 'other IDs', () => axios.get(`https://api.themoviedb.org/3/${pathSeg}/${tmdbId}/external_ids`, {
       params: isReadAccessToken ? {} : { api_key: apiKey },
       headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
       timeout: 5000,
-    });
+    }));
     const data = response.data ?? {};
     const imdbId = typeof data.imdb_id === 'string' && /^tt\d+$/.test(data.imdb_id) ? data.imdb_id : undefined;
     const tvdbId = typeof data.tvdb_id === 'number' && data.tvdb_id > 0 ? data.tvdb_id : undefined;
@@ -186,21 +152,22 @@ export async function resolveTmdbExternalIds(
  * TMDB titles match what release groups actually use, improving text search accuracy.
  * For TV shows, use resolveTitleFromTvdb() instead.
  *
- * If resolveTmdbId() was already called (for ID-based search), the title will be
- * in cache and this returns instantly with no extra API call.
- *
  * Returns null if TMDB API key isn't configured or the lookup fails.
  */
 export async function resolveTitleFromTmdb(
   imdbId: string,
   type: 'movie' | 'series'
-): Promise<{ title: string; year?: string; original?: TmdbOriginal } | null> {
+): Promise<{ title: string; year?: string; original?: TmdbOriginal; isAnimation?: boolean } | null> {
   const titleCacheKey = `title:tmdb:${imdbId}`;
   const cachedTitle = idCache.get<string>(titleCacheKey);
   if (cachedTitle) {
     const cachedYear = idCache.get<string>(`year:tmdb:${imdbId}`);
-    console.log(`🎯 TMDB title cache hit: ${imdbId} → "${cachedTitle}"`);
-    return { title: cachedTitle, year: cachedYear, original: idCache.get<TmdbOriginal>(`original:tmdb:${imdbId}`) };
+    console.log(`🎯 TMDB title cache hit: ${imdbId} → "${named(cachedTitle)}"`);
+    return {
+      title: cachedTitle, year: cachedYear,
+      original: idCache.get<TmdbOriginal>(`original:tmdb:${imdbId}`),
+      isAnimation: idCache.get<boolean>(`isAnimation:tmdb:${imdbId}`),
+    };
   }
 
   try {
@@ -212,15 +179,10 @@ export async function resolveTitleFromTmdb(
       idCache.set(`year:tmdb:${imdbId}`, result.year);
     }
     if (result.original) idCache.set(`original:tmdb:${imdbId}`, result.original);
+    if (result.isAnimation !== undefined) idCache.set(`isAnimation:tmdb:${imdbId}`, result.isAnimation);
 
-    // Also cache the ID as a bonus (avoids a duplicate API call if ID resolution happens later)
-    const idCacheKey = `id:${imdbId}:tmdb`;
-    if (!idCache.has(idCacheKey)) {
-      idCache.set(idCacheKey, { idParam: 'tmdbid', idValue: result.id.toString() });
-    }
-
-    console.log(`🎯 TMDB title resolved: ${imdbId} → "${result.title}"`);
-    return { title: result.title, year: result.year, original: result.original };
+    console.log(`🎯 TMDB title resolved: ${imdbId} → "${named(result.title)}"`);
+    return { title: result.title, year: result.year, original: result.original, isAnimation: result.isAnimation };
   } catch (error) {
     console.warn(`⚠️  Failed to resolve TMDB title for ${imdbId}:`, (error as Error).message);
     return null;
@@ -249,14 +211,14 @@ export async function resolveRuntimeFromTmdb(imdbId: string): Promise<number | u
     if (!tmdbResult) return undefined;
 
     const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
-    const response = await axios.get(`https://api.themoviedb.org/3/movie/${tmdbResult.id}`, {
+    const response = await timeTitleRequest('TMDB', 'film', () => axios.get(`https://api.themoviedb.org/3/movie/${tmdbResult.id}`, {
       params: {
         append_to_response: 'release_dates,alternative_titles',
         ...(isReadAccessToken ? {} : { api_key: apiKey }),
       },
       headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
       timeout: 5000,
-    });
+    }));
 
     // Derive the premiere year:
     // The earliest release when it falls before the primary (theatrical) date.
@@ -289,7 +251,7 @@ export async function resolveRuntimeFromTmdb(imdbId: string): Promise<number | u
     if (typeof runtime === 'number' && runtime > 0) {
       const seconds = runtime * 60;
       idCache.set(cacheKey, seconds);
-      console.log(`🎯 TMDB runtime: ${imdbId} → ${runtime}min`);
+      console.log(`🎯 TMDB runtime: ${imdbId}${aboutTitle(` → ${runtime}min`)}`);
       return seconds;
     }
   } catch (error) {
@@ -302,7 +264,7 @@ export async function resolveRuntimeFromTmdb(imdbId: string): Promise<number | u
  * An episode's own length on TMDB in seconds (the runtime of `/tv/{id}/season/{s}/episode/{e}`), the one a Source
  * clearly shorter goes last against, asked while the search runs. Undefined when TMDB has no number for that very
  * episode (none given, or no such episode), has no key or fails: no length check then. The show's TMDB id is the one
- * its /find recorded, else /find is asked.
+ * the Title lookup got; without one TMDB is not asked again for it.
  */
 export async function resolveEpisodeRuntimeFromTmdb(imdbId: string, season: number, episode: number): Promise<number | undefined> {
   const cacheKey = `episodeRuntime:tmdb:${imdbId}:${season}:${episode}`;
@@ -311,19 +273,19 @@ export async function resolveEpisodeRuntimeFromTmdb(imdbId: string, season: numb
   const apiKey = config.searchConfig?.tmdbApiKey;
   if (!apiKey || !/^tt\d+$/.test(imdbId)) return undefined;
   try {
-    const id = idCache.get<{ idValue: string }>(`id:${imdbId}:tmdb`)?.idValue ?? (await findOnTmdb(imdbId, 'series'))?.id;
+    const id = knownIds(imdbId).tmdb?.idValue;
     if (!id) return undefined;
     const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
-    const response = await axios.get(`https://api.themoviedb.org/3/tv/${id}/season/${season}/episode/${episode}`, {
+    const response = await timeTitleRequest('TMDB', 'episode length', () => axios.get(`https://api.themoviedb.org/3/tv/${id}/season/${season}/episode/${episode}`, {
       params: isReadAccessToken ? {} : { api_key: apiKey },
       headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
       timeout: 5000,
-    });
+    }));
     const runtime = response.data?.runtime;
     if (typeof runtime === 'number' && runtime > 0) {
       const seconds = runtime * 60;
       idCache.set(cacheKey, seconds);
-      console.log(`🎯 TMDB episode runtime: ${imdbId} S${season}E${episode} → ${runtime}min`);
+      console.log(`🎯 TMDB episode runtime: ${imdbId} S${season}E${episode}${aboutTitle(` → ${runtime}min`)}`);
       return seconds;
     }
   } catch (error) {
@@ -349,11 +311,11 @@ export async function resolveTvAlternativeTitlesFromTmdb(imdbId: string): Promis
   if (!apiKey || !id) return [];
   const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
   try {
-    const response = await axios.get(`https://api.themoviedb.org/3/tv/${id}/alternative_titles`, {
+    const response = await timeTitleRequest('TMDB', 'other names', () => axios.get(`https://api.themoviedb.org/3/tv/${id}/alternative_titles`, {
       params: isReadAccessToken ? {} : { api_key: apiKey },
       headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
       timeout: 5000,
-    });
+    }));
     const results = response.data?.results;
     const names = Array.isArray(results)
       ? results.map((a: { title?: unknown }) => a?.title).filter((t): t is string => typeof t === 'string' && t.trim() !== '')
@@ -391,7 +353,7 @@ export async function detectRemake(title: string): Promise<boolean> {
   const cacheKey = `remake:${title.toLowerCase()}`;
   const cached = idCache.get<{ remake: boolean; years?: string[] }>(cacheKey);
   if (cached !== undefined) {
-    if (cached.remake) console.log(`🔄 Remake detected for "${title}": ${cached.years?.join(', ') ?? '?'} (cached)`);
+    if (cached.remake) console.log(`🔄 Remake detected for "${named(title)}"${aboutTitle(`: ${cached.years?.join(', ') ?? '?'}`)} (cached)`);
     return cached.remake;
   }
 
@@ -399,11 +361,11 @@ export async function detectRemake(title: string): Promise<boolean> {
   if (!token) return false;
 
   try {
-    const response = await axios.get('https://api4.thetvdb.com/v4/search', {
+    const response = await timeTitleRequest('TVDB', 'remakes', () => axios.get('https://api4.thetvdb.com/v4/search', {
       params: { query: title, type: 'series' },
       headers: { Authorization: `Bearer ${token}` },
       timeout: 5000,
-    });
+    }));
 
     const results = response.data?.data;
     if (!Array.isArray(results) || results.length < 2) {
@@ -426,7 +388,7 @@ export async function detectRemake(title: string): Promise<boolean> {
     if (matchingShows.length >= 2) {
       const years = [...new Set(matchingShows.map((r: any) => r.year).filter(Boolean))].sort() as string[];
       if (years.length >= 2) {
-        console.log(`🔄 Remake detected for "${title}": ${years.join(', ')}`);
+        console.log(`🔄 Remake detected for "${named(title)}"${aboutTitle(`: ${years.join(', ')}`)}`);
         idCache.set(cacheKey, { remake: true, years });
         return true;
       }
@@ -435,14 +397,15 @@ export async function detectRemake(title: string): Promise<boolean> {
     idCache.set(cacheKey, { remake: false });
     return false;
   } catch (error) {
-    console.warn(`⚠️  Remake detection failed for "${title}":`, (error as Error).message);
+    console.warn(`⚠️  Remake detection failed for "${named(title)}":`, (error as Error).message);
     return false;
   }
 }
 
 /**
  * Shared TVDB /search/remoteid lookup — returns both the numeric ID and the canonical title.
- * Used by resolveTvdbId() (for ID resolution) and resolveTitleFromTvdb() (for title resolution).
+ * Used by resolveFilmTvdbId() (a film's ID), resolveTitleFromTvdb() (a show's title) and resolveEpisodeCountFromTvdb()
+ * (its episodes).
  * Requires bearer token auth.
  */
 async function findOnTvdb(
@@ -452,10 +415,10 @@ async function findOnTvdb(
   const tvdbType = type === 'movie' ? 'movie' : 'series';
 
   const doSearch = async (token: string): Promise<{ id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string } | null> => {
-    const response = await axios.get(`https://api4.thetvdb.com/v4/search/remoteid/${imdbId}`, {
+    const response = await timeTitleRequest('TVDB', 'title', () => axios.get(`https://api4.thetvdb.com/v4/search/remoteid/${imdbId}`, {
       headers: { Authorization: `Bearer ${token}` },
       timeout: 5000,
-    });
+    }));
 
     const results = response.data?.data;
     if (results?.length > 0) {
@@ -463,6 +426,7 @@ async function findOnTvdb(
       for (const result of results) {
         const record = result[tvdbType];
         if (record?.id) {
+          keepId(imdbId, 'tvdb', tvdbIdOf(record.id));
           const year = record.year ? String(record.year) : record.firstAired?.match(/^\d{4}/)?.[0];
           let title: string = record.name || '';
           const originalLang: string | undefined = record.originalLanguage;
@@ -483,7 +447,7 @@ async function findOnTvdb(
           if (preferEnglish && title && originalLang && originalLang !== 'eng' && nameTranslations.includes('eng')) {
             const englishTitle = await fetchTvdbTranslation(record.id, tvdbType, 'eng', token);
             if (englishTitle && englishTitle !== title) {
-              console.log(`\u{1F310} TVDB translation: ${tvdbType} id=${record.id} "${title}" [${originalLang}] → "${englishTitle}" [eng]`);
+              console.log(`\u{1F310} TVDB translation: ${tvdbType} id=${record.id} "${named(title)}" [${originalLang}] → "${named(englishTitle)}" [eng]`);
               nativeTitle = title;
               title = englishTitle;
             }
@@ -507,7 +471,7 @@ async function findOnTvdb(
               aliases.push(entry.name);
             }
           }
-          console.log(`🔗 TVDB remoteid result: ${tvdbType} id=${record.id} name="${title || 'unknown'}"${year ? ` (${year})` : ''}${aliases.length ? ` aliases=${aliases.length}` : ''}`);
+          console.log(`🔗 TVDB remoteid result: ${tvdbType} id=${record.id} name="${named(title || 'unknown')}"${aboutTitle(year ? ` (${year})` : '')}${aliases.length ? ` aliases=${aliases.length}` : ''}`);
           return { id: record.id, title, year, aliases: aliases.length ? aliases : undefined, nativeTitle };
         }
       }
@@ -526,8 +490,7 @@ async function findOnTvdb(
     // If 401 (expired token), clear cache and retry with fresh token
     if (error.response?.status === 401) {
       console.log('🔗 TVDB token expired, refreshing...');
-      idCache.del('tvdb:token');
-      const newToken = await getTvdbToken();
+      const newToken = await replaceTvdbToken(token);
       if (newToken) {
         try {
           const result = await doSearch(newToken);
@@ -565,10 +528,10 @@ async function fetchTvdbTranslation(
 
   const pathSegment = type === 'movie' ? 'movies' : type === 'episode' ? 'episodes' : 'series';
   try {
-    const response = await axios.get(
+    const response = await timeTitleRequest('TVDB', 'translation', () => axios.get(
       `https://api4.thetvdb.com/v4/${pathSegment}/${id}/translations/${lang}`,
       { headers: { Authorization: `Bearer ${token}` }, timeout: 5000 },
-    );
+    ));
     const name = response.data?.data?.name;
     if (typeof name === 'string' && name.length > 0) {
       idCache.set(cacheKey, name);
@@ -627,10 +590,10 @@ export async function fetchTvdbRecordById(
     const url = `https://api4.thetvdb.com/v4/${pathSegment}/${tvdbId}/extended`;
 
     const doFetch = async (token: string): Promise<TvdbRecord | null> => {
-      const response = await axios.get(url, {
+      const response = await timeTitleRequest('TVDB', 'title', () => axios.get(url, {
         headers: { Authorization: `Bearer ${token}` },
         timeout: 5000,
-      });
+      }));
 
       const data = response.data?.data;
       if (!data || typeof data !== 'object') return null;
@@ -668,7 +631,7 @@ export async function fetchTvdbRecordById(
       if (preferEnglish && originalLang && originalLang !== 'eng' && nameTranslations.includes('eng')) {
         const englishTitle = await fetchTvdbTranslation(tvdbId, type, 'eng', token);
         if (englishTitle && englishTitle !== title) {
-          console.log(`\u{1F310} TVDB translation: ${type} id=${tvdbId} "${title}" [${originalLang}] → "${englishTitle}" [eng]`);
+          console.log(`\u{1F310} TVDB translation: ${type} id=${tvdbId} "${named(title)}" [${originalLang}] → "${named(englishTitle)}" [eng]`);
           nativeTitle = title;
           title = englishTitle;
         }
@@ -703,7 +666,7 @@ export async function fetchTvdbRecordById(
         runtime,
       };
 
-      console.log(`🆔  TVDB record: ${type} id=${tvdbId} name="${title}"${year ? ` (${year})` : ''}${foundImdb ? ` [imdb=${foundImdb}]` : ''}${aliases.length ? ` aliases=${aliases.length}` : ''}`);
+      console.log(`🆔  TVDB record: ${type} id=${tvdbId} name="${named(title)}"${aboutTitle(year ? ` (${year})` : '')}${foundImdb ? ` [imdb=${foundImdb}]` : ''}${aliases.length ? ` aliases=${aliases.length}` : ''}`);
       return record;
     };
 
@@ -722,8 +685,7 @@ export async function fetchTvdbRecordById(
       }
       if (status === 401) {
         console.log('🔗 TVDB token expired, refreshing...');
-        idCache.del('tvdb:token');
-        const newToken = await getTvdbToken();
+        const newToken = await replaceTvdbToken(token);
         if (newToken) {
           try {
             result = await doFetch(newToken);
@@ -761,33 +723,20 @@ export async function fetchTvdbRecordById(
 }
 
 /**
- * TVDB: Search by remote IMDB ID — returns the numeric TVDB ID for Newznab search params.
- * Also caches the canonical title as a side effect for resolveTitleFromTvdb().
+ * A film's TVDB ID, which the Title lookup does not ask for: TVDB's search by IMDb ID, its answer cached
+ * (knownIds), with the film's name and year beside it. Null when TVDB does not know it, has no key or fails.
  */
-async function resolveTvdbId(
-  imdbId: string,
-  type: 'movie' | 'series'
-): Promise<{ idParam: string; idValue: string } | null> {
-  const result = await findOnTvdb(imdbId, type);
+export async function resolveFilmTvdbId(imdbId: string): Promise<ExternalId | null> {
+  const result = await findOnTvdb(imdbId, 'movie');
   if (!result) return null;
-
-  // Cache the canonical title and year as side effects
-  if (result.title) {
-    idCache.set(`title:${imdbId}`, result.title);
-  }
-  if (result.year) {
-    idCache.set(`year:tvdb:${imdbId}`, result.year);
-  }
-
-  return { idParam: 'tvdbid', idValue: result.id.toString() };
+  if (result.title) idCache.set(`title:${imdbId}`, result.title);
+  if (result.year) idCache.set(`year:tvdb:${imdbId}`, result.year);
+  return tvdbIdOf(result.id);
 }
 
 /**
  * Resolve the canonical title for an IMDB ID via TVDB.
  * Primarily used for TV shows where TVDB titles closely match what release groups use.
- *
- * If resolveTvdbId() was already called (for ID-based search), the title will be
- * in cache and this returns instantly with no extra API call.
  *
  * Returns null if TVDB API key isn't configured or the lookup fails.
  */
@@ -803,7 +752,7 @@ export async function resolveTitleFromTvdb(
     const cachedYear = idCache.get<string>(`year:tvdb:${imdbId}`);
     const cachedAliases = idCache.get<string[]>(aliasesCacheKey);
     const cachedNative = idCache.get<string>(nativeTitleCacheKey);
-    console.log(`🎯 TVDB title cache hit: ${imdbId} → "${cached}"`);
+    console.log(`🎯 TVDB title cache hit: ${imdbId} → "${named(cached)}"`);
     return { title: cached, year: cachedYear, aliases: cachedAliases, nativeTitle: cachedNative || undefined };
   }
 
@@ -823,13 +772,7 @@ export async function resolveTitleFromTvdb(
     // Cache native title (empty-string sentinel for known-no-substitution).
     idCache.set(nativeTitleCacheKey, result.nativeTitle ?? '');
 
-    // Also cache the ID as a bonus
-    const idCacheKey = `id:${imdbId}:tvdb`;
-    if (!idCache.has(idCacheKey)) {
-      idCache.set(idCacheKey, { idParam: 'tvdbid', idValue: result.id.toString() });
-    }
-
-    console.log(`🎯 TVDB title resolved: ${imdbId} → "${result.title}"`);
+    console.log(`🎯 TVDB title resolved: ${imdbId} → "${named(result.title)}"`);
     return { title: result.title, year: result.year, aliases: result.aliases, nativeTitle: result.nativeTitle };
   } catch (error) {
     console.warn(`⚠️  Failed to resolve TVDB title for ${imdbId}:`, (error as Error).message);
@@ -848,92 +791,114 @@ export function getCachedTitleByImdb(imdbId: string): string | undefined {
     ?? idCache.get<string>(`title:tmdb:${imdbId}`);
 }
 
+/** How long after a TVDB login its token is renewed, and after a failed one the login is tried again: fixed values, no
+ *  settings. */
+const TVDB_RENEW_MS = 20 * 3_600_000;
+const TVDB_RETRY_MS = 3_600_000;
+
+/** The TVDB login running now, shared by everyone who needs a token. */
+let tvdbLogin: Promise<string | null> | null = null;
+/** The renewals' next login, while Codename: Kaiju keeps the token fresh (`startTvdbTokenRenewals`). */
+let renewals: { next?: NodeJS.Timeout } | undefined;
+
 /**
- * Clear the cached TVDB bearer token. Called when the user changes their TVDB
- * API key so the next request re-authenticates with the new key instead of
- * using the stale token issued for the old key.
+ * Drop the TVDB token. Called when the TVDB key or PIN changes: the token belongs to the old one. A login still
+ * running with the old one is left behind too (`logInToTvdb`), and while the token is kept fresh a new one is fetched at
+ * once.
  */
 export function clearTvdbToken(): void {
   idCache.del('tvdb:token');
+  tvdbLogin = null;
+  renewTvdbToken();
 }
 
-// Concurrent 401-retry sites all clear and re-fetch the token. Without dedup,
-// each fires its own login. One shared promise across callers prevents the
-// duplicate-login race.
-let inFlightTokenRefresh: Promise<string | null> | null = null;
-
 /**
- * Get a TVDB bearer token, cached for 23 hours. Concurrent callers share a
- * single in-flight login when the cache is empty.
+ * Keep the TVDB token fresh from now on, so no title waits for a login: fetched now, in the background, and renewed
+ * 20 h after each login, or tried again an hour after a failed one. The token in use stays in use until a new one has
+ * come, for its 23 h at most. With no TVDB key nothing is asked. Returns what ends it, for the tests: the server keeps
+ * at it until it stops.
  */
+export function startTvdbTokenRenewals(): () => void {
+  renewals = {};
+  renewTvdbToken();
+  return () => {
+    clearTimeout(renewals?.next);
+    renewals = undefined;
+  };
+}
+
+/** Fetch a new token now, past the kept one, when the token is kept fresh and there is a key. */
+function renewTvdbToken(): void {
+  clearTimeout(renewals?.next);
+  if (renewals && config.searchConfig?.tvdbApiKey) void logInToTvdb();
+}
+
+/** Get a TVDB bearer token: the one kept (23 h), else a login's, which concurrent callers share. */
 export async function getTvdbToken(): Promise<string | null> {
   const cached = idCache.get<string>('tvdb:token');
   if (cached) {
     console.log('🔗 Using cached TVDB token');
     return cached;
   }
-
-  if (inFlightTokenRefresh) {
-    return inFlightTokenRefresh;
-  }
-
-  inFlightTokenRefresh = (async (): Promise<string | null> => {
-    const apiKey = config.searchConfig?.tvdbApiKey;
-    if (!apiKey) {
-      console.warn('⚠️  TVDB API key not configured');
-      return null;
-    }
-
-    try {
-      console.log('🔗 Requesting new TVDB token...');
-      const response = await axios.post('https://api4.thetvdb.com/v4/login', tvdbLoginBody(apiKey, config.searchConfig?.tvdbPin), {
-        timeout: 5000,
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-      const token = response.data?.data?.token;
-      if (token) {
-        idCache.set('tvdb:token', token, 82800); // 23 hours
-        console.log('🔗 TVDB token obtained successfully');
-        return token;
-      }
-      // Never log the response body: it can echo back account details.
-      console.warn(`⚠️  TVDB login failed: no token in response (status ${response.status})`);
-    } catch (error: any) {
-      const status = error.response?.status;
-      if (status) {
-        console.warn(`⚠️  TVDB login failed (status ${status})`);
-      } else {
-        console.warn(`⚠️  TVDB login failed (network error: ${(error as Error).message})`);
-      }
-    }
-
-    return null;
-  })().finally(() => {
-    inFlightTokenRefresh = null;
-  });
-
-  return inFlightTokenRefresh;
+  return logInToTvdb();
 }
 
-/**
- * TVmaze: Lookup by IMDB ID (free, no auth needed)
- * GET https://api.tvmaze.com/lookup/shows?imdb={imdb_id}
- */
-async function resolveTvmazeId(
-  imdbId: string
-): Promise<{ idParam: string; idValue: string } | null> {
-  const response = await axios.get('https://api.tvmaze.com/lookup/shows', {
-    params: { imdb: imdbId },
-    timeout: 5000,
-  });
+/** Another token for one TVDB refused (401): the refused one is dropped, unless a new one has already taken its place. */
+function replaceTvdbToken(refused: string): Promise<string | null> {
+  if (idCache.get<string>('tvdb:token') === refused) idCache.del('tvdb:token');
+  return getTvdbToken();
+}
 
-  const tvmazeId = response.data?.id;
-  if (tvmazeId) {
-    return { idParam: 'tvmazeid', idValue: tvmazeId.toString() };
+/** Log in to TVDB, or join the login running, and keep its token; the next renewal counts from its end. When the key or
+ *  PIN changed meanwhile its token is not kept, and whoever waited for it gets the new key's. */
+function logInToTvdb(): Promise<string | null> {
+  if (tvdbLogin) return tvdbLogin;
+  const login: Promise<string | null> = askTvdbForToken().then(token => {
+    if (tvdbLogin !== login) return getTvdbToken();
+    tvdbLogin = null;
+    if (token) idCache.set('tvdb:token', token, 82800); // 23 hours
+    if (renewals) {
+      clearTimeout(renewals.next);
+      renewals.next = setTimeout(renewTvdbToken, token ? TVDB_RENEW_MS : TVDB_RETRY_MS);
+      renewals.next.unref();
+    }
+    return token;
+  });
+  tvdbLogin = login;
+  return login;
+}
+
+/** TVDB's answer to a login with the key and PIN set now: its token, or null when it gave none (the log says why). */
+async function askTvdbForToken(): Promise<string | null> {
+  const apiKey = config.searchConfig?.tvdbApiKey;
+  if (!apiKey) {
+    console.warn('⚠️  TVDB API key not configured');
+    return null;
   }
 
-  console.warn(`⚠️  No TVmaze result found for ${imdbId}`);
+  try {
+    console.log('🔗 Requesting new TVDB token...');
+    const response = await timeTitleRequest('TVDB', 'login', () => axios.post('https://api4.thetvdb.com/v4/login', tvdbLoginBody(apiKey, config.searchConfig?.tvdbPin), {
+      timeout: 5000,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+
+    const token = response.data?.data?.token;
+    if (token) {
+      console.log('🔗 TVDB token obtained successfully');
+      return token;
+    }
+    // Never log the response body: it can echo back account details.
+    console.warn(`⚠️  TVDB login failed: no token in response (status ${response.status})`);
+  } catch (error: any) {
+    const status = error.response?.status;
+    if (status) {
+      console.warn(`⚠️  TVDB login failed (status ${status})`);
+    } else {
+      console.warn(`⚠️  TVDB login failed (network error: ${(error as Error).message})`);
+    }
+  }
+
   return null;
 }
 
@@ -973,9 +938,6 @@ interface SeriesEpisodeResult {
  * failed page once; any other error aborts and returns undefined.
  */
 async function fetchTvdbSeriesEpisodesByTvdbId(tvdbId: number, logLabel: string): Promise<TvdbSeriesEpisodeData | undefined> {
-  let token = await getTvdbToken();
-  if (!token) return undefined;
-
   const seasonCounts: Record<number, number> = {};
   const episodes: Record<number, Record<number, { runtime?: number; name?: string; absoluteNumber?: number }>> = {};
   let pageCount = 0;
@@ -985,35 +947,38 @@ async function fetchTvdbSeriesEpisodesByTvdbId(tvdbId: number, logLabel: string)
 
   while (nextUrl) {
     if (pageCount >= TVDB_PAGINATION_CAP) {
-      console.warn(`⚠️  TVDB episode pagination cap reached for ${logLabel} (${TVDB_PAGINATION_CAP} pages), falling through to Cinemeta`);
+      console.warn(`⚠️  TVDB episode pagination cap reached for ${named(logLabel)} (${TVDB_PAGINATION_CAP} pages), falling through to Cinemeta`);
       return undefined;
     }
 
+    // Each page by the token kept now: the key can change while a long list is read.
+    const token = await getTvdbToken();
+    if (!token) return undefined;
+
+    const pageUrl = nextUrl;
     let response: any;
     try {
-      response = await axios.get(nextUrl, {
+      response = await timeTitleRequest('TVDB', 'episodes', () => axios.get(pageUrl, {
         headers: { Authorization: `Bearer ${token}` },
         timeout: TVDB_PER_PAGE_TIMEOUT_MS,
-      });
+      }), pageCount + 1);
     } catch (error: any) {
       if (error.response?.status === 401) {
         // Token expired mid-pagination. Refresh and retry this page once.
         console.log('🔗 TVDB token expired mid-pagination, refreshing');
-        idCache.del('tvdb:token');
-        const fresh = await getTvdbToken();
+        const fresh = await replaceTvdbToken(token);
         if (!fresh) return undefined;
-        token = fresh;
         try {
-          response = await axios.get(nextUrl, {
-            headers: { Authorization: `Bearer ${token}` },
+          response = await timeTitleRequest('TVDB', 'episodes', () => axios.get(pageUrl, {
+            headers: { Authorization: `Bearer ${fresh}` },
             timeout: TVDB_PER_PAGE_TIMEOUT_MS,
-          });
+          }), pageCount + 1);
         } catch (retryError) {
-          console.warn(`⚠️  TVDB episode fetch retry failed for ${logLabel}:`, (retryError as Error).message);
+          console.warn(`⚠️  TVDB episode fetch retry failed for ${named(logLabel)}:`, (retryError as Error).message);
           return undefined;
         }
       } else {
-        console.warn(`⚠️  TVDB episode fetch failed for ${logLabel} on page ${pageCount}:`, error.message);
+        console.warn(`⚠️  TVDB episode fetch failed for ${named(logLabel)} on page ${pageCount}:`, error.message);
         return undefined;
       }
     }
@@ -1141,7 +1106,7 @@ function logEpisodeResult(label: string, season: number, result: SeriesEpisodeRe
   const nameStr = result.episodeName ? ` [${result.episodeName}]` : '';
   const absStr = result.absoluteNumber ? ` [abs E${result.absoluteNumber}]` : '';
   const airedStr = result.episodeAired ? ` [aired ${result.episodeAired}]` : '';
-  console.log(`🔗 TVDB episode count: ${label} S${seasonStr} → ${result.count} episodes${runtimeStr}${nameStr}${absStr}${airedStr}`);
+  console.log(`🔗 TVDB episode count: ${named(label)} S${seasonStr}${aboutTitle(` → ${result.count} episodes${runtimeStr}`)}${named(nameStr)}${absStr}${airedStr}`);
 }
 
 /**
@@ -1206,7 +1171,7 @@ export async function resolveEpisodeCountFromTvdbId(
   try {
     data = await getOrFetchSeriesEpisodes(tvdbId, logLabel);
   } catch (error) {
-    console.warn(`⚠️  TVDB episode count lookup failed for ${logLabel} S${season}:`, (error as Error).message);
+    console.warn(`⚠️  TVDB episode count lookup failed for ${named(logLabel)} S${season}:`, (error as Error).message);
     return undefined;
   }
   if (!data) return undefined;

@@ -78,11 +78,11 @@ export function installAddress(f: AddressFacts): InstallAddress {
   if (!f.inContainer) {
     const ip = lanAddress(f.interfaces);
     if (ip) return { base: `http://${ip}:${port}`, from: 'lan' };
-    return { base: null, why: 'Codename: Kaiju can\'t see a network address other devices reach this machine at. Type the address below, or open these settings from it.' };
+    return { base: null, why: 'Codename: Kaiju can\'t see a network address other devices reach this computer at. Type the address below, or open these settings from it.' };
   }
   return {
     base: null,
-    why: "Codename: Kaiju runs in a container, so it can't see this machine's address on your network. Type the address below (for example http://192.168.1.20:1337), or open these settings from it.",
+    why: "Codename: Kaiju runs in a container, so it can't see this computer's address on your network. Type the address below (for example http://192.168.1.20:1337), or open these settings from it.",
   };
 }
 
@@ -136,7 +136,7 @@ export function typedAddress(typed: unknown): { base: string } | { error: string
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return { error: 'The address starts with http:// or https://.' };
   if (u.search || u.hash || u.username) return { error: 'Type only the address and port, such as http://192.168.1.20:1337.' };
   if (isLoopback(u.hostname.replace(/^\[|\]$/g, ''))) {
-    return { error: 'That address only works on this machine. Type the one other devices use, such as http://192.168.1.20:1337.' };
+    return { error: 'That address only works on this computer. Type the one other devices use, such as http://192.168.1.20:1337.' };
   }
   return { base: `${u.origin}${u.pathname}`.replace(/\/+$/, '') };
 }

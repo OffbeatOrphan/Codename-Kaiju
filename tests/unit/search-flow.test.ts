@@ -50,6 +50,15 @@ test('the strict rule passes a release whose name was mis-decoded and its accent
     { ok: true, why: '', fits: 'the name and episode fit' });
 });
 
+test('a chain of episodes names only its own; a range names every one between its ends', () => {
+  // Invented names, the same as the quick check's copy is tested on (test_episode_markers_no_recording_holds)
+  const title: FlowTitle = { type: 'series', name: 'Some Show', season: 3, episode: 7 };
+  for (const [release, right] of [['Some.Show.S03E06-E08.1080p.WEB', true], ['Some.Show.S03E06E07.1080p', true],
+    ['Some.Show.S03E06E08.1080p', false], ['Some.Show.S03E05E06-E08.1080p', true]] as const) {
+    assert.equal(strictMatch(release, title).ok, right, release);
+  }
+});
+
 /** The first row of the table for this release and label. */
 function row(release: string, label: string): Row {
   const found = table().find(r => r.release === release && r.label === label);

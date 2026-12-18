@@ -149,7 +149,14 @@ func (s *Server) readLoop(ctx context.Context, conn net.Conn, ds *doorState, slo
 // ask gets a slot its answer: from memory, or from the provider.
 func (d *doorState) ask(ctx context.Context, sl *slot) {
 	if !d.door.Guards {
-		sl.pending = d.srv.up.Submit(ctx, nntp.Request{Verb: sl.verb, MsgID: sl.msgid, Priority: nntp.Check, Side: d.door.Side})
+		req := nntp.Request{Verb: sl.verb, MsgID: sl.msgid, Priority: nntp.Check, Side: d.door.Side}
+		if sl.verb != nntp.BODY || d.door.Copies == nil {
+			sl.pending = d.srv.up.Submit(ctx, req)
+			return
+		}
+		p := nntp.NewPending()
+		sl.pending = p
+		d.srv.wg.Go(func() { p.Resolve(d.door.Copies.Body(ctx, d.srv.up, req)) })
 		return
 	}
 	if sl.verb == nntp.BODY {

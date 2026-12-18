@@ -73,14 +73,15 @@ try {
     await box.waitFor();
     assert.equal(await box.inputValue(), link());
     await page.getByText("Built from this computer's address on your network, which Codename: Kaiju's helper found, http://192.168.1.20:1338", { exact: false }).waitFor();
-    assert.equal(await page.getByLabel("This machine's address", { exact: true }).count(), 0, 'nothing to type');
+    assert.equal(await page.getByLabel("This computer's address", { exact: true }).count(), 0, 'nothing to type');
+    await page.getByText("Codename: Kaiju is for use at home. Don't forward its port from your router.", { exact: false }).waitFor({ timeout: 3000 });
   };
 
   await check('without the helper\'s file the Install page is as today: opened at localhost it asks for the address, opened at a network address it uses that', async () => {
     await installAtLocalhost();
-    await page.getByLabel("This machine's address", { exact: true }).waitFor();
+    await page.getByLabel("This computer's address", { exact: true }).waitFor();
     const lan = await getWithHost(world.base, '/api/install/link', `codename-kaiju.lan:${port()}`, token);
-    assert.deepEqual(lan.json, { url: link(`codename-kaiju.lan:${port()}`), address: `http://codename-kaiju.lan:${port()}`, from: 'browser' });
+    assert.deepEqual(lan.json, { url: link(`codename-kaiju.lan:${port()}`), profiles: [{ name: 'King of the Kaiju', default: true, url: link(`codename-kaiju.lan:${port()}`) }], address: `http://codename-kaiju.lan:${port()}`, from: 'browser' });
   });
 
   await check('a helper\'s file with only the install\'s sleep fact changes nothing', async () => {
@@ -95,7 +96,7 @@ try {
     await showsHelpersLink();
     // The helper's address comes before the browser's: a viewer at any address gets the same link.
     const lan = await getWithHost(world.base, '/api/install/link', `codename-kaiju.lan:${port()}`, token);
-    assert.deepEqual(lan.json, { url: link(), address: 'http://192.168.1.20:1338', from: 'helper' });
+    assert.deepEqual(lan.json, { url: link(), profiles: [{ name: 'King of the Kaiju', default: true, url: link() }], address: 'http://192.168.1.20:1338', from: 'helper' });
   });
 
   await check('Codename: Kaiju restarted with its config folder kept still links to the helper\'s address', async () => {
@@ -122,7 +123,7 @@ try {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ address: 'http://192.168.1.21:1338' }) });
     assert.equal(saved.status, 200, await saved.text());
     const r = await getWithHost(world.base, '/api/install/link', `localhost:${port()}`, token);
-    assert.deepEqual(r.json, { url: link('192.168.1.21:1338'), address: 'http://192.168.1.21:1338', from: 'saved' });
+    assert.deepEqual(r.json, { url: link('192.168.1.21:1338'), profiles: [{ name: 'King of the Kaiju', default: true, url: link('192.168.1.21:1338') }], address: 'http://192.168.1.21:1338', from: 'saved' });
   });
 
   await ctx.close();

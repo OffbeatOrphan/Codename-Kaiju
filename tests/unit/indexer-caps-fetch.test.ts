@@ -120,14 +120,14 @@ test("the captured caps of both indexers are kept as sent, and give the ID ways 
   assert.deepEqual(ninja.caps, { version: CAPS_VERSION, movieSearchParams: ['q', 'imdbid', 'genre'],
     tvSearchParams: ['q', 'rid', 'tvdbid', 'imdbid', 'tvmazeid', 'season', 'ep'] });
   assert.deepEqual(waysOf('movie', ds.caps), ['imdb', 'text']);
-  assert.deepEqual(waysOf('tv', ds.caps), ['imdb', 'tmdb', 'tvdb', 'tvmaze', 'text']);
+  assert.deepEqual(waysOf('tv', ds.caps), ['imdb', 'tmdb', 'tvdb', 'text']);
   assert.deepEqual(waysOf('movie', ninja.caps), ['imdb', 'text']);
-  assert.deepEqual(waysOf('tv', ninja.caps), ['imdb', 'tvdb', 'tvmaze', 'text']);
+  assert.deepEqual(waysOf('tv', ninja.caps), ['imdb', 'tvdb', 'text']);
 });
 
 test("an episode is asked by TMDB when the indexer's TV caps list tmdbid: the show's TMDB id with its season and episode", async () => {
   const asked: Asked[] = [];
-  // TV caps with IMDb and TMDB only, so no other ID is looked up (TVDB and TVmaze would ask the internet)
+  // TV caps with IMDb and TMDB only, so no other ID is asked by
   configData.indexers = [indexer('DrunkenSlug', await listen(fakeIndexer(DS_CAPS, asked)),
     { version: CAPS_VERSION, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q', 'imdbid', 'tmdbid', 'season', 'ep'] })];
   await quiet(() => indexerSearch(...withListRule({ type: 'series', imdbId: 'tt0903747', title: 'Breaking Bad', year: '2008', season: 1,

@@ -18,6 +18,7 @@ concurrency:
 jobs:
   go:
     name: Distributor test
+    if: github.repository_owner == 'OffbeatOrphan'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -42,6 +43,7 @@ jobs:
 
   altmount:
     name: Distributor with AltMount
+    if: github.repository_owner == 'OffbeatOrphan'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:

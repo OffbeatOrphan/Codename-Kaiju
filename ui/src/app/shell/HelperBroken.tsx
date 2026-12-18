@@ -35,7 +35,7 @@ export function HelperBroken() {
       <StateLine tone="warn">
         {notBack
           ? 'Codename: Kaiju has not answered for 15 minutes. Check that the computer is on and connected.'
-          : 'The Kaiju Version Helper on your computer stopped, and Codename: Kaiju could not repair it. Films still play, but the computer can fall asleep during one.'}
+          : 'The updater on your computer stopped, and Codename: Kaiju could not repair it. Films still play, but the computer can fall asleep during one.'}
       </StateLine>
       <p className="m-0">
         {notBack ? 'If it is, paste this line in a terminal on the computer' : 'On the computer, paste this line in a terminal'} and type the computer's password when asked. Your settings are kept. This box goes away a few minutes later.

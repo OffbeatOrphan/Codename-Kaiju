@@ -150,7 +150,7 @@ export class HelperRepair {
 
   private async newest(): Promise<{ tag: string; urls: Record<string, string> }> {
     const list: unknown = JSON.parse((await download(this.place(), LIST_BYTES)).toString('utf8'));
-    if (!Array.isArray(list) || !isVersion(this.version)) throw new Error('the Releases list could not be read');
+    if (!Array.isArray(list) || !isVersion(this.version)) throw new Error('the list of releases could not be read');
     const test = this.version.includes('-test.');
     let best: { tag: string; number: string; urls: Record<string, string> } | null = null;
     for (const r of list) {
@@ -162,7 +162,7 @@ export class HelperRepair {
       if (Object.keys(urls).length < Object.keys(FILES).length) continue;
       if (!best || isNewer(number, best.number)) best = { tag: `v${number}`, number, urls };
     }
-    if (!best) throw new Error('no signed Version in the Releases list is as new as this one');
+    if (!best) throw new Error('no signed version in the list of releases is as new as this one');
     return best;
   }
 }

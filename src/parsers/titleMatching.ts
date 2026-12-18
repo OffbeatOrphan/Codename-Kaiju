@@ -9,6 +9,7 @@ import { parseYear } from './metadataParsers.js';
 import type { NZBSearchResult } from '../types.js';
 import type { SearchSwitches } from '../config/searchSwitches.js';
 import { slog } from './searchLogger.js';
+import { named } from '../utils/appLog.js';
 
 // --- Title normalization ---
 
@@ -316,7 +317,7 @@ export function titleContainsSeasonPack(title: string, season: number): { matche
     const b = parseInt(m[2], 10);
     if (Math.min(a, b) <= season && season <= Math.max(a, b)) {
       const seasonSpan = Math.abs(b - a) + 1;
-      console.debug(`📦 Range match: S${m[1]}-S${m[2]} covers S${season} in ${title}`);
+      console.debug(`📦 Range match: S${m[1]}-S${m[2]} covers S${season} in ${named(title)}`);
       return { matched: true, seasonSpan };
     }
   }
@@ -325,7 +326,7 @@ export function titleContainsSeasonPack(title: string, season: number): { matche
     const b = parseInt(m[2], 10);
     if (Math.min(a, b) <= season && season <= Math.max(a, b)) {
       const seasonSpan = Math.abs(b - a) + 1;
-      console.debug(`📦 Range match: S${m[1]}.S${m[2]} covers S${season} in ${title}`);
+      console.debug(`📦 Range match: S${m[1]}.S${m[2]} covers S${season} in ${named(title)}`);
       return { matched: true, seasonSpan };
     }
   }
@@ -461,7 +462,7 @@ export async function runSeriesPackQueries<T extends NZBSearchResult>(opts: {
   const tag = opts.logPrefix ? `[${opts.logPrefix}] ` : '';
 
   const runQuery = async (q: string, label: string): Promise<T[]> => {
-    slog(`🔍 ${tag}Series-pack search for: ${q}`);
+    slog(`🔍 ${tag}Series-pack search for: ${named(q)}`);
     const results = await opts.searchFn(q);
     const before = results.length;
     const matched = results.filter(r => opts.isTitleMatch(r.title));
@@ -469,11 +470,11 @@ export async function runSeriesPackQueries<T extends NZBSearchResult>(opts: {
     if (before !== tagged.length) {
       const keptLinks = new Set(tagged.map(p => p.link));
       const removed = results.filter(r => !keptLinks.has(r.link));
-      slog(`   📦 ${tag}Series-pack filter [${label}]: ${before} → ${tagged.length} (removed ${removed.length} mismatches)`);
-      removed.forEach(r => slog(`      ✂️  ${r.title}`));
+      slog(`   📦 ${tag}Series-pack filter [${named(label)}]: ${before} → ${tagged.length} (removed ${removed.length} mismatches)`);
+      removed.forEach(r => slog(`      ✂️  ${named(r.title)}`));
     }
     if (tagged.length > 0) {
-      slog(`   📦 ${tag}Found ${tagged.length} series-pack candidate(s) for "${label}"`);
+      slog(`   📦 ${tag}Found ${tagged.length} series-pack candidate(s) for "${named(label)}"`);
     }
     return tagged;
   };

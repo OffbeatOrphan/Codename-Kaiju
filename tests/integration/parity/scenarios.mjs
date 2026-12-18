@@ -3,12 +3,13 @@
 // on what the player receives and on the fake Backend's recorded requests.
 import assert from 'node:assert/strict';
 import { assertBytes } from './bytes.mjs';
+import { linkContents } from './links.mjs';
 import { scrambledRarSet, rar5VideoFirstArticle } from './fake-nntp.mjs';
 
 const mediaFor = tag => Buffer.from(`Codename: Kaiju parity bytes for ${tag}: 0123456789abcdefghijklmnopqrstuvwxyz`);
 
 function streamUrl(kaiju, nzbUrl, title) {
-  const t = Buffer.from(JSON.stringify({ url: nzbUrl, title, indexer: 'Parity', ty: 'movie' })).toString('base64url');
+  const t = linkContents({ nzbUrl, title, indexerName: 'Parity' }, { ty: 'movie' });
   return `${kaiju}/stremio/synthetic-manifest/play/stream/movie.mkv?t=${t}`;
 }
 
@@ -18,7 +19,7 @@ async function play(url, range) {
 }
 
 function seriesUrl(kaiju, nzbUrl, title, season, episode, pack) {
-  const t = Buffer.from(JSON.stringify({ url: nzbUrl, title, indexer: 'Parity', ty: 'series', season, episode, ...(pack ? { seasonpack: 1, epcount: 3 } : {}) })).toString('base64url');
+  const t = linkContents({ nzbUrl, title, indexerName: 'Parity' }, { ty: 'series', season, episode, ...(pack ? { seasonpack: 1, epcount: 3 } : {}) });
   return `${kaiju}/stremio/synthetic-manifest/play/stream/series.mkv?t=${t}`;
 }
 

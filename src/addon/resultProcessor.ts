@@ -13,10 +13,12 @@
  */
 
 import { config } from '../config/index.js';
+import type { FilterConfig } from '../types.js';
 import { stripBareArchiveParts, deduplicateByUrl, deduplicateByIndexerContent } from './dedup.js';
 import { applyRemakeFilter, applyQualityFilters } from './filters.js';
 import { sortResults } from './sort.js';
 import { applyStreamLimits } from './limits.js';
+import { named } from '../utils/appLog.js';
 
 // Re-export the individual passes so downstream callers can import from
 // resultProcessor without caring about the submodule split.
@@ -36,12 +38,12 @@ export function deduplicateAndPreFilter(allResults: any[], hasRemake?: boolean, 
 
 /**
  * User-preference-dependent processing: junk filter, dedup-by-url, the Results settings (hidden resolutions, the
- * prefer order, entries per resolution; one set for movies and TV).
+ * prefer order, entries per resolution; one set for movies and TV, the asking Device profile's).
  * Runs on every request (including cache hits) to reflect current settings.
  * Deprioritized packs (yearless remake season packs) are filtered separately
  * and appended after sorting but before the limit.
  */
-export function applyUserFilters(results: any[], deprioritizedPacks?: any[], options?: { quiet?: boolean; timings?: { sortMs: number } }): any[] {
+export function applyUserFilters(results: any[], deprioritizedPacks?: any[], options?: { quiet?: boolean; timings?: { sortMs: number }; filters?: FilterConfig }): any[] {
   // The sort's time, handed back so the list's step lines can show the filters and the sort apart.
   const sorted = (fn: () => any[]): any[] => {
     const t0 = performance.now();
@@ -51,7 +53,8 @@ export function applyUserFilters(results: any[], deprioritizedPacks?: any[], opt
   results = deduplicateByIndexerContent(results);
   results = deduplicateByUrl(results);
 
-  const filterConfig = config.filters;
+  // The asking Device profile's Results settings (`resultsSettingsFor`); the default's without one.
+  const filterConfig = options?.filters ?? config.filters;
   results = applyQualityFilters(results, filterConfig);
   let filteredDeprioritized = deprioritizedPacks?.length ? applyQualityFilters(deprioritizedPacks, filterConfig) : [];
   if (filteredDeprioritized.length) {
@@ -74,7 +77,7 @@ export function applyUserFilters(results: any[], deprioritizedPacks?: any[], opt
       visible.forEach((r, i) => {
         const tag = r.isSeasonPack ? '📦' : '🎬';
         const idx = (i + 1).toString().padStart(3, ' ');
-        console.log(`   ${idx}. ${tag} ${r.title} [${r.indexerName ?? 'unknown'}]`);
+        console.log(`   ${idx}. ${tag} ${named(r.title)} [${r.indexerName ?? 'unknown'}]`);
       });
       if (results.length > FINAL_RESULTS_LOG_LIMIT) {
         console.log(`   ... and ${results.length - FINAL_RESULTS_LOG_LIMIT} more`);

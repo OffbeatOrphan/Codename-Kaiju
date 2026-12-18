@@ -18,6 +18,12 @@ export const RESOLUTIONS = ['4k', '1440p', '1080p', '720p', 'Unknown', '576p', '
 
 export const MAX_PER_RESOLUTION = 50;
 
+/** Codename: Kaiju's own Results settings: every resolution shown, today's prefer order, no limit per resolution. A
+ *  config without saved ones gets them, and so does a new Device profile. */
+export function defaultResultsSettings(): { sortOrder: string[]; enabledPriorities: { resolution: Record<string, boolean> } } {
+  return { sortOrder: [...PREFER_DEFAULT], enabledPriorities: { resolution: {} } };
+}
+
 type Filters = Record<string, unknown> & {
   sortOrder?: unknown;
   enabledSorts?: Record<string, unknown>;
@@ -50,6 +56,15 @@ export function foldResultsSettings(c: Record<string, unknown>): boolean {
     if (JSON.stringify(next) !== JSON.stringify(f)) { c.filters = next; changed = true; }
   }
   return changed;
+}
+
+/** One set of the three as a save sends it, kept as a save of the Results settings keeps it (`foldResultsSettings`:
+ *  anything else dropped), or refused in words (`validateResultsSettings`). */
+export function savedResultsSettings(sent: unknown): Record<string, unknown> {
+  if (!sent || typeof sent !== 'object') throw new Error('The Results settings are missing.');
+  const kept = reduce(sent as Filters);
+  validateResultsSettings(kept as Filters);
+  return kept;
 }
 
 /** Refuse, in words, Results settings the page could not have sent. */

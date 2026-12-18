@@ -7,6 +7,12 @@
  * (including multi-part RAR, 7z, ZIP, and obfuscated filenames).
  */
 
+/** The file name a subject quotes; undefined without one (empty quotes `""`, or a quote cut off). */
+export function quotedFilename(subject: string): string | undefined {
+  const quoted = subject.match(/"([^"]+)"/)?.[1];
+  return quoted?.trim() ? quoted : undefined;
+}
+
 /**
  * Extract filename from NZB subject line
  * Handles formats like:
@@ -14,11 +20,9 @@
  *   Movie.2024.mkv.part001.rar (1/96)
  */
 export function extractFilename(subject: string): string {
-  // Try to extract filename from quotes first (ignore empty quotes like "")
-  const quoteMatch = subject.match(/"([^"]+)"/);
-  if (quoteMatch && quoteMatch[1].trim()) {
-    return quoteMatch[1];
-  }
+  // Try to extract filename from quotes first
+  const quoted = quotedFilename(subject);
+  if (quoted !== undefined) return quoted;
 
   // Try to extract a filename with a known extension from square brackets
   // Handles patterns like: [Group]-[Filename.mkv]-[1/15] - "" yEnc

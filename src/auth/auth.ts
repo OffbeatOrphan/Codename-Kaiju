@@ -13,21 +13,32 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import type { User, UsersData, Manifest } from '../types.js';
+import { keepOutOfLog, named } from '../utils/appLog.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const USERS_FILE = path.join(__dirname, '..', '..', 'config', 'users.json');
 
 let usersData: UsersData = { jwtSecret: '', users: [] };
+keepOutOfLog(() => ({ settings: usersData, installKeys: usersData.users.flatMap(u => (u.manifests ?? []).map(m => m.id)) }));
+
+/** A login file that is there but can't be read is no new copy: nothing is written, and the settings and links stay closed. */
+export const USERS_UNREADABLE = 'Codename: Kaiju can\'t read its login file, config/users.json, so its settings and install links stay closed. It has left it as it is: mend or restore the file, then restart Codename: Kaiju.';
+let unreadable = false;
+export const usersUnreadable = (): boolean => unreadable;
 
 function loadUsersFile(): void {
-  try {
-    if (fs.existsSync(USERS_FILE)) {
-      const raw = fs.readFileSync(USERS_FILE, 'utf-8');
-      usersData = JSON.parse(raw);
+  if (fs.existsSync(USERS_FILE)) {
+    try {
+      const read = JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8'));
+      if (!read || typeof read !== 'object' || !Array.isArray(read.users)) throw new Error('it is not a login file');
+      usersData = read;
+    } catch (error) {
+      unreadable = true;
+      console.error(`\n❌ ${USERS_UNREADABLE} (${(error as Error).message})\n`);
+      return;
     }
-  } catch (error) {
-    console.warn('⚠️  Failed to load users.json:', (error as Error).message);
   }
 
   if (!usersData.jwtSecret) {
@@ -54,16 +65,27 @@ function loadUsersFile(): void {
     saveUsersFile();
     console.log('✅ Migrated users to multi-manifest format');
   }
+  // Device profiles: each user's install key, today's link, is the default profile, named King of the Kaiju.
+  if (!usersData.deviceProfiles) {
+    for (const user of usersData.users) if (user.manifests[0]) user.manifests[0].name = DEFAULT_PROFILE_NAME;
+    usersData.deviceProfiles = true;
+    saveUsersFile();
+    if (usersData.users.length > 0) console.log(`✅ Device profiles: the install link is the default profile, "${DEFAULT_PROFILE_NAME}"`);
+  }
 }
+
+/** The default Device profile's name: today's install link becomes it, and a new setup's first link has it. */
+export const DEFAULT_PROFILE_NAME = 'King of the Kaiju';
 
 /** The config folder Codename: Kaiju keeps its files in (users.json, config.json, reset-code.txt). */
 export const CONFIG_DIR = path.dirname(USERS_FILE);
 
 function writeUsersFile(data: UsersData): void {
+  if (unreadable) throw new Error(USERS_UNREADABLE); // never over a file that could not be read
   if (!fs.existsSync(CONFIG_DIR)) {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
   }
-  fs.writeFileSync(USERS_FILE, JSON.stringify(data, null, 2));
+  replaceFile(USERS_FILE, JSON.stringify(data, null, 2), 0o600); // whole or not at all, as config.json is
 }
 
 function saveUsersFile(): void {
@@ -76,12 +98,26 @@ function saveUsersFileDebounced(): void {
   if (lastUsedSaveTimer) return; // already scheduled
   lastUsedSaveTimer = setTimeout(() => {
     lastUsedSaveTimer = null;
-    saveUsersFile();
+    try {
+      saveUsersFile();
+    } catch (error) {
+      console.warn(`⚠️  The install links' last use was not saved (${(error as NodeJS.ErrnoException).code ?? 'error'}): the next visit tries again`);
+    }
   }, 60_000);
 }
 
 // Load on module init
 loadUsersFile();
+
+/** Whether a user can sign in: setup's old "No sign-in" and Account's old "off" left one with no username and password. */
+function hasLogin(u: User): boolean {
+  return !!u.username && !!u.passwordHash;
+}
+
+/** The minimum password length, for the first login and for a change. */
+export const MIN_PASSWORD_LENGTH = 10;
+/** Whether a password, one from an older Version, is shorter than that: it signs in, and the pages remind of it. */
+export const isShort = (password: string): boolean => password.length < MIN_PASSWORD_LENGTH;
 
 // RESET_PASSWORD (upstream's reset, kept for old setups): RESET_PASSWORD=username:newpassword, or RESET_PASSWORD=newpassword
 // with one user; restart, then remove it. The sign-in page's "Forgot your login?" is the way now (src/auth/recovery.ts).
@@ -111,7 +147,16 @@ async function checkPasswordReset(): Promise<void> {
     u => u.username.toLowerCase() === targetUsername.toLowerCase()
   );
   if (!user) {
-    console.error(`\n❌ User "${targetUsername}" not found. Cannot reset password.\n`);
+    console.error(`\n❌ User "${named(targetUsername)}" not found. Cannot reset password.\n`);
+    return;
+  }
+  if (!hasLogin(user)) {
+    console.error('\n❌ Codename: Kaiju has no login yet. Open its settings to make one, and remove RESET_PASSWORD.\n');
+    return;
+  }
+
+  if (newPassword.length < MIN_PASSWORD_LENGTH) {
+    console.error(`\n❌ RESET_PASSWORD is too short: use at least ${MIN_PASSWORD_LENGTH} characters. The login stays as it was.\n`);
     return;
   }
 
@@ -122,7 +167,7 @@ async function checkPasswordReset(): Promise<void> {
     loginChanged(u); // signs out every browser signed in with the old password
     d.signIn = true;
   });
-  console.warn(`\n⚠️  Password for "${user.username}" has been reset via RESET_PASSWORD env var.`);
+  console.warn(`\n⚠️  Password for "${named(user.username)}" has been reset via RESET_PASSWORD env var.`);
   console.warn(`⚠️  REMOVE the RESET_PASSWORD variable now and restart! Next time, "Forgot your login?" on the sign-in page resets it.\n`);
 }
 // Top-level await is supported in ESM — ensures reset completes before server accepts requests
@@ -150,15 +195,14 @@ export function hasAnyUsers(): boolean {
   return usersData.users.length > 0;
 }
 
-/** Whether opening the settings needs a sign-in. Off after setup's "No sign-in" or Account turning it off; a setup with a login and no such choice keeps it on. */
-export function signInOn(): boolean {
-  return usersData.signIn !== false;
+/** A copy an older Version ran with no sign-in: its user is there, with no login. The settings stay closed until one is made; its install links work. */
+export function loginNeeded(): boolean {
+  return usersData.users.length > 0 && !usersData.users.some(hasLogin);
 }
-
-/** With sign-in off, the one user the settings act as (its manifest key is the Install page's link). */
-export function openUser(): User | null {
-  return signInOn() ? null : usersData.users[0] ?? null;
-}
+/** For every refusal until then; a page left open since before the update shows it. */
+export const LOGIN_NEEDED = 'Codename: Kaiju has no login yet. Reload this page to make one.';
+/** Another browser made the login first. */
+export class LoginExists extends Error {}
 
 /** A recovery key, made of letters and digits that can't be misread (no 0/O, 1/I/L), in five groups of five. */
 const KEY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -192,37 +236,33 @@ export async function createLogin(username: string, password: string): Promise<{
     id: uuidv4(),
     username,
     passwordHash,
-    manifests: [{ id: uuidv4(), name: 'Default', createdAt: now }],
+    manifests: [{ id: uuidv4(), name: DEFAULT_PROFILE_NAME, createdAt: now }],
     createdAt: now,
     recoveryKeyHash: recovery.hash,
   };
-  commit(d => { d.users.push(user); d.signIn = true; });
-  console.log(`✅ User created: ${username}`);
+  commit(d => {
+    if (d.users.length > 0) throw new LoginExists();
+    d.users.push(user);
+    d.signIn = true;
+  });
+  console.log(`✅ User created: ${named(username)}`);
   return { user, recoveryKey: recovery.key };
 }
 
-/** Setup's "No sign-in": the user the settings act as, with its install key and no password. */
-export function createWithoutSignIn(): User {
-  const now = new Date().toISOString();
-  const user: User = { id: uuidv4(), username: '', passwordHash: '', manifests: [{ id: uuidv4(), name: 'Default', createdAt: now }], createdAt: now };
-  commit(d => { d.users.push(user); d.signIn = false; });
-  console.log('✅ Set up with no sign-in: anyone on the network can open the settings');
-  return user;
+/** The first login of a user who has none (`loginNeeded`): the same user, with its Device profiles and install links. */
+export async function createMissingLogin(username: string, password: string): Promise<{ user: User; recoveryKey: string }> {
+  return setLogin(usersData.users[0].id, { username, password }, true);
 }
 
 const passwordMatches = async (u: User, password: string) => !!u.passwordHash && bcrypt.compare(password, u.passwordHash);
 
 export async function authenticateUser(username: string, password: string): Promise<User | null> {
-  if (!signInOn()) return null;
   const user = usersData.users.find(
     u => u.username.toLowerCase() === username.toLowerCase()
   );
   if (!user) return null;
   return (await passwordMatches(user, password)) ? user : null;
 }
-
-/** The minimum password length, for the first login and for a change. */
-export const MIN_PASSWORD_LENGTH = 4;
 
 export type LoginChange =
   | { ok: true; user: User; recoveryKey: string }
@@ -244,42 +284,26 @@ export async function changeLogin(userId: string, currentPassword: string, chang
     Object.assign(u, { username: change.username, passwordHash, recoveryKeyHash: recovery.hash });
     loginChanged(u);
   });
-  console.log(`🔑 Login changed for ${change.username}`);
+  console.log(`🔑 Login changed for ${named(change.username)}`);
   return { ok: true, user: getUserById(userId)!, recoveryKey: recovery.key };
 }
 
-/** Account's "Turn sign-in off", confirmed by the current password: the login is forgotten, the install key kept. */
-export async function turnSignInOff(userId: string, currentPassword: string): Promise<boolean> {
-  const user = usersData.users.find(u => u.id === userId);
-  if (!user || !(await passwordMatches(user, currentPassword))) return false;
-  applyLogin(userId, null);
-  return true;
-}
-
 /**
- * Set the one user's login (or none, for sign-in off), keeping its id and install key so the player's link still
- * works. Used by Account's "Turn sign-in on" and by a reset ("Forgot your login?"). Returns the new recovery key.
+ * Set the one user's login, keeping its id and install keys so the players' links still work: after "Forgot your
+ * login?", or its first one (`first`: refused once there is one). Returns the new recovery key.
  */
-export async function setLogin(userId: string, login: { username: string; password: string } | null): Promise<{ user: User; recoveryKey: string | null }> {
-  if (!login) {
-    applyLogin(userId, null);
-    return { user: getUserById(userId)!, recoveryKey: null };
-  }
+export async function setLogin(userId: string, login: { username: string; password: string }, first = false): Promise<{ user: User; recoveryKey: string }> {
   const passwordHash = await bcrypt.hash(login.password, 10);
   const recovery = await newRecoveryKey();
-  applyLogin(userId, { username: login.username, passwordHash, recoveryKeyHash: recovery.hash });
-  return { user: getUserById(userId)!, recoveryKey: recovery.key };
-}
-
-function applyLogin(userId: string, login: { username: string; passwordHash: string; recoveryKeyHash: string } | null): void {
   commit(d => {
+    if (first && d.users.some(hasLogin)) throw new LoginExists();
     const u = d.users.find(x => x.id === userId)!;
-    Object.assign(u, login ?? { username: '', passwordHash: '', recoveryKeyHash: undefined });
-    if (!login) delete u.recoveryKeyHash;
+    Object.assign(u, { username: login.username, passwordHash, recoveryKeyHash: recovery.hash });
     loginChanged(u);
-    d.signIn = !!login;
+    d.signIn = true; // an older Version reads it
   });
-  console.log(login ? `🔑 Sign-in on, login ${login.username}` : '🔓 Sign-in off: anyone on the network can open the settings');
+  console.log(`🔑 Login set for ${named(login.username)}`);
+  return { user: getUserById(userId)!, recoveryKey: recovery.key };
 }
 
 /** The user a reset acts on: the one with a login, or the first (Codename: Kaiju has one user). */
@@ -301,22 +325,30 @@ export function getUserById(id: string): User | null {
   return usersData.users.find(u => u.id === id) || null;
 }
 
-export function generateToken(user: User): string {
+/** What the browser's mark is signed with and tied to (src/auth/mark.ts): the secret, and how many times the login has changed. */
+export function markBasis(): { secret: string; version: number } {
+  return { secret: usersData.jwtSecret, version: usersData.users[0]?.loginVersion ?? 0 };
+}
+
+/** A sign-in: for 30 days, renewed each time the settings are opened (GET /api/auth/status), ended by a changed login. It
+ *  carries whether the password it was made with is short: only its hash is kept, so no one can tell later. */
+export function generateToken(user: User, shortPassword = false): string {
   return jwt.sign(
-    { userId: user.id, username: user.username, v: user.loginVersion ?? 0 },
+    { userId: user.id, username: user.username, v: user.loginVersion ?? 0, short: shortPassword },
     usersData.jwtSecret,
-    { expiresIn: '7d' }
+    { expiresIn: '30d' }
   );
 }
 
-export function verifyToken(token: string): { userId: string; username: string } | null {
+/** `shortPassword` is undefined for a sign-in an older Version gave. */
+export function verifyToken(token: string): { userId: string; username: string; shortPassword?: boolean } | null {
   try {
-    const payload = jwt.verify(token, usersData.jwtSecret) as { userId: string; username: string; iat?: number; v?: number };
+    const payload = jwt.verify(token, usersData.jwtSecret) as { userId: string; username: string; iat?: number; v?: number; short?: boolean };
     const user = usersData.users.find(u => u.id === payload.userId);
-    if (!user || !signInOn()) return null;
+    if (!user || !hasLogin(user)) return null;
     if ((payload.v ?? 0) !== (user.loginVersion ?? 0)) return null; // issued before the login changed, even in the same second
     if (user.passwordChangedAt && (payload.iat ?? 0) < user.passwordChangedAt) return null; // tokens made before loginVersion
-    return { userId: payload.userId, username: user.username };
+    return { userId: payload.userId, username: user.username, shortPassword: payload.short };
   } catch {
     return null;
   }
@@ -327,6 +359,30 @@ export function verifyToken(token: string): { userId: string; username: string }
 export function getManifests(userId: string): Manifest[] {
   const user = usersData.users.find(u => u.id === userId);
   return user?.manifests ?? [];
+}
+
+/** Add a manifest (a Device profile's install key) to a user's list, last; written at once. Null: no such user. */
+export function addManifest(userId: string, manifest: Manifest): Manifest | null {
+  if (!usersData.users.some(u => u.id === userId)) return null;
+  commit(d => { d.users.find(u => u.id === userId)!.manifests.push(manifest); });
+  return getManifests(userId).find(m => m.id === manifest.id) ?? null;
+}
+
+/** Change one of a user's manifests, by its key; written at once. Null: the user has no such key. */
+export function changeManifest(userId: string, key: string, change: (m: Manifest) => void): Manifest | null {
+  if (!getManifests(userId).some(m => m.id === key)) return null;
+  commit(d => { change(d.users.find(u => u.id === userId)!.manifests.find(m => m.id === key)!); });
+  return getManifests(userId).find(m => m.id === key) ?? null;
+}
+
+/** Remove one of a user's manifests, by its key; written at once. Its link stops working. False: the user has no such key. */
+export function removeManifest(userId: string, key: string): boolean {
+  if (!getManifests(userId).some(m => m.id === key)) return false;
+  commit(d => {
+    const u = d.users.find(u => u.id === userId)!;
+    u.manifests = u.manifests.filter(m => m.id !== key);
+  });
+  return true;
 }
 
 export function updateManifestLastUsed(manifestKey: string): void {

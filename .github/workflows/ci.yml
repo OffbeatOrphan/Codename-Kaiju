@@ -1,4 +1,6 @@
 name: 'Codename: Kaiju CI'
+# Two jobs side by side (app, release) plus Small tests, which passes only when both do.
+# Pull requests run only what the change needs (scripts/small-test.mjs); pushes to main and hand-started runs run everything.
 
 on:
   pull_request:
@@ -16,25 +18,81 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-unit-test:
-    name: Small tests
+  app:
+    name: 'Small tests: app'
+    if: github.repository_owner == 'OffbeatOrphan'
     runs-on: ubuntu-latest
-    timeout-minutes: 40  # npm run check is long: the build and all the small tests
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Upstream guard on tracked files (always)
+        run: node scripts/upstream-guard.mjs
+      - name: Does this change need the app job?
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            needed="$(node scripts/small-test.mjs needed app HEAD^1 HEAD)"
+          else
+            needed=yes
+          fi
+          echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.needed != 'no'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Install the settings app's dependencies (npm run check builds it)
+        if: steps.scope.outputs.needed != 'no'
+      - name: Install the settings app's dependencies
+        if: steps.scope.outputs.needed != 'no'
         run: npm ci --prefix ui --no-audit --no-fund
-      - name: Build, unit tests and type-checks (npm run check)
-        run: npm run check
+      - name: Build, upstream guard on built files, unit tests and type-check
+        if: steps.scope.outputs.needed != 'no'
+        run: npm run build && npm run build:ui && node scripts/upstream-guard.mjs --built && npm run test:unit && npm run typecheck:tests
       - name: Working tree is clean after build and tests
         run: |
           git status --porcelain
           test -z "$(git status --porcelain)"
+
+  release:
+    name: 'Small tests: release'
+    if: github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Does this change need the release job?
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            needed="$(node scripts/small-test.mjs needed release HEAD^1 HEAD)"
+          else
+            needed=yes
+          fi
+          echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
+      - name: Release and Installer checks (check:release)
+        if: steps.scope.outputs.needed != 'no'
+        run: bash release/check.sh
+      - name: Working tree is clean after tests
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  small-tests:
+    name: Small tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [app, release]
+    if: always() && github.repository_owner == 'OffbeatOrphan'
+    steps:
+      - name: Both Small-tests jobs passed
+        run: |
+          echo "app=${{ needs.app.result }} release=${{ needs.release.result }}"
+          test "${{ needs.app.result }}" = success
+          test "${{ needs.release.result }}" = success

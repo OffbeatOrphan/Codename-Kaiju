@@ -9,7 +9,8 @@
  *   GET  /api/usenet/altmount — AltMount's state in words for the Usenet page's status line.
  * Codename: Kaiju's provider is `appProvider` (its first switched-on main provider with an address); a save changes
  * that one, or adds it when there is none.
- * A save with no password keeps the saved one, so the form never needs it back.
+ * A save with no password keeps the saved one, so the form never needs it back; another server, port, TLS setting or
+ * username needs the password again, so the saved one goes only where it was saved for.
  */
 
 import { Router } from 'express';
@@ -71,7 +72,7 @@ export function createUsenetProviderRoutes(deps: UsenetProviderDeps): Router {
 
     const existing = mainProvider();
     let password = typeof body.password === 'string' ? body.password : '';
-    if (!password && existing && existing.host === host && existing.username === username) password = existing.password;
+    if (!password && existing && existing.host === host && existing.port === port && (existing.useTLS !== false) === useTLS && existing.username === username) password = existing.password;
     if (username && !password) return refuse('Enter the password for this account.');
 
     const tested = await deps.testLogin({ host, port, useTLS, username, password, verifyTlsCertificates });

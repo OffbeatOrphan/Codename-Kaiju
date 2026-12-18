@@ -265,7 +265,7 @@ test('non-fatal configure() error still saves settings and reports warning clean
       assertNoSecretLeak(res.text);
       assert.equal(configureCalls(), 1);
       assert.equal(res.json.settings.piece_inflight, 6);
-      assert.match(res.json.warning, /Distributor is not running/);
+      assert.match(res.json.warning, /Yamata Reactor is not running/);
 
       const disk = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
       assert.deepEqual(disk.distributor?.settings, { piece_inflight: 6 });

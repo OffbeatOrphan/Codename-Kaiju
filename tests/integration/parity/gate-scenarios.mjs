@@ -57,7 +57,7 @@ async function secondPlays(w, way, tag, plan, go = async () => {}) {
   });
 }
 
-/** Whether the title's next list offers this Source: it is not dead. No Head start of that list goes on past a scenario. */
+/** Whether the title's next list offers this Source: it is not dead. No Ambush of that list goes on past a scenario. */
 const alive = (w, id, source) => withSettings(w, { whenToResolve: 'on-tile-selection' }, () => offered(w, id, source));
 
 const eachWay = scenario => Object.keys(WAYS).map(way => scenario(way));
@@ -122,7 +122,7 @@ export const gateScenarios = [
     },
   })),
   {
-    // Asking for a list starts its hunt (the Head start); asking for another title's ends it, and leaves nothing behind.
+    // Asking for a list starts its hunt (the Ambush); asking for another title's ends it, and leaves nothing behind.
     id: 'another-titles-list-ends-the-head-start-and-its-copies-are-let-go',
     run: w => withDistributor(w, async d => {
       const tag = 'gate-left';

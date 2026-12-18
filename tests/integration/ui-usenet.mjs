@@ -42,7 +42,8 @@ try {
     const r = await fetch(base + path, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
     return { status: r.status, body: await r.json() };
   };
-  const kept = async () => (await api('/api/health-check/providers')).body;
+  /** What Codename: Kaiju keeps in its file, and what it holds live, as the page reads it. */
+  const kept = async () => ({ saved: world.savedProviders(), live: (await api('/api/usenet/provider')).body.provider });
   const inAltmount = () => {
     assert.equal(altmount.state.providers.length, 1, 'AltMount holds one provider');
     return altmount.state.providers[0];
@@ -54,13 +55,14 @@ try {
   };
 
   // The provider as saved before this visit, with the password the viewer has since changed at their provider.
-  // The old settings' route saves without a test and hands it to the built-in AltMount.
-  const seeded = await api('/api/health-check/providers', {
+  usenet.account.password = OLD_PASSWORD;
+  const seeded = await api('/api/usenet/provider', {
     method: 'POST',
-    body: JSON.stringify({ name: 'My provider', host: usenet.host, port: usenet.port, useTLS: false, username: USENET_LOGIN.username, password: OLD_PASSWORD, enabled: true, type: 'pool', connections: 30 }),
+    body: JSON.stringify({ host: usenet.host, port: usenet.port, useTLS: false, username: USENET_LOGIN.username, password: OLD_PASSWORD, connections: 30 }),
   });
-  assert.ok(seeded.status === 200 || seeded.status === 201, JSON.stringify(seeded.body));
+  assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
   await altmountHolds(OLD_PASSWORD, 'AltMount got the seeded provider');
+  usenet.account.password = USENET_LOGIN.password;
 
   browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
@@ -90,6 +92,7 @@ try {
 
   await check('a wrong password is refused with the reason, keeps what was typed, and nothing is written', async () => {
     const before = await kept();
+    assert.equal(before.saved[0].password, OLD_PASSWORD);
     await provider().getByLabel('Password').fill('not-the-password');
     await save();
     await result().getByText('Login failed: the server rejected the password').waitFor();
@@ -106,10 +109,19 @@ try {
     await result().getByText('Connected, 30 connections allowed').waitFor();
     assert.deepEqual(usenet.logins.at(-1), { username: USENET_LOGIN.username, ok: true });
     const k = await kept();
-    assert.equal(k.length, 1, 'still one provider, changed in place');
-    assert.equal(k[0].password, USENET_LOGIN.password);
+    assert.equal(k.saved.length, 1, 'still one provider, changed in place');
+    assert.equal(k.saved[0].password, USENET_LOGIN.password);
     await altmountHolds(USENET_LOGIN.password, 'AltMount got the new password');
     assert.equal(altmount.state.providers.length, 1, 'AltMount updated its provider rather than adding one');
+  });
+
+  await check('another port asks for the password again, and the saved provider stays as it was', async () => {
+    const before = await kept(), asked = usenet.logins.length;
+    await openUsenet();
+    await provider().getByLabel('Port').fill('564');
+    await save();
+    await provider().getByText('Enter the password for this account.').waitFor();
+    assert.deepEqual([await kept(), usenet.logins.length], [before, asked]);
   });
 
   await check('"Verify TLS certificates" sits under Advanced, on; with TLS on, turning it off shows its warning', async () => {

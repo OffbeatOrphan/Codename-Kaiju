@@ -8,6 +8,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { createFakeAltmount } from './parity/fake-altmount.mjs';
 import { assertBytes } from './parity/bytes.mjs';
+import { linkContents } from './parity/links.mjs';
 import { useFakeNews } from './parity/fake-nntp.mjs';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
@@ -47,7 +48,7 @@ try {
   app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ config, handleStream }));
   const kaiju = await listen(app);
   const play = async s => {
-    const t = Buffer.from(JSON.stringify({ url: s.nzb, title: s.title, indexer: 'Switch', ty: 'movie' })).toString('base64url');
+    const t = linkContents({ nzbUrl: s.nzb, title: s.title, indexerName: 'Switch' }, { ty: 'movie' });
     const res = await fetch(`${kaiju}/stremio/synthetic-manifest/play/stream/movie.mkv?t=${t}`, { signal: AbortSignal.timeout(20000) });
     return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
   };

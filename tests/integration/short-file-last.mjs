@@ -262,8 +262,8 @@ const scenarios = [
     }),
   },
   {
-    // Try it says how many Sources the hunt skipped above the one it played: one put last as clearly too short is one.
-    name: 'Try it counts a Source put last among those skipped',
+    // Poke the Beast says how many Sources the hunt skipped above the one it played: one put last as clearly too short is one.
+    name: 'Poke the Beast counts a Source put last among those skipped',
     run: w => withTmdb(w, async () => {
       tryItIn(w);
       w.tmdb.addFilm(MARIO.imdbId, { like: 'tt6751668', id: 990748, title: MARIO.name, released: '2023-04-05', runtime: 92 });

@@ -4,7 +4,7 @@ import type { SearchEntry } from '@/search/entries';
 
 export const entries: SearchEntry[] = [
   {
-    id: 'setting-head-start', group: 'Settings', label: 'Head start', detail: 'Playback',
+    id: 'setting-head-start', group: 'Settings', label: 'Ambush', detail: 'Playback',
     words: 'start checking when a title is opened downloads play entry', to: '/playback', target: 'head-start',
   },
   {
@@ -12,7 +12,7 @@ export const entries: SearchEntry[] = [
     words: 'name lookup check imposter different title wrong film show odd names list', to: '/playback', target: 'name-lookup',
   },
   {
-    id: 'setting-distributor-tuning', group: 'Settings', label: 'Distributor tuning', detail: 'Playback',
-    words: 'distributor tuning connection share inflight threshold gate timeout quiet zone check ahead big hole', to: '/playback', target: 'distributor-tuning',
+    id: 'setting-distributor-tuning', group: 'Settings', label: 'Yamata Reactor', detail: 'Playback',
+    words: 'distributor tuning usenet connection share inflight threshold gate egress exit timeout quiet zone check ahead big hole', to: '/playback', target: 'distributor-tuning',
   },
 ];

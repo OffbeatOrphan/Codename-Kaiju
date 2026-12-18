@@ -55,7 +55,7 @@ try {
   const tile=built.streams[0];const url=new URL(tile.url);
   assert.equal(url.origin,base);assert.match(url.pathname,/\/stremio\/synthetic-manifest\/play\/stream\//);
   const envelope=JSON.parse(Buffer.from(url.searchParams.get('t'),'base64url'));
-  assert.equal(envelope.url,nzbLink);assert.equal(envelope.title,title);assert.equal(tile.behaviorHints.notWebReady,false);assert.ok(tile.name && tile.title);
+  assert.ok(envelope.ref);assert.ok(!JSON.stringify(envelope).includes(nzbLink));assert.equal(envelope.title,title);assert.equal(tile.behaviorHints.notWebReady,false);assert.ok(tile.name && tile.title);
   report.stages.push('the app\'s stream builder generates metadata and the Backend tile envelope');
   const response=await fetch(tile.url,{signal:AbortSignal.timeout(20000)});
   const delivered=Buffer.from(await response.arrayBuffer());

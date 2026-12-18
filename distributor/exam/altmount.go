@@ -636,10 +636,12 @@ func parseSlogLine(ln string) (slogEntry, bool) {
 	}, true
 }
 
+// own502 finds 502 as a number of its own, not as the end of a longer one such as a duration (0.001120502).
+var own502 = regexp.MustCompile(`(^|[^0-9.])502[ :]`)
+
 func mentions502(s string) bool {
 	lower := strings.ToLower(s)
-	return strings.Contains(lower, "502 ") ||
-		strings.Contains(lower, "502:") ||
+	return own502.MatchString(lower) ||
 		strings.Contains(lower, "code=502") ||
 		strings.Contains(lower, "code 502") ||
 		strings.Contains(lower, "status 502") ||

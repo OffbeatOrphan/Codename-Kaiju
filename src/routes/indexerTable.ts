@@ -6,12 +6,13 @@
  * - POST /:name/backup {on} make one a backup or not, saved at once
  * - POST /:name/remove      remove one; the reply's `undo` token puts it back
  * - POST /restore {undo}    Undo
- * - POST /:name/update {url?, apiKey?}  a new address or key, saved only after a passing test search
- * - POST /proxy {address, through}      the indexer proxy's address (empty: off) and the indexers that use it
+ * - POST /:name/update {url?, apiKey?}  a new key, or a new address with its key, saved only after a passing test search
+ * - POST /proxy {address, through}      the indexer proxy's address (empty: off; a new one with its login) and the indexers that use it
  * Each reply says the result in words: { ok, message }.
  */
 import { Router, type Response } from 'express';
-import { getIndexers, updateSettings } from '../config/index.js';
+import { configData, getIndexers, updateSettings } from '../config/index.js';
+import { hasLogin, sameAddress } from '../config/savedSecrets.js';
 import { fetchIndexerCaps } from '../parsers/newznabClient.js';
 import { runTestSearch, type FetchLike } from '../parsers/indexerTestSearch.js';
 import { userAgent } from '../userAgent.js';
@@ -44,7 +45,7 @@ export function createIndexerTableRoutes(deps: { proxyFetch: FetchLike }): Route
 
   router.post('/proxy', (req, res) => {
     if (proxyView().fromEnv) return res.status(409).json({ ok: false, message: 'The proxy is set on this machine (PROXY_URL), so it can’t be changed here.' });
-    const address = text(req.body?.address);
+    let address = text(req.body?.address);
     const through: unknown = req.body?.through;
     if (address) {
       try {
@@ -53,6 +54,12 @@ export function createIndexerTableRoutes(deps: { proxyFetch: FetchLike }): Route
       } catch {
         return res.status(400).json({ ok: false, message: 'Enter the proxy as a full web address, like http://10.0.0.2:8888.' });
       }
+    }
+    // The page is shown the address without its login: sent back so, it is the saved one, login and all.
+    const saved = configData.proxyUrl ?? '';
+    if (address && saved && sameAddress(address, saved)) address = saved;
+    else if (address && proxyView().hasLogin && !hasLogin(address)) {
+      return res.status(400).json({ ok: false, message: 'Type the new proxy address with its own username and password, like http://name:password@10.0.0.2:8888. If it has none, turn the proxy off first.' });
     }
     const names = getIndexers().map((i) => i.name);
     const use = new Set(Array.isArray(through) ? through.filter((n): n is string => typeof n === 'string') : names);
@@ -85,19 +92,22 @@ export function createIndexerTableRoutes(deps: { proxyFetch: FetchLike }): Route
   router.post('/:name/update', async (req, res) => {
     const ix = getIndexers().find((i) => i.name === req.params.name);
     if (!ix) return res.status(404).json({ ok: false, message: `There is no indexer called ${req.params.name}. Reload the page to see your indexers.` });
-    const apiKey = text(req.body?.apiKey) || ix.apiKey;
+    const apiKey = text(req.body?.apiKey);
     let url = ix.url;
-    if (text(req.body?.url)) {
+    const typed = text(req.body?.url);
+    if (typed && !sameAddress(typed, ix.url)) {
       try {
-        const u = new URL(text(req.body.url));
+        const u = new URL(typed);
         if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('not http');
         url = normalizeNewznabUrl(u.href);
       } catch {
         return res.status(400).json({ ok: false, message: 'Enter the API address as a full web address, like https://indexer.example/api.' });
       }
     }
-    if (url === ix.url && apiKey === ix.apiKey && !text(req.body?.apiKey)) {
-      return res.status(400).json({ ok: false, message: 'Paste the new API key from the indexer.' });
+    if (sameAddress(url, ix.url)) url = ix.url;
+    // The saved key goes only to the address it was saved for.
+    if (!text(req.body?.apiKey)) {
+      return res.status(400).json({ ok: false, message: url === ix.url ? 'Paste the new API key from the indexer.' : 'Paste the API key too: a new address needs its key again.' });
     }
     const started = Date.now();
     const tested = await runTestSearch(deps.proxyFetch, url, apiKey, ix.name, userAgent());

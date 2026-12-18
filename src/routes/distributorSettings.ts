@@ -26,11 +26,14 @@ export interface DistributorSettingsDeps {
   inUse: () => boolean;
 }
 
+/** The Distributor is the Yamata Reactor to users. */
+const toUsers = (message: string) => message.replace(/\bDistributor\b/g, 'Yamata Reactor');
+
 async function applyToDistributor(configure: () => Promise<string>): Promise<string> {
   try {
-    return (await configure()) || '';
+    return toUsers((await configure()) || '');
   } catch (err) {
-    return (err as Error).message || 'the Distributor could not be updated';
+    return toUsers((err as Error).message || 'the Yamata Reactor could not be updated');
   }
 }
 

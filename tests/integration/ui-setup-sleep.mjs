@@ -40,7 +40,7 @@ const SLEEP_LINE = 'This computer goes to sleep by itself when plugged in, and t
 let world, browser;
 try {
   fs.rmSync(helperFile, { force: true });
-  // Mid-setup with the provider, an indexer and a TMDB key passed: setup's last step, Try it and install, is open.
+  // Mid-setup with the provider, an indexer and a TMDB key passed: setup's last step, Poke the Beast and install, is open.
   world = await createUiWorld({ root, config: { searchConfig: { tmdbApiKey: TMDB_KEY } } });
   const { token } = await world.setupUser();
   browser = await chromium.launch();

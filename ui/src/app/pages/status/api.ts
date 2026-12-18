@@ -25,11 +25,13 @@ export interface PlayRecord {
   indexer?: string;
   failedSources: number;
   reason?: string;
-  /** Setup's Try it's showing, not a Player's. */
+  /** Setup's Poke the Beast's showing, not a Player's. */
   by?: ShowingBy;
+  /** The name of the Device profile whose link it came through. */
+  profile?: string;
 }
 
-/** Whose showing it is when not a Player's: the server's `ShowingBy` (src/utils/stepTiming.ts), setup's Try it. */
+/** Whose showing it is when not a Player's: the server's `ShowingBy` (src/utils/stepTiming.ts), setup's Poke the Beast. */
 export type ShowingBy = 'try-it';
 
 export interface StatusData {
@@ -64,3 +66,15 @@ async function call<T>(path: string, method = 'GET'): Promise<T> {
 export const getStatus = (fresh = false) => call<StatusData>(`/api/status${fresh ? '?fresh=1' : ''}`);
 
 export const clearCache = () => call<{ message: string }>('/api/status/clear-cache', 'POST');
+
+type ConfigBody = { detailedLog?: boolean; error?: string; message?: string };
+
+/** Whether the log names titles, release names and usernames (Codename: Kaiju's settings, /api/config). */
+export const getDetailedLog = async () => (await call<ConfigBody>('/api/config')).detailedLog === true;
+
+/** Switch Field Notes; resolves with what Codename: Kaiju now holds. */
+export async function saveDetailedLog(on: boolean): Promise<boolean> {
+  const r = await api<ConfigBody>('/api/settings', { method: 'PUT', body: { detailedLog: on } });
+  if (r.status === 200) return r.body.detailedLog === true;
+  throw new Error(r.status === 401 ? 'you are signed out. Sign in again, then switch it.' : (r.body.message ?? r.body.error ?? `Codename: Kaiju answered ${r.status}.`));
+}

@@ -41,6 +41,9 @@ function nzbXml(files: F[], tag: string, password?: string | string[], heads: st
   return `<?xml version="1.0"${encoding ? ` encoding="${encoding}"` : ''}?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">${head}${body}</nzb>`;
 }
 
+/** The volumes `.r00` to `.r97` of an old-style set, one byte each: without them the set leaves volumes out. */
+export const upToR97 = (stem: string): F[] => Array.from({ length: 98 }, (_, i) => ({ name: `${stem}.r${String(i).padStart(2, '0')}`, bytes: 1 }));
+
 let n = 0;
 /**
  * Cache an NZB with these files and start a fake news server for it.
@@ -84,10 +87,11 @@ const untrimmed = (xml: string) => xml.replace(/(<segments>)([\s\S]*?)(<\/segmen
  * A captured NZB from tests/fixtures/nzbs (scrubbed, see scrub.py there), cached under a fresh URL, with a fake news
  * server holding every article except those of the files whose name contains one of `missing`. A `.gz` one is whole; a
  * trimmed one gets its trimmed segments back. A `.rar`'s lowest article is a RAR5 volume's, with a stored video's header.
+ * `edit`: changes the NZB (after the trimmed segments are back).
  */
-export async function capturedNzbWithNews(fixture: string, { missing = [] }: { missing?: string[] } = {}) {
+export async function capturedNzbWithNews(fixture: string, { missing = [], edit = xml => xml }: { missing?: string[]; edit?: (xml: string) => string } = {}) {
   const raw = readFileSync(new URL(`../fixtures/nzbs/${fixture}`, import.meta.url));
-  const xml = fixture.endsWith('.gz') ? gunzipSync(raw).toString('utf8') : untrimmed(raw.toString('utf8'));
+  const xml = edit(fixture.endsWith('.gz') ? gunzipSync(raw).toString('utf8') : untrimmed(raw.toString('utf8')));
   const articles = new Map<string, Buffer>();
   for (const [, subject, body] of xml.matchAll(/<file [^>]*subject="([^"]*)"[^>]*>([\s\S]*?)<\/file>/g)) {
     if (missing.some(m => subject.includes(m))) continue;

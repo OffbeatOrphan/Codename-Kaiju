@@ -66,6 +66,7 @@ try {
   await check('a fresh install opens on Create login, which says what the login is for', async () => {
     await page.goto(base + '/');
     await at('/setup/login', 'Create login');
+    assert.equal(await page.getByRole('button', { name: /sign-in/i }).count(), 0, 'a login is the one way on');
     await page.getByText('the login for Codename: Kaiju', { exact: false }).first().waitFor();
     assert.match(await page.getByRole('navigation', { name: 'Pages' }).getByRole('link').first().textContent(), /^Setup\s*1 of 3$/);
   });
@@ -106,8 +107,8 @@ try {
     assert.equal(await p.getByLabel(/Connections/).inputValue(), '30');
     assert.deepEqual(usenet.logins, [{ username: USENET_LOGIN.username, ok: false }], 'the provider was asked');
     assert.deepEqual(altmount.state.providers, [], 'AltMount got nothing');
-    const keptProviders = (await api('/api/health-check/providers')).body;
-    assert.deepEqual(keptProviders, [], 'Codename: Kaiju kept nothing');
+    assert.deepEqual(world.savedProviders(), [], 'Codename: Kaiju kept nothing');
+    assert.equal((await api('/api/usenet/provider')).body.provider, null, 'and holds nothing live');
     assert.equal((await api('/api/setup/state')).body.passed.provider, false);
   });
 
@@ -126,7 +127,7 @@ try {
     await fillProvider(USENET_LOGIN.password);
     await provider().getByRole('button', { name: 'Save and test' }).click();
     await result().getByText('Connected, 30 connections allowed').waitFor();
-    const kept = (await api('/api/health-check/providers')).body;
+    const kept = world.savedProviders();
     assert.equal(kept.length, 1);
     assert.deepEqual(
       { host: kept[0].host, port: kept[0].port, useTLS: kept[0].useTLS, username: kept[0].username, password: kept[0].password, connections: kept[0].connections, enabled: kept[0].enabled, type: kept[0].type },
@@ -228,7 +229,7 @@ try {
     await c.addInitScript((t) => localStorage.setItem('auth_token', t), token);
     const p = await c.newPage();
     await p.goto(upgraded.base + '/install');
-    await p.getByText("This machine's address", { exact: true }).or(p.getByRole('textbox', { name: 'Manifest link' })).first().waitFor();
+    await p.getByText("This computer's address", { exact: true }).or(p.getByRole('textbox', { name: 'Manifest link' })).first().waitFor();
     assert.equal(await p.getByRole('region', { name: 'Locked' }).count(), 0, 'not locked');
     await c.close();
   });

@@ -171,7 +171,7 @@ export function VersionLine() {
     if (!wrong) toMain(); // the button is gone
   };
   return (
-    <section aria-label="New Version" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-l-4 border-border border-l-accent bg-accent-soft py-2 pr-3 pl-4">
+    <section aria-label="New version" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-l-4 border-border border-l-accent bg-accent-soft py-2 pr-3 pl-4">
       <p className="m-0 font-semibold">Codename: Kaiju {newest.version} is out</p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <WhatChanged newest={newest} />

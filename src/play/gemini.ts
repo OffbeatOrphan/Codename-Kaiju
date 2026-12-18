@@ -13,9 +13,10 @@ import type { RegenerationCandidate } from './types.js';
 /** At least this part of the size of the one above. */
 const GEMINI_SIZE = 0.75;
 
-/** A season pack by its size per episode; a pack nobody worked that out for (an ID search's find) has no size here. */
+/** A season pack by its size per episode; a pack nobody worked that out for (an ID search's find) has no size here. A
+ *  file of several episodes by its size per episode too, when that is known. */
 const sizeOf = (c: RegenerationCandidate): number | undefined =>
-  (c.isSeasonPack || parseSeasonPack(c.title) ? c.episodeSize : c.size) || undefined;
+  (c.isSeasonPack || parseSeasonPack(c.title) ? c.episodeSize : c.episodeSize ?? c.size) || undefined;
 
 const sameKnown = (ready: string, above: string): boolean => ready === above && ready !== 'Unknown';
 

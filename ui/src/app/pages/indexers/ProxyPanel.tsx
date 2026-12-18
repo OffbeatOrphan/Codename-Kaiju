@@ -54,7 +54,11 @@ export function ProxyPanel({ table, onSaved }: { table: IndexerTable | null; onS
           <TextField
             label="Proxy address"
             autoComplete="off"
-            hint="For example http://10.0.0.2:8888. Empty turns the proxy off."
+            hint={
+              proxy?.hasLogin
+                ? 'Its username and password are saved. A new address needs its own, like http://name:password@10.0.0.2:8888. Empty turns the proxy off.'
+                : 'For example http://10.0.0.2:8888. Empty turns the proxy off.'
+            }
             value={address}
             disabled={proxy?.fromEnv}
             onChange={(e) => setAddress(e.target.value)}

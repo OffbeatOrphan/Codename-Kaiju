@@ -198,10 +198,7 @@ try {
     helper.tell(taken, 'updated', '0.1.1', '0.1.2');
     await says('Codename: Kaiju was updated to 0.1.2. Your settings are kept.');
   });
-  await check('with sign-in off, another website open in the browser can start neither; Codename: Kaiju\'s own page can, by another name and behind a proxy', async () => {
-    const off = await fetch(world.base + '/api/account/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ on: false, currentPassword: 'synthetic-password' }) });
-    assert.equal(off.status, 200, await off.text());
+  await check('another website open in the browser can start neither; Codename: Kaiju\'s own page can, by another name and behind a proxy', async () => {
     await going.getByRole('button', { name: 'Close' }).click();
     await going.waitFor({ state: 'detached' });
     env.CODENAME_KAIJU_VERSION = '0.1.2';
@@ -220,6 +217,7 @@ try {
     try {
       for (const s of [proxy, website]) await new Promise((r) => s.listen(0, '127.0.0.1', r));
       const visitor = await browser.newContext();
+      await visitor.addInitScript((t) => localStorage.setItem('auth_token', t), token);
       const other = await visitor.newPage();
       await other.goto(`http://127.0.0.1:${website.address().port}/`);
       const tried = await other.evaluate(async (base) => {
@@ -227,12 +225,12 @@ try {
         const all = [await say('/health'), await say('/api/version')];
         for (const [what, version] of [['go-back', '0.1.1'], ['update', '0.1.3']]) {
           const body = JSON.stringify({ version, anyway: true });
-          for (const path of [`/api/version/${what}`, `/API/Version/${what}/`]) all.push(await say(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }));
+          for (const path of [`/api/version/${what}`, `/API/Version/${what}/`]) all.push(await say(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('auth_token')}` }, body }));
           await say(`/api/version/${what}`, { method: 'POST', mode: 'no-cors', body });
         }
         return all;
       }, world.base);
-      assert.deepEqual(tried, ['cors200', 'refused', 'refused', 'refused', 'refused', 'refused']);
+      assert.deepEqual(tried, ['refused', 'refused', 'refused', 'refused', 'refused', 'refused']);
       assert.equal(helper.request(), null);
       for (const address of [`http://localhost:${port}`, `http://localhost:${proxy.address().port}`]) {
         await wait(2100);

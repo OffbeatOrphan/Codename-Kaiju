@@ -2,9 +2,9 @@
  * Setup routes — /api/setup/* , behind the login.
  *   GET  /api/setup/state  — which setup parts have passed, whether Install is unlocked, and the step setup goes on at;
  *     with `desktopSleepsWhenPluggedIn`, whether the install found the computer sleeps by itself when plugged in
- *   POST /api/setup/try    — Try it: a showing with no Player; the result in words, or past the Slow showing's
+ *   POST /api/setup/try    — Poke the Beast: a showing with no Player; the result in words, or past the Slow showing's
  *                            60 s that it is still waiting for the video
- *   GET  /api/setup/try    — the answer of the Try it under way (once it is still waiting), or of the last one
+ *   GET  /api/setup/try    — the answer of the Poke the Beast under way (once it is still waiting), or of the last one
  *   POST /api/setup/finish — setup's last step: marks setup finished (409 while Install is locked)
  */
 
@@ -25,7 +25,7 @@ export function createSetupRoutes(deps: {
   });
 
   // One Try at a time: a second ask while one runs (a reload, a double click, the page asking again once it is still
-  // waiting) gets the same answer. Until the Slow showing's 60 s an ask waits for the answer; past them it says Try it
+  // waiting) gets the same answer. Until the Slow showing's 60 s an ask waits for the answer; past them it says Poke the Beast
   // is still waiting. Then a POST (the page opened again) is told so at once, and the page's GET waits for the video
   // (a showing has no time limit of Codename: Kaiju's).
   let running: { startedAt: number; done: Promise<TryResult> } | null = null;
@@ -41,7 +41,7 @@ export function createSetupRoutes(deps: {
   };
   const locked = (res: Response): boolean => {
     if (deps.getSetupState().installUnlocked) return false;
-    res.status(409).json({ message: 'Try it opens when the Usenet provider, the TMDB key and an indexer have passed.' });
+    res.status(409).json({ message: 'Poke the Beast opens when the Usenet provider, the TMDB key and an indexer have passed.' });
     return true;
   };
   router.post('/try', async (_req, res) => {
@@ -56,7 +56,7 @@ export function createSetupRoutes(deps: {
     if (locked(res)) return;
     if (running) res.json(await answerOf(running, true));
     else if (last) res.json(last);
-    else res.status(404).json({ message: 'Try it has not run yet.' });
+    else res.status(404).json({ message: 'Poke the Beast has not run yet.' });
   });
 
   router.post('/finish', (_req, res) => {

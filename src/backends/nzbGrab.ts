@@ -58,7 +58,7 @@ export async function grabNzb(
   } else {
     // Download NZB from indexer with timeout
     const downloadUserAgent = userAgent();
-    console.log(`${logPrefix}  \u{1F4E5} Downloading NZB from indexer: ${nzbUrl.substring(0, 80)}...`);
+    console.log(`${logPrefix}  \u{1F4E5} Downloading NZB from indexer: ${nzbUrl}`);
     const stopped = () => new Error(`NZB download stopped for ${indexerForLog}`);
     try {
       await verifyProxyCircuit(nzbUrl, 'nzb-grab', indexerName, searchExitIp, stop);

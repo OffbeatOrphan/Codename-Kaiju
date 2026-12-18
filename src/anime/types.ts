@@ -24,7 +24,6 @@ export interface ResolvedAnimeIds {
   /** The show's TV TMDB id (Anime-Lists `tmdbtv`, Anitrakt's TV entry): the only TMDB id an episode is asked by. */
   tmdbTvId?: string;
   tvdbId?: string;
-  tvmazeId?: string;
   title?: string;
   year?: string;
   season?: number;      // Mapped season (from flat episode → TVDB season-based)

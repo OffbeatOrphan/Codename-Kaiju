@@ -1,7 +1,7 @@
 /**
  * Indexer routes — /api/indexers/*
  *
- *   GET  /api/indexers     — the indexers as saved
+ *   GET  /api/indexers     — the indexers as saved, with `hasKey` for the key
  *   POST /api/indexers     — save one as given, untested (the browser suites and ui:shots seed a failing one this way)
  *   POST /api/indexers/add — add one after a passing test search
  * The Indexers page's own calls (table, switch, remove, update, proxy) are routes/indexerTable.ts.
@@ -12,6 +12,7 @@ import type { UsenetIndexer } from '../types.js';
 import { userAgent } from '../userAgent.js';
 import { runTestSearch } from '../parsers/indexerTestSearch.js';
 import { trackQuery } from '../statsTracker.js';
+import { shownAddress } from '../config/savedSecrets.js';
 
 /**
  * Validate timeoutEnabled/timeout fields on an indexer payload.
@@ -49,6 +50,12 @@ export function normalizeNewznabUrl(raw: string): string {
   return `${trimmed}/api`;
 }
 
+/** An indexer as a page may see it: never its key, only whether it has one. */
+const view = (i: UsenetIndexer) => ({
+  name: i.name, url: shownAddress(i.url), hasKey: !!i.apiKey, enabled: i.enabled, backup: i.backup, caps: i.caps,
+  pagination: i.pagination, maxPages: i.maxPages, timeoutEnabled: i.timeoutEnabled, timeout: i.timeout,
+});
+
 interface IndexerDeps {
   getIndexers: () => UsenetIndexer[];
   addIndexer: (indexer: Omit<UsenetIndexer, 'enabled'>) => UsenetIndexer;
@@ -61,7 +68,7 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
   const { getIndexers, addIndexer, fetchIndexerCaps, proxyFetch } = deps;
 
   router.get('/', (req, res) => {
-    res.json(getIndexers());
+    res.json(getIndexers().map(view));
   });
 
   router.post('/', (req, res) => {
@@ -80,7 +87,7 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
       const url = normalizeNewznabUrl(rawUrl);
 
       const indexer = addIndexer({ name, url, apiKey, website, caps, pagination, maxPages, timeoutEnabled, timeout });
-      res.status(201).json(indexer);
+      res.status(201).json(view(indexer));
     } catch (error) {
       res.status(400).json({ error: (error as Error).message });
     }
@@ -117,7 +124,7 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
       const added = addIndexer({ name, url, apiKey, website, ...(caps ? { caps } : {}) });
       // Its passing test search is its last search: a removed indexer of the same name may have left failed ones.
       trackQuery(added.name, true, Date.now() - started, tested.results ?? 0);
-      res.json({ ok: true, message: `${added.name} is added. ${tested.message}`, indexer: { name: added.name, url: added.url } });
+      res.json({ ok: true, message: `${added.name} is added. ${tested.message}`, indexer: { name: added.name, url: shownAddress(added.url) } });
     } catch (error) {
       refuse(400, (error as Error).message);
     }

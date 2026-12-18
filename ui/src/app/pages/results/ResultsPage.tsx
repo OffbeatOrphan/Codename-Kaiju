@@ -1,14 +1,17 @@
-// The Results page: three settings edited as a draft and saved together from the Unsaved changes
-// bar: which resolutions to show, what to prefer in order (up/down buttons or dragging), and how many entries per
-// resolution; and the entry style, with its preview in the rail. Leaving the page without saving keeps the saved
-// ones.
+// The Results page: the Device profiles at the top (Profiles.tsx), then the picked profile's three settings, edited
+// as a draft and saved together from the Unsaved changes bar: which resolutions to show, what to prefer in order
+// (up/down buttons or dragging), and how many entries per resolution; and the entry style, shared by every profile,
+// with its preview in the rail. Each profile keeps its own draft while another is picked; Save saves them all.
+// Leaving the page without saving keeps the saved ones.
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, CircleX, GripVertical } from 'lucide-react';
 import { Block, MainAndRail, PageHead, row } from '@/components/layout';
 import { UnsavedBar, type DraftState } from '@/components/UnsavedBar';
 import { cn } from '@/lib/utils';
 import type { Page } from '@/pages';
-import { loadResults, saveResults, type ResultsSettings } from './api';
+import { loadResults, saveResults, type EntryStyle, type ResultsSettings } from './api';
+import { loadProfiles, saveProfileSettings, type Profile, type ProfileSettings } from './profiles';
+import { Profiles } from './Profiles';
 import { useAuth } from '@/auth/auth';
 import { SignInForm } from '@/auth/SignIn';
 import { EntryStylePicker, EntryStylePreview, useEntryPreviews } from './EntryStyle';
@@ -34,10 +37,9 @@ const canonical = (v: unknown): string =>
   v && typeof v === 'object' && !Array.isArray(v)
     ? `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(',')}}`
     : Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : JSON.stringify(v);
-// Compared by value, not by key order (hiding resolutions again in another order is no change).
-const same = (a: ResultsSettings, b: ResultsSettings) => canonical(a) === canonical(b);
 
-type Load = { phase: 'loading' } | { phase: 'failed'; error: string } | { phase: 'ready'; saved: ResultsSettings };
+type Saved = { profiles: Profile[]; entryStyle: EntryStyle };
+type Load = { phase: 'loading' } | { phase: 'failed'; error: string } | { phase: 'ready'; saved: Saved };
 
 export function ResultsPage({ page }: { page: Page }) {
   const { status } = useAuth();
@@ -72,19 +74,27 @@ function Problem({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Each profile's settings as the page edits them: its own three with the shared Entry style. */
+const withStyle = (p: Profile, entryStyle: EntryStyle): ResultsSettings => ({ ...p.filters, entryStyle });
+const filtersOf = ({ entryStyle: _, ...f }: ResultsSettings): ProfileSettings => f;
+
 function ResultsEditor() {
   const [load, setLoad] = useState<Load>({ phase: 'loading' });
-  const [draft, setDraft] = useState<ResultsSettings | null>(null);
+  const [picked, setPicked] = useState('');
+  // The drafts: each profile's own three settings (by key) and the shared Entry style; a profile not in `drafts` is as saved.
+  const [drafts, setDrafts] = useState<Record<string, ProfileSettings>>({});
+  const [style, setStyle] = useState<EntryStyle>('detailed');
   const [saveState, setSaveState] = useState<DraftState>({ phase: 'clean' });
   const previews = useEntryPreviews();
 
   useEffect(() => {
     let live = true;
-    loadResults().then(
-      (saved) => {
+    Promise.all([loadResults(), loadProfiles()]).then(
+      ([results, profiles]) => {
         if (!live) return;
-        setLoad({ phase: 'ready', saved });
-        setDraft(saved);
+        setLoad({ phase: 'ready', saved: { profiles, entryStyle: results.entryStyle } });
+        setStyle(results.entryStyle);
+        setPicked(profiles[0]?.key ?? '');
       },
       (e: unknown) => live && setLoad({ phase: 'failed', error: (e as Error).message }),
     );
@@ -94,22 +104,48 @@ function ResultsEditor() {
   }, []);
 
   const saved = load.phase === 'ready' ? load.saved : null;
-  const dirty = !!(saved && draft && !same(saved, draft));
+  const savedOf = (key: string) => saved?.profiles.find((p) => p.key === key);
+  // The profiles whose draft differs from what is saved, by value, not by key order (a change undone by hand, or
+  // resolutions hidden again in another order, is no change).
+  const unsaved = new Set(Object.entries(drafts).filter(([k, d]) => { const p = savedOf(k); return p && canonical(p.filters) !== canonical(d); }).map(([k]) => k));
+  const dirty = !!saved && (unsaved.size > 0 || style !== saved.entryStyle);
   // The bar's words follow the draft: a change after "Saved" or a refused save is unsaved again.
   const bar: DraftState = saveState.phase === 'saving' ? saveState : dirty ? (saveState.phase === 'failed' ? saveState : { phase: 'dirty' }) : saveState.phase === 'saved' ? saveState : { phase: 'clean' };
 
+  const shown = savedOf(picked) ?? saved?.profiles[0];
+  const draft: ResultsSettings | null = shown ? { ...(drafts[shown.key] ?? shown.filters), entryStyle: style } : null;
+
   const edit = (f: (d: ResultsSettings) => ResultsSettings) => {
-    setDraft((d) => (d ? f(d) : d));
+    if (!draft || !shown) return;
+    const next = f(draft);
+    setDrafts((ds) => ({ ...ds, [shown.key]: filtersOf(next) }));
+    setStyle(next.entryStyle);
     if (saveState.phase !== 'saving') setSaveState({ phase: 'dirty' });
   };
 
+  /** Put a profile the server answered with in place of the saved one. */
+  const savedNow = (p: Profile) =>
+    setLoad((l) => (l.phase === 'ready' ? { phase: 'ready', saved: { ...l.saved, profiles: l.saved.profiles.map((q) => (q.key === p.key ? p : q)) } } : l));
+
   const save = async () => {
-    if (!draft) return;
+    if (!saved) return;
     setSaveState({ phase: 'saving' });
     try {
-      const now = await saveResults(draft);
-      setLoad({ phase: 'ready', saved: now });
-      setDraft(now);
+      // The default's three settings go with the shared Entry style to /api/settings, as before profiles; each other
+      // profile's to its own.
+      const def = saved.profiles.find((p) => p.default);
+      if (def && (unsaved.has(def.key) || style !== saved.entryStyle)) {
+        const now = await saveResults(withStyle({ ...def, filters: drafts[def.key] ?? def.filters }, style));
+        savedNow({ ...def, filters: filtersOf(now) });
+        setLoad((l) => (l.phase === 'ready' ? { phase: 'ready', saved: { ...l.saved, entryStyle: now.entryStyle } } : l));
+        setStyle(now.entryStyle);
+        setDrafts(({ [def.key]: _, ...rest }) => rest);
+      }
+      for (const key of unsaved) {
+        if (key === def?.key) continue;
+        savedNow(await saveProfileSettings(key, drafts[key]));
+        setDrafts(({ [key]: _, ...rest }) => rest);
+      }
       setSaveState({ phase: 'saved' });
     } catch (e) {
       setSaveState({ phase: 'failed', error: (e as Error).message });
@@ -117,17 +153,40 @@ function ResultsEditor() {
   };
 
   const discard = () => {
-    if (saved) setDraft(saved);
+    setDrafts({});
+    if (saved) setStyle(saved.entryStyle);
     setSaveState({ phase: 'clean' });
   };
 
+  const profilesChanged = (f: (ps: Profile[]) => Profile[]) =>
+    setLoad((l) => (l.phase === 'ready' ? { phase: 'ready', saved: { ...l.saved, profiles: f(l.saved.profiles) } } : l));
+
   if (load.phase === 'loading') return <p className="m-0 text-text-muted" role="status">Loading your Results settings…</p>;
   if (load.phase === 'failed') return <Problem>Your Results settings could not be loaded: {load.error} Reload the page to try again.</Problem>;
-  if (!draft) return null;
+  if (!draft || !shown) return null;
   return (
     <MainAndRail
       main={
         <>
+          <Profiles
+            profiles={load.saved.profiles}
+            picked={shown.key}
+            unsaved={unsaved}
+            onPick={setPicked}
+            onAdded={(p) => {
+              profilesChanged((ps) => [...ps, p]);
+              setPicked(p.key);
+            }}
+            onChanged={(p) => profilesChanged((ps) => ps.map((q) => (q.key === p.key ? { ...p, filters: q.filters } : q)))}
+            onDeleted={(key) => {
+              profilesChanged((ps) => ps.filter((q) => q.key !== key));
+              setDrafts(({ [key]: _, ...rest }) => rest);
+              if (key === shown.key) setPicked(load.saved.profiles[0].key);
+            }}
+          />
+          <p className="m-0 -mb-4 border-l-4 border-accent pl-3 text-[17px] leading-6 font-bold break-words">
+            Settings for {shown.name}
+          </p>
           <Resolutions draft={draft} edit={edit} />
           <PreferOrder order={draft.sortOrder} setOrder={(sortOrder) => edit((d) => ({ ...d, sortOrder }))} />
           <PerResolution draft={draft} edit={edit} />

@@ -114,18 +114,19 @@ try {
     await ix().getByRole('button', { name: 'Add and run a test search' }).click();
     await ix().getByRole('status').getByText('NZBGeek is added. The test search worked.').waitFor();
     const kept = (await api('/api/indexers')).json;
-    assert.deepEqual(kept.map((i) => [i.name, i.url, i.apiKey, i.enabled]), [['NZBGeek', NZBGEEK + '/api', INDEXER_KEY, true]]);
+    assert.deepEqual(kept.map((i) => [i.name, i.url, i.hasKey, i.enabled]), [['NZBGeek', NZBGEEK + '/api', true, true]]);
+    assert.equal(JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).indexers[0].apiKey, INDEXER_KEY);
     assert.deepEqual(kept[0].caps?.tvSearchParams, ['q', 'tvdbid', 'season', 'ep'], 'its caps were read when it was added');
     assert.equal(keyedIndexer.asked.filter((a) => a.t === 'search' && a.apikey === INDEXER_KEY).length, 1, 'the test search ran before the save');
     assert.equal((await api('/api/setup/state')).json.passed.indexer, true);
     await page.waitForFunction(() => document.activeElement?.textContent === 'Add another indexer');
   });
 
-  await check('with TVDB skipped, Connect is done and Next: Try it and install is open', async () => {
+  await check('with TVDB skipped, Connect is done and Next: Poke the Beast and install is open', async () => {
     const state = (await api('/api/setup/state')).json;
     assert.deepEqual([state.passed.tvdb, state.needed, state.installUnlocked], [false, [], true]);
     await tv().getByText('Optional').first().waitFor();
-    const next = page.getByRole('button', { name: 'Next: Try it and install' });
+    const next = page.getByRole('button', { name: 'Next: Poke the Beast and install' });
     await page.getByText('Everything needed is connected.').waitFor();
     assert.equal(await next.isEnabled(), true);
   });
@@ -167,7 +168,9 @@ try {
     assert.equal((await api('/api/lookups/tvdb', { method: 'POST', body: JSON.stringify({ key: TVDB_KEY, pin: '  ' }) })).status, 200);
     const r = await api('/api/lookups/tvdb', { method: 'POST', body: JSON.stringify({ key: TVDB_SUBSCRIBER.key, pin: TVDB_SUBSCRIBER.pin }) });
     assert.deepEqual(r, { status: 200, json: { ok: true, message: 'Key works' } });
-    assert.deepEqual(tvdb.logins.slice(before), [{ apikey: TVDB_KEY }, { apikey: TVDB_KEY }, { apikey: TVDB_SUBSCRIBER.key, pin: TVDB_SUBSCRIBER.pin }]);
+    // Each save's test and, after a changed key or PIN, Codename: Kaiju's own new login (tvdb-login.mjs counts them).
+    const sent = [...new Set(tvdb.logins.slice(before).map((b) => JSON.stringify(b)))].sort();
+    assert.deepEqual(sent, [{ apikey: TVDB_KEY }, { apikey: TVDB_SUBSCRIBER.key, pin: TVDB_SUBSCRIBER.pin }].map((b) => JSON.stringify(b)).sort());
     const bad = await api('/api/lookups/tvdb', { method: 'POST', body: JSON.stringify({ key: 'wrong', pin: '1' }) });
     assert.deepEqual(bad, { status: 422, json: { ok: false, message: 'TVDB refused this key and PIN. Check both; a PIN goes only with a subscriber key.' } });
     assert.deepEqual((await api('/api/lookups')).json.tvdb, { saved: true, hasPin: true }, 'a failed test keeps the saved key');

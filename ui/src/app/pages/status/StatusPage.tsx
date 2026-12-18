@@ -11,7 +11,8 @@ import { useAuth } from '@/auth/auth';
 import { SignInForm } from '@/auth/SignIn';
 import { cn } from '@/lib/utils';
 import { TvLinkWarning } from '@/pages/install/AddressWarning';
-import { CallError, clearCache, getStatus, type PlayRecord, type StatusData, type Verdict } from './api';
+import { SavingSwitch } from '@/components/SavingSwitch';
+import { CallError, clearCache, getDetailedLog, getStatus, saveDetailedLog, type PlayRecord, type StatusData, type Verdict } from './api';
 
 const primary =
   'inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm bg-accent px-3 text-[14px] font-semibold text-on-accent no-underline hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45';
@@ -116,7 +117,7 @@ function Two({ top, sub, tone }: { top: ReactNode; sub?: ReactNode; tone?: State
   );
 }
 
-const NAMES = ['AltMount', 'Usenet provider', 'Indexers', 'Title lookups'];
+const NAMES = ['AltMount', 'Usenet provider', 'Indexers', 'Finding titles'];
 
 function Connections({ data, now, checking, onCheck }: { data: StatusData | null; now: number; checking: boolean; onCheck: () => void }) {
   const c = data?.connections;
@@ -126,7 +127,7 @@ function Connections({ data, now, checking, onCheck }: { data: StatusData | null
         { name: 'Usenet provider', ...c.provider, to: c.provider.tone === 'ok' ? undefined : { label: c.provider.tone === 'off' ? 'Add provider' : 'Fix provider', path: '/usenet' } },
         { name: 'Indexers', ...c.indexers, to: c.indexers.tone === 'ok' ? undefined : { label: c.indexers.tone === 'off' ? 'Add an indexer' : 'Open indexers', path: '/indexers' } },
         {
-          name: 'Title lookups', ...c.lookups,
+          name: 'Finding titles', ...c.lookups,
           to: c.lookups.tmdb === 'off' ? { label: 'Add TMDB key', path: '/indexers' }
             : c.lookups.tmdb === 'danger' ? { label: 'Update TMDB key', path: '/indexers' }
             : c.lookups.tvdb === 'off' ? { label: 'Set up TVDB', path: '/indexers' }
@@ -174,7 +175,7 @@ function playDetail(p: PlayRecord): string {
   // The title is the release name when Codename: Kaiju did not know the title's own name: then only where it came from.
   const what = p.release && p.release !== p.title ? p.release : '';
   const from = [what, p.indexer ? `${what ? 'from' : 'From'} ${p.indexer}` : ''].filter(Boolean).join(' ') || 'Played';
-  return p.failedSources ? `${from}, after ${p.failedSources} Source${p.failedSources === 1 ? '' : 's'} failed` : from;
+  return p.failedSources ? `${from}, after ${p.failedSources} ${p.failedSources === 1 ? 'Source' : 'Sources'} failed` : from;
 }
 
 function RecentPlays({ data, now }: { data: StatusData | null; now: number }) {
@@ -196,7 +197,14 @@ function RecentPlays({ data, now }: { data: StatusData | null; now: number }) {
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="[overflow-wrap:anywhere]">
                   <span className="font-semibold">{p.title}</span>
-                  {p.by === 'try-it' && <span className="text-[13px] whitespace-nowrap text-text-muted"> · Try it</span>}
+                  {p.by === 'try-it' && <span className="text-[13px] whitespace-nowrap text-text-muted"> · Poke the Beast</span>}
+                  {p.profile && (
+                    <span className="text-[13px] text-text-muted">
+                      {' · '}
+                      <span className="sr-only">Biome </span>
+                      <span className="[overflow-wrap:anywhere]">{p.profile}</span>
+                    </span>
+                  )}
                 </span>
                 <span className={cn('text-[13px] [overflow-wrap:anywhere]', p.result === 'failed' ? 'text-danger' : 'text-text-muted')}>{playDetail(p)}</span>
               </span>
@@ -219,9 +227,9 @@ function Today({ data }: { data: StatusData | null }) {
   const t = data?.today;
   const items = t
     ? [
-        { k: 'Plays', note: 'Started from a player or Try it', v: String(t.plays) },
+        { k: 'Plays', note: 'Started from a player or Poke the Beast', v: String(t.plays) },
         { k: 'Did not play', note: t.failed ? 'See Recent plays for why' : 'None today', v: String(t.failed) },
-        { k: 'Title to video', note: 'Median of today\'s plays', v: t.medianSeconds === null ? '–' : seconds(t.medianSeconds) },
+        { k: 'Time until the video starts', note: 'Median of today\'s plays', v: t.medianSeconds === null ? '–' : seconds(t.medianSeconds) },
       ]
     : null;
   return (
@@ -244,6 +252,33 @@ function Today({ data }: { data: StatusData | null }) {
         </dl>
       )}
     </Block>
+  );
+}
+
+/** Field Notes's switch: what the app's log may name. Left out while the setting can't be read (signed out, no answer). */
+function DetailedLog() {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let here = true;
+    getDetailedLog().then((v) => here && setOn(v), () => {});
+    return () => {
+      here = false;
+    };
+  }, []);
+  if (on === null) return null;
+  return (
+    <li data-search-target="detailed-log" className={row}>
+      <SavingSwitch
+        label="Field Notes"
+        cost="Writes titles, release names and usernames to the log. Turn it on to find a fault, then off again."
+        checked={on}
+        save={async (next) => setOn(await saveDetailedLog(next))}
+        describedBy="detailed-log-means"
+      />
+      <p id="detailed-log-means" className="m-0 text-[13px] text-text-muted">
+        {on ? 'The log now says what you watch: think before you share it.' : 'The log leaves them out.'} Keys and passwords are never written.
+      </p>
+    </li>
   );
 }
 
@@ -273,7 +308,7 @@ function ThisApp({ version }: { version: string | null }) {
               ) : clear.phase === 'done' ? (
                 <StateLine tone={clear.ok ? 'ok' : 'danger'} className="text-[13px]">{clear.text}</StateLine>
               ) : (
-                'Saved searches and Source memory. Settings stay.'
+                'Saved searches, and which Sources played before. Settings stay.'
               )}
             </span>
           </span>
@@ -281,6 +316,7 @@ function ThisApp({ version }: { version: string | null }) {
             Clear cache
           </button>
         </li>
+        <DetailedLog />
       </ul>
     </Block>
   );

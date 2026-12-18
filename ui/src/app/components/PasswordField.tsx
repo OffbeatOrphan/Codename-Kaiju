@@ -3,7 +3,7 @@
 import { useState, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { TextField } from './form';
 
-type Props = Omit<ComponentPropsWithRef<'input'>, 'type'> & { label: string; hint?: ReactNode; error?: string; wrapClass?: string };
+type Props = Omit<ComponentPropsWithRef<'input'>, 'type'> & { label: string; hint?: ReactNode; error?: ReactNode; wrapClass?: string };
 
 export function PasswordField(props: Props) {
   const [shown, setShown] = useState(false);

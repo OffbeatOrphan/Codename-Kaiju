@@ -35,7 +35,7 @@ export function buildDateEpisodePattern(episodeAired: string | undefined): strin
 }
 
 /**
- * The Play entry, the Head start and walking on are just how Codename: Kaiju plays: it has no switch,
+ * The Play entry, the Ambush and walking on are just how Codename: Kaiju plays: it has no switch,
  * and runs whenever the Backend has the playEntry capability (on for AltMount). When on, it is the
  * Play-time check (playTimeCheck.ts).
  */

@@ -89,10 +89,10 @@ function ThisStep({ state, failed }: { state: SetupState; failed: Partial<Record
       </ul>
       <div className="flex flex-col gap-2 bg-raised px-4 py-3">
         <p role="status" aria-live="polite" className="m-0 text-[13px] text-text-muted">
-          {state.installUnlocked ? 'Everything needed is connected.' : 'Try it and install opens when the provider, the TMDB key and an indexer have passed.'}
+          {state.installUnlocked ? 'Everything needed is connected.' : 'Poke the Beast and install opens when the provider, the TMDB key and an indexer have passed.'}
         </p>
         <Button kind="primary" disabled={!state.installUnlocked} onClick={() => navigate('/setup/try')} className="self-start">
-          Next: Try it and install
+          Next: Poke the Beast and install
         </Button>
       </div>
     </Block>

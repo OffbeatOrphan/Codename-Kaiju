@@ -63,10 +63,8 @@ export type TilePayload = {
   fbg?: string;
   rc?: number;
   ci?: number;
-  idx?: number;
-  url?: string;
-  title?: string;
-  indexer?: string;
+  /** The Source a list entry plays, by its reference (streamLinks.ts). */
+  ref?: string;
   season?: number;
   episode?: number;
   seasonpack?: 1;
@@ -79,12 +77,6 @@ export type TilePayload = {
    *  Regeneration group exists (the Play entry off, group evicted, or
    *  post-restart). */
   ty?: ContentType;
-  /** Proxy exit IP captured at search time. Travels in the envelope so the
-   *  stream handler can hydrate the sentinel candidate (the Play entry
-   *  disabled, missing fbg, expired group) and verifyProxyCircuit still has
-   *  a baseline to check against. Same field as `NZBSearchResult.searchExitIp`
-   *  / `RegenerationCandidate.searchExitIp`; just routed through the URL. */
-  ip?: string;
 };
 
 /** Single trust-boundary validator. `req.query.t` is user-controllable;
@@ -101,17 +93,13 @@ export function parseTilePayload(t: string | undefined): TilePayload {
     fbg: typeof raw.fbg === 'string' ? raw.fbg : undefined,
     rc: isNum(raw.rc) && raw.rc >= 0 ? raw.rc : undefined,
     ci: isNum(raw.ci) && raw.ci >= 0 ? raw.ci : undefined,
-    idx: isNum(raw.idx) ? raw.idx : undefined,
-    url: typeof raw.url === 'string' ? raw.url : undefined,
-    title: typeof raw.title === 'string' ? raw.title : undefined,
-    indexer: typeof raw.indexer === 'string' ? raw.indexer : undefined,
+    ref: typeof raw.ref === 'string' ? raw.ref : undefined,
     season: isNum(raw.season) ? raw.season : undefined,
     episode: isNum(raw.episode) ? raw.episode : undefined,
     seasonpack: raw.seasonpack === 1 ? 1 : undefined,
     epcount: isNum(raw.epcount) ? raw.epcount : undefined,
     aired: typeof raw.aired === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.aired) ? raw.aired.slice(0, 10) : undefined,
     ty: raw.ty === 'movie' || raw.ty === 'series' ? raw.ty : undefined,
-    ip: typeof raw.ip === 'string' ? raw.ip : undefined,
   };
 }
 

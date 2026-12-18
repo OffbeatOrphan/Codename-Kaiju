@@ -3,7 +3,7 @@
  *
  * The Walk decides; this file runs its decisions: the library pre-check (the Backend's findPrepared, no NZB download),
  * the NZB grab, the Play-time check (playTimeCheck.ts) and the hand-off to the Backend (prepare, probe), and tells the
- * Walk what each answered. It also keeps the Play entry's sessions (the promise a press of the Play entry waits on), the Head start and
+ * Walk what each answered. It also keeps the Play entry's sessions (the promise a press of the Play entry waits on), the Ambush and
  * the claim a press makes on it. Runs only when the Backend has the playEntry capability (AltMount has it).
  */
 
@@ -30,11 +30,12 @@ import { blockedFailure, checkSource, isHealthy, enabledHealthCheckProviders } f
 import { checkWithGate, prepareWithGate, type GateCopy } from './gate.js';
 import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, type WalkDecision, type WalkEvent } from './walk.js';
 import { isGemini } from './gemini.js';
-import { episodeOf, type PlayContext } from './playContext.js';
+import { episodeOf, sessionOfProfile, type PlayContext } from './playContext.js';
 import { sureFirst, videoProof } from '../parsers/searchFlow.js';
 import { lookUpOdd, TITLE_LOOKUP_CAP_MS, type NameAnswer } from '../lookups/nameLookup.js';
 import { failedFor } from './searchMemory.js';
 import { backupsOf } from './backupAsk.js';
+import { named } from '../utils/appLog.js';
 
 // ── Active session tracking ─────────────────────────────────────────
 
@@ -63,7 +64,7 @@ interface DeferredStream {
 }
 
 /** A showing's played Source, as its hunt played it (the indexer its grab fetched), and how many Sources above it the
- *  hunt skipped (Walk.skippedAbove: failed, or passed by): Try it says so. */
+ *  hunt skipped (Walk.skippedAbove: failed, or passed by): Poke the Beast says so. */
 export interface HuntOutcome { source: RegenerationCandidate; skipped: number }
 const sessionPromises = new Map<string, DeferredStream>();
 const cleanupTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -216,23 +217,24 @@ export function cancelAllPlayEntryWalks(): void {
   }
 }
 
-// ── Head start ───────────────────────────────────────────────
+// ── Ambush ───────────────────────────────────────────────
 
 /** Sessions a press of the Play entry is waiting on, or played: claimed. Emptied as each session ends. */
 const claimedSessions = new Set<string>();
 
 /**
- * A Walk ends when any player asks for another title's list. Called as the list request
- * arrives, before its search, so the new title's search and Head start have the connections to themselves: an
- * unclaimed Head start is stopped, and so is a play's Walk once its video has arrived (its leftover grabs and
- * checks). A press still waiting for its video keeps its Walk; a video already playing goes on (its session stays).
+ * A Walk ends when a Player on the same Device profile (`manifestKey`) asks for another title's list. Called as the
+ * list request arrives, before its search, so the new title's search and Ambush have the connections to
+ * themselves: an unclaimed Ambush is stopped, and so is a play's Walk once its video has arrived (its leftover
+ * grabs and checks). A press still waiting for its video keeps its Walk; a video already playing goes on (its
+ * session stays). Another profile's Walks go on: a list on one screen never slows another's.
  */
-export function listAsked(sessionKey: string): void {
+export function listAsked(manifestKey: string, sessionKey: string): void {
   for (const [key, controller] of activeSessions) {
-    if (key === sessionKey) continue;
+    if (key === sessionKey || !sessionOfProfile(key, manifestKey)) continue;
     const played = sessionPromises.get(key)?.resolvedData !== undefined;
     if (!claimedSessions.has(key)) {
-      console.log(`▶️ Play entry [${key}] Head start stopped: a newer list request [${sessionKey}] has it`);
+      console.log(`▶️ Play entry [${key}] Ambush stopped: a newer list request [${sessionKey}] has it`);
     } else if (played) {
       console.log(`▶️ Play entry [${key}] Walk stopped: its video arrived and a newer list request [${sessionKey}] came`);
     } else continue;
@@ -241,16 +243,16 @@ export function listAsked(sessionKey: string): void {
 }
 
 /**
- * Head start: a title's stream list was asked for, so the Play entry's check and prepare begin now in the
+ * Ambush: a title's stream list was asked for, so the Play entry's check and prepare begin now in the
  * background (listAsked has stopped the one before). A title whose Play entry already runs or is done keeps that
  * session (a press joins it). `more`: the whole list's candidates, when a slower indexer is still to answer;
  * its new ones join the Walk when they come. `looks`: those that had come at each look just after the list.
  */
 export function headStart(play: PlayContext, candidates: RegenerationCandidate[], settings: PlayConfig, more?: Promise<RegenerationCandidate[]>, looks?: Promise<RegenerationCandidate[]>[]): void {
   if ((candidates.length === 0 && !more) || sessionPromises.has(play.sessionKey)) return;
-  console.log(`▶️ Play entry [${play.sessionKey}] Head start: checking its Sources before a press${more ? ' (more to come from a slower indexer)' : ''}`);
+  console.log(`▶️ Play entry [${play.sessionKey}] Ambush: checking its Sources before a press${more ? ' (more to come from a slower indexer)' : ''}`);
   playEntryFromCandidates(play, candidates, settings, more, looks)
-    .catch(err => console.error('❌ Play entry error (Head start):', err));
+    .catch(err => console.error('❌ Play entry error (Ambush):', err));
 }
 
 /** A press of the Play entry waits on this title's session: from now on it is a play, which no newer list request stops
@@ -308,7 +310,7 @@ interface SourceRun {
 
 
 /**
- * The Play entry's Walk for a play (its play context): the Head start's, or a press's that walks on its own. `more`: the
+ * The Play entry's Walk for a play (its play context): the Ambush's, or a press's that walks on its own. `more`: the
  * whole list's candidates, when the list went out before a slower indexer answered. Until it comes the Walk is
  * open; then the candidates it does not hold join it, the sure ones after what it reached, each in the whole list's
  * order and before the maybes it has not, the maybes last; a candidate it holds takes the late one's fields but its mark (a Release with its late
@@ -445,10 +447,10 @@ export async function playEntryFromCandidates(
           if (proved) {
             Object.assign(list[index], { flow: proved.flow, flowWhy: proved.flowWhy, proof: proved.proof });
             delete list[index].nameCheck; // an odd name proved so is sure from then on, not looked up again
-            console.log(`${tag} ✔️ #${index + 1} sure by extra proof: ${proved.flowWhy}`);
+            console.log(`${tag} ✔️ #${index + 1} sure by extra proof: ${named(proved.flowWhy)}`);
           }
           // A check whose pool was stopped (its Walk ended) was not answered: no verdict to log.
-          if (!isHealthy(result) && !used?.stopped) console.log(`${tag} ❌ #${index + 1} not healthy (${result.message}) — ${list[index].title}`);
+          if (!isHealthy(result) && !used?.stopped) console.log(`${tag} ❌ #${index + 1} not healthy (${result.message}) — ${named(list[index].title)}`);
           // This indexer's NZB alone is at fault: its Source is marked dead here, and the Walk grabs the Release from
           // another indexer when one is left.
           let alone: { left?: string[] } = {};
@@ -513,7 +515,7 @@ export async function playEntryFromCandidates(
         if (r.cancelled) return;
         remember({ source: { ...c, sources: undefined }, play, ready: video });
         r.video = video;
-        console.log(`${logPrefix}✅ Stream ready: ${c.title}`);
+        console.log(`${logPrefix}✅ Stream ready: ${named(c.title)}`);
         post({ type: 'prepared', index, videoPath: video.videoPath });
       } catch (err) {
         if (err instanceof PrepareCancelledError || r.cancelled) return;
@@ -524,7 +526,7 @@ export async function playEntryFromCandidates(
         }
         r.prepareError = err as Error;
         console.log(`${logPrefix}❌ Failed: ${(err as Error).message}`);
-        console.log(`${tag} ❌ Prepare failed for ${name(index)}`);
+        console.log(`${tag} ❌ Prepare failed for ${named(name(index))}`);
         logPlayFailed(c.title, c.indexerName, err);
         failedFor(play, c);
         post({ type: 'prepareFailed', index, badSource: isSourceFailure(err) });
@@ -549,7 +551,7 @@ export async function playEntryFromCandidates(
       if (controller.signal.aborted) return;
       if (answer.verdict === 'another') {
         runOf(index).skipped = true;
-        console.log(`${tag} ⏭️ ${name(index)} skipped: its name is another title's, "${answer.other}" (${answer.service})`);
+        console.log(`${tag} ⏭️ ${named(name(index))} skipped: its name is another title's, "${named(answer.other)}" (${answer.service})`);
         post({ type: 'grabFailed', index, badSource: false, refused: [] });
         return;
       }
@@ -558,11 +560,11 @@ export async function playEntryFromCandidates(
         Object.assign(c, { flow: 'sure', proof: 'name lookup', flowWhy: `${why}; by its name alone: ${c.flowWhy ?? ''}` });
         delete c.nameCheck;
         runOf(index).namedSure = true;
-        console.log(`${tag} ✔️ #${index + 1} sure by the name lookup: ${why}`);
+        console.log(`${tag} ✔️ #${index + 1} sure by the name lookup: ${named(why)}`);
         post({ type: 'madeSure', index });
         return;
       }
-      console.log(`${tag} ❔ ${name(index)}: its name stays unsure (no lookup placed it), tried last`);
+      console.log(`${tag} ❔ ${named(name(index))}: its name stays unsure (no lookup placed it), tried last`);
     };
 
     const run = (d: WalkDecision): void => {
@@ -588,7 +590,7 @@ export async function playEntryFromCandidates(
             }, (err: Error) => {
               if (controller.signal.aborted) return;
               runOf(d.index).grabError = err;
-              console.log(`${tag} ❌ Grab failed for ${name(d.index)}: ${err.message}`);
+              console.log(`${tag} ❌ Grab failed for ${named(name(d.index))}: ${err.message}`);
               post({ type: 'grabFailed', index: d.index, badSource: isSourceFailure(err), refused: refusedBy(err), linkGone: linkGone(err) });
             });
           return;
@@ -599,7 +601,7 @@ export async function playEntryFromCandidates(
         case 'prepare': {
           const why = { gemini: 'its Gemini', slow: `its NZB not here after ${NZB_WAIT_MS / 1000} s` };
           if (d.before) console.log(`${tag} ⏩ #${d.index + 1} goes before ${d.before.map(b => `#${b.index + 1} (${why[b.why]})`).join(', ')}`);
-          console.log(`${tag} 🚀 Submitting ${name(d.index)} [${played(d.index).indexerName}] to the Backend`);
+          console.log(`${tag} 🚀 Submitting ${named(name(d.index))} [${played(d.index).indexerName}] to the Backend`);
           void prepare(d.index);
           return;
         }
@@ -610,7 +612,7 @@ export async function playEntryFromCandidates(
           return;
         }
         case 'park':
-          console.log(`${tag}   ⚠️ Library hit deferred (list order) — ${list[d.index].title.substring(0, 60)} [${list[d.index].indexerName}]`);
+          console.log(`${tag}   ⚠️ Library hit deferred (list order) — ${named(list[d.index].title.substring(0, 60))} [${list[d.index].indexerName}]`);
           return;
         case 'settle': {
           const c = list[d.index];
@@ -618,12 +620,12 @@ export async function playEntryFromCandidates(
           deferred.hunt = { source: played(d.index), skipped: walk.skippedAbove(d.index) };
           if (d.via === 'library') {
             const data = hits.get(d.index)!;
-            console.log(`${tag} 📚 Library hit — ${c.title} [${c.indexerName}]`);
+            console.log(`${tag} 📚 Library hit — ${named(c.title)} [${c.indexerName}]`);
             remember({ source: c, play, ready: data });
             sessionResolve(data, c.title);
             console.log(`${tag} ✅ Resolved via library in ${seconds()}s`);
           } else {
-            console.log(`${tag} ✅ Resolved in ${seconds()}s — ${c.title} [${played(d.index).indexerName}]`);
+            console.log(`${tag} ✅ Resolved in ${seconds()}s — ${named(c.title)} [${played(d.index).indexerName}]`);
             sessionResolve(runOf(d.index).video!, c.title);
           }
           return;
@@ -634,7 +636,7 @@ export async function playEntryFromCandidates(
           deferred.backupUrls!.add(c.nzbUrl);
           deferred.backupStreams!.push({ nzbUrl: c.nzbUrl, videoPath: data.videoPath, title: c.title, indexerName: c.indexerName, candidateIndex: d.index + 1 });
           remember({ source: c, play, ready: data });
-          console.log(`${tag}   📦 #${d.index + 1} Backup ready (library hit, videoPath: ${data.videoPath}) — ${c.title.substring(0, 60)} [${c.indexerName}]`);
+          console.log(`${tag}   📦 #${d.index + 1} Backup ready (library hit, videoPath: ${named(data.videoPath)}) — ${named(c.title.substring(0, 60))} [${c.indexerName}]`);
           return;
         }
         case 'askBackups':
@@ -645,7 +647,7 @@ export async function playEntryFromCandidates(
           return;
         case 'last': {
           const min = (s: number) => `${(s / 60).toFixed(1)} min`;
-          console.log(`${tag} ⏬ ${name(d.index)} goes last: its video runs ${min(d.length)}, #${d.longer.index + 1}'s ${min(d.longer.length)}, TMDB says ${min(play.length!)} (not marked dead)`);
+          console.log(`${tag} ⏬ ${named(name(d.index))} goes last: its video runs ${min(d.length)}, #${d.longer.index + 1}'s ${min(d.longer.length)}, TMDB says ${min(play.length!)} (not marked dead)`);
           return;
         }
         case 'skipIndexer':
@@ -749,7 +751,7 @@ export async function playEntryFromCandidates(
         : m.check === 'healthy' ? 'standby'
         : 'unfinished';
       const ct = r?.containerType ? `[${r.containerType}${r.video?.videoSize ? ` · ${formatBytes(r.video.videoSize)}` : ''}] ` : '';
-      console.log(`${tag}   #${m.index + 1} ${ct}${c.title.substring(0, 60)} [${c.indexerName}] → ${status}`);
+      console.log(`${tag}   #${m.index + 1} ${ct}${named(c.title.substring(0, 60))} [${c.indexerName}] → ${status}`);
     }
 
   } catch (err) {

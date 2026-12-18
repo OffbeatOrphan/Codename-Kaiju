@@ -7,7 +7,7 @@ const DELETED: Record<string, string[]> = {
   // The list-time Smart and Fixed checks: the health check runs only at play time. The on/off switch,
   // the mode, its batch and budget, the list's own sample count and archive switch, hiding blocked results,
   // the worker count and the per-indexer choice. The providers, the connection cap and TLS stay.
-  // Auto-queue (replaced by the Head start).
+  // Auto-queue (replaced by the Ambush).
   healthChecks: ['enabled', 'mode', 'archiveInspection', 'sampleCount', 'nzbsToInspect', 'inspectionMethod',
     'smartBatchSize', 'smartAdditionalRuns', 'smartMinHealthy', 'hideBlocked', 'maxConnections', 'healthCheckIndexers',
     'autoQueueMode'],

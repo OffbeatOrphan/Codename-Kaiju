@@ -65,7 +65,6 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   await ctx.addInitScript((t) => localStorage.setItem('auth_token', t), token);
   const page = await ctx.newPage();
-  const link = (base) => `http://${base}/stremio/${manifestKey}/manifest.json`;
   /** A player adds or opens the add-on at `host` (the manifest), or asks it for a film's streams (a list). */
   const playerReaches = async (host, what = 'manifest') => {
     const path = what === 'manifest' ? `/stremio/${manifestKey}/manifest.json` : `/stremio/${manifestKey}/stream/movie/tt0000001.json`;
@@ -76,30 +75,38 @@ try {
     await page.goto(`http://localhost:${port()}${path}`);
     await page.locator('main h1').filter({ hasText: title }).waitFor();
   };
-  /** Both pages warn: the address the TV uses, and the new link to add on the TV. */
-  const bothWarn = async (tvUses, newBase) => {
+  const DEFAULT = 'King of the Kaiju';
+  /** Both pages warn about `profile`'s link: the address its player uses, and the new link to add on it. */
+  const bothWarn = async (tvUses, newBase, profile = DEFAULT, key = manifestKey) => {
+    const newLink = `http://${newBase}/stremio/${key}/manifest.json`;
     await open('/status', 'Status');
-    const onStatus = page.getByRole('region', { name: "The TV's link" });
-    await onStatus.getByText(WARNING).waitFor();
-    await onStatus.getByText(`The TV still opens Codename: Kaiju at http://${tvUses}`).waitFor();
-    assert.equal(await onStatus.getByRole('textbox', { name: 'New manifest link' }).inputValue(), link(newBase));
+    const onStatus = page.getByRole('region', { name: `The ${profile} link` });
+    await onStatus.getByText(`${WARNING}, so the ${profile} link no longer reaches Codename: Kaiju.`).waitFor();
+    await onStatus.getByText(`Its player still opens Codename: Kaiju at http://${tvUses}`).waitFor();
+    assert.equal(await onStatus.getByRole('textbox', { name: 'New manifest link' }).inputValue(), newLink);
     await open('/install', 'Install');
-    const onInstall = page.getByRole('main');
-    await onInstall.getByText(WARNING).waitFor();
-    await onInstall.getByText(`The TV still opens Codename: Kaiju at http://${tvUses}`).waitFor();
-    assert.equal(await page.getByRole('textbox', { name: 'Manifest link' }).inputValue(), link(newBase));
+    const row = installRow(profile);
+    await row.getByText(`${WARNING}, so the ${profile} link no longer reaches Codename: Kaiju.`).waitFor();
+    await row.getByText(`Its player still opens Codename: Kaiju at http://${tvUses}`).waitFor();
+    assert.equal(await row.getByRole('textbox', { name: `Manifest link for ${profile}` }).inputValue(), newLink);
   };
-  /** Neither page warns (each page loaded in full first). */
-  const neitherWarns = async () => {
+  /** The Install page's row of one Device profile. */
+  const installRow = (profile) => page.getByRole('region', { name: profile, exact: true });
+  /** Neither page warns (each page loaded in full first); with `only`, only that profile's link warns. */
+  const neitherWarns = async (only) => {
     await open('/status', 'Status');
     await page.getByText('Clear cache').waitFor();
     await page.getByRole('heading', { name: 'Connections' }).waitFor();
     await page.waitForLoadState('networkidle');
-    assert.equal(await page.getByText(WARNING).count(), 0, 'the Status page warns');
+    const warnings = async () => {
+      assert.equal(await page.getByText(WARNING).count(), only ? 1 : 0, `${await page.getByRole('main').innerText()}`);
+      if (only) await page.getByText(`${WARNING}, so the ${only} link no longer reaches Codename: Kaiju.`).waitFor({ timeout: 1000 });
+    };
+    await warnings();
     await open('/install', 'Install');
-    await page.getByRole('textbox', { name: 'Manifest link' }).or(page.getByLabel("This machine's address", { exact: true })).first().waitFor();
+    await page.getByRole('textbox', { name: 'Manifest link' }).first().or(page.getByLabel("This computer's address", { exact: true })).first().waitFor();
     await page.waitForLoadState('networkidle');
-    assert.equal(await page.getByText(WARNING).count(), 0, 'the Install page warns');
+    await warnings();
   };
 
   await check('no warning before any player has used Codename: Kaiju, with the helper\'s address', async () => {
@@ -147,6 +154,50 @@ try {
     assert.equal(saved.status, 200, await saved.text());
     await bothWarn('192.168.1.40:1338', '192.168.1.21:1338');
     await playerReaches('192.168.1.21:1338');
+    await neitherWarns();
+  });
+
+  // Two Players on two Device profiles. Each profile keeps the address its own player last used: one screen's requests
+  // never hide another's warning. The link is now built from the address saved by hand (192.168.1.21:1338).
+  let tv;
+  await check('the Install page lists each profile, the default first and marked so, each with its own link', async () => {
+    const made = await fetch(world.base + '/api/profiles', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ name: "Mom's TV" }) });
+    assert.equal(made.status, 200, await made.clone().text());
+    tv = await made.json();
+    await open('/install', 'Install');
+    await installRow("Mom's TV").waitFor();
+    const links = page.getByRole('region', { name: 'Manifest links' });
+    assert.equal(await links.getByRole('region').count(), 2, 'one row per profile');
+    const text = await links.innerText();
+    assert.ok(text.indexOf(DEFAULT) < text.indexOf("Mom's TV"), `the default first: ${text}`);
+    await installRow(DEFAULT).getByText('Default', { exact: true }).waitFor();
+    assert.equal(await installRow("Mom's TV").getByText('Default', { exact: true }).count(), 0, 'only the default is marked as the default');
+    assert.equal(await installRow(DEFAULT).getByRole('textbox', { name: `Manifest link for ${DEFAULT}` }).inputValue(),
+      `http://192.168.1.21:1338/stremio/${manifestKey}/manifest.json`);
+    assert.equal(await installRow("Mom's TV").getByRole('textbox', { name: "Manifest link for Mom's TV" }).inputValue(),
+      `http://192.168.1.21:1338/stremio/${tv.key}/manifest.json`);
+  });
+
+  const tvReaches = async (host) => {
+    const r = await getWithHost(world.base, `/stremio/${tv.key}/manifest.json`, host);
+    assert.equal(r.status, 200, r.body.slice(0, 500));
+  };
+  await check('the TV\'s player at the old address: only its row warns, not the default\'s', async () => {
+    await tvReaches('192.168.1.40:1338');
+    await bothWarn('192.168.1.40:1338', '192.168.1.21:1338', "Mom's TV", tv.key);
+    await neitherWarns("Mom's TV");
+  });
+
+  await check('the default\'s player at the new address does not hide the TV\'s warning, also after a restart', async () => {
+    await playerReaches('192.168.1.21:1338', 'list');
+    await neitherWarns("Mom's TV");
+    await world.restart();
+    await neitherWarns("Mom's TV");
+  });
+
+  await check('the TV\'s player at the new address: no row warns', async () => {
+    await tvReaches('192.168.1.21:1338');
     await neitherWarns();
   });
 

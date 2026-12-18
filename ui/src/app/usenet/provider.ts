@@ -17,7 +17,7 @@ export interface ProviderInput {
   port: number;
   useTLS: boolean;
   username: string;
-  /** Empty keeps the saved password. */
+  /** Empty keeps the saved password, with the same server, port and username. */
   password: string;
   connections: number;
   /** Left out (setup's Connect), the saved setting is used and kept. */

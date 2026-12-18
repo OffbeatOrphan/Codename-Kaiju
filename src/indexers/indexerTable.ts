@@ -14,12 +14,13 @@ import type { UsenetIndexer } from '../types.js';
 import { config, configData, saveConfigFile, getIndexers, addIndexer, deleteIndexer, reorderIndexers, updateIndexer } from '../config/index.js';
 import { CHECK_TTL_MS, checkIndexer, checkLookups, noteIndexerChanged, type IndexerState, type Tone } from '../status/connections.js';
 import { idWaysOf, type SearchWay } from '../addon/kaijuSearch.js';
+import { hasLogin, shownAddress } from '../config/savedSecrets.js';
 import { forgetUsage, usageOf } from './usage.js';
 import type { ApiLimits } from '../parsers/newznabClient.js';
 
 export interface IndexerRow {
   name: string;
-  /** The API address (not secret; the key is never sent). */
+  /** The API address, without a login or key that is in it (`shownAddress`); the key is never sent. */
   url: string;
   /** The API address's host. */
   host: string;
@@ -37,8 +38,10 @@ export interface IndexerRow {
 }
 
 export interface ProxyView {
-  /** The proxy's address; empty when the proxy is off. */
+  /** The proxy's address without its login; empty when the proxy is off. */
   address: string;
+  /** The saved address has a login (username and password) in it. */
+  hasLogin: boolean;
   /** Set on this machine by PROXY_URL / PROXY_MODE, so the page can't change it. */
   fromEnv: boolean;
 }
@@ -51,7 +54,7 @@ export interface IndexerTable {
   lookups: { tmdb: Tone; tvdb: Tone };
 }
 
-const WAY_NAMES: Record<Exclude<SearchWay, 'text'>, string> = { imdb: 'IMDb', tmdb: 'TMDB', tvdb: 'TVDB', tvmaze: 'TVmaze' };
+const WAY_NAMES: Record<Exclude<SearchWay, 'text'>, string> = { imdb: 'IMDb', tmdb: 'TMDB', tvdb: 'TVDB' };
 
 /** What Kaiju Search asks the indexer by, for films and shows together (`idWaysOf`), then by name. */
 export function askedBy(ix: Pick<UsenetIndexer, 'caps'>): string {
@@ -61,7 +64,7 @@ export function askedBy(ix: Pick<UsenetIndexer, 'caps'>): string {
 }
 
 const host = (url: string) => {
-  try { return new URL(url).host; } catch { return url; }
+  try { return new URL(url).host; } catch { return shownAddress(url); }
 };
 
 function proxyOn(): boolean {
@@ -69,7 +72,8 @@ function proxyOn(): boolean {
 }
 
 export function proxyView(): ProxyView {
-  return { address: proxyOn() ? config.proxyUrl ?? '' : '', fromEnv: !!(process.env.PROXY_URL || process.env.PROXY_MODE) };
+  const address = proxyOn() ? config.proxyUrl ?? '' : '';
+  return { address: shownAddress(address), hasLogin: hasLogin(address), fromEnv: !!(process.env.PROXY_URL || process.env.PROXY_MODE) };
 }
 
 const viaProxy = (name: string) => proxyOn() && config.proxyIndexers?.[name] !== false;
@@ -108,7 +112,7 @@ export async function getIndexerTable({ fresh = false, withLookups = true } = {}
   const all = getIndexers();
   const looked = withLookups ? lookupsState(fresh) : Promise.resolve({ tmdb: 'off' as Tone, tvdb: 'off' as Tone });
   const rows = await Promise.all(all.map(async (ix): Promise<IndexerRow> => {
-    const base = { name: ix.name, url: ix.url, host: host(ix.url), enabled: ix.enabled !== false, viaProxy: viaProxy(ix.name), askedBy: askedBy(ix), backup: ix.backup === true };
+    const base = { name: ix.name, url: shownAddress(ix.url), host: host(ix.url), enabled: ix.enabled !== false, viaProxy: viaProxy(ix.name), askedBy: askedBy(ix), backup: ix.backup === true };
     if (ix.enabled === false) return { ...base, state: { tone: 'off', message: 'Off' } };
     const s = await stateOf(ix, fresh);
     return { ...base, state: { tone: s.tone, message: s.message, checkedAt: s.checkedAt }, usage: usageOf(ix.name) };

@@ -8,6 +8,7 @@
  * page can be opened again and again without asking anyone; "Check again" asks at once.
  */
 import { config, getIndexers, appProvider } from '../config/index.js';
+import { shownAddress } from '../config/savedSecrets.js';
 import { getActiveBackend } from '../backends/index.js';
 import { isAltmountBuiltIn } from '../backends/altmountBuiltIn.js';
 import { distributor } from '../distributor/index.js';
@@ -54,7 +55,7 @@ async function checkAltmount(): Promise<Connections['altmount']> {
   const builtIn = isAltmountBuiltIn();
   if (!config.altmountUrl) return { tone: 'off', state: 'Not set up', detail: 'Codename: Kaiju has no AltMount address yet.' };
   const s = await getActiveBackend().status().catch((err) => ({ ok: false, message: words(err) }));
-  if (s.ok) return { tone: 'ok', state: builtIn ? 'Connected, built in' : 'Connected', detail: config.altmountUrl };
+  if (s.ok) return { tone: 'ok', state: builtIn ? 'Connected, built in' : 'Connected', detail: shownAddress(config.altmountUrl) };
   return { tone: 'danger', state: /not reachable/i.test(s.message) ? 'Not answering' : 'Not working', detail: s.message };
 }
 
@@ -77,8 +78,8 @@ async function checkProvider(): Promise<Connections['provider']> {
 async function checkProviderOfDistributor(p: UsenetProvider): Promise<Connections['provider']> {
   const notAnswering = (why: string): Connections['provider'] => ({ tone: 'danger', state: 'Not answering', detail: `${p.host}: ${why}` });
   const h = await distributor.health();
-  if (!h) return notAnswering('Codename: Kaiju\'s Distributor, which connects to it, is not running');
-  if (!h.configured) return notAnswering('Codename: Kaiju\'s Distributor, which connects to it, does not have its login yet');
+  if (!h) return notAnswering('Codename: Kaiju\'s Yamata Reactor, which connects to it, is not running');
+  if (!h.configured) return notAnswering('Codename: Kaiju\'s Yamata Reactor, which connects to it, does not have its login yet');
   if (h.open > 0) {
     return h.loginError ? { tone: 'warn', state: 'Connected in part', detail: `${p.host} refused one more connection: ${h.loginError}` }
       : { tone: 'ok', state: 'Connected', detail: p.host };

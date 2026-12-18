@@ -1,5 +1,5 @@
-// Setup's Try it past the Slow showing's 60 s, through a real browser: the
-// viewer's page says Try it is still waiting for the video (a reload then says so too), and once the video arrives it
+// Setup's Poke the Beast past the Slow showing's 60 s, through a real browser: the
+// viewer's page says Poke the Beast is still waiting for the video (a reload then says so too), and once the video arrives it
 // says Codename: Kaiju played the title, named slow. Its own suite: it waits out the 60 s in real time (each suite has the
 // runner's 120 s).
 import assert from 'node:assert/strict';
@@ -74,20 +74,20 @@ try {
   const page = await ctx.newPage();
   const started = Date.now();
   await page.goto(base + '/setup/try');
-  const status = page.getByRole('region', { name: 'Try it' }).getByRole('status');
+  const status = page.getByRole('region', { name: 'Poke the Beast' }).getByRole('status');
   try {
-    await status.getByText('Still waiting for the video of The Super Mario Bros. Movie (2023) after 60 s. If it arrives, Try it passes, as a slow showing.', { exact: true })
+    await status.getByText('Still waiting for the video of The Super Mario Bros. Movie (2023) after 60 s. If it arrives, Poke the Beast passes, as a slow showing.', { exact: true })
       .waitFor({ timeout: IMPORT_MS });
     const waited = Date.now() - started;
     assert.ok(waited >= 59_000, `said at the Slow showing's 60 s, not ${waited} ms`);
-    report.results.push({ id: 'past 60 s the page says Try it is still waiting for the video', status: 'pass', ms: waited });
-    // A reload past 60 s joins the same Try it: the page says at once that it is still waiting, not that it searches.
+    report.results.push({ id: 'past 60 s the page says Poke the Beast is still waiting for the video', status: 'pass', ms: waited });
+    // A reload past 60 s joins the same Poke the Beast: the page says at once that it is still waiting, not that it searches.
     await page.reload();
-    await status.getByText('Still waiting for the video of The Super Mario Bros. Movie (2023) after 60 s. If it arrives, Try it passes, as a slow showing.', { exact: true })
+    await status.getByText('Still waiting for the video of The Super Mario Bros. Movie (2023) after 60 s. If it arrives, Poke the Beast passes, as a slow showing.', { exact: true })
       .waitFor({ timeout: 3_000 });
-    report.results.push({ id: 'a reload past 60 s says Try it is still waiting, not "Searching…"', status: 'pass', ms: Date.now() - started });
+    report.results.push({ id: 'a reload past 60 s says Poke the Beast is still waiting, not "Searching…"', status: 'pass', ms: Date.now() - started });
     await status.getByText(/^Codename: Kaiju played The Super Mario Bros\. Movie \(2023\): video in 6\d s, a slow showing, from the 1st Source\.$/).waitFor({ timeout: 30_000 });
-    await page.getByRole('region', { name: 'Try it' }).getByText(/^In 6\d s, slow$/).waitFor();
+    await page.getByRole('region', { name: 'Poke the Beast' }).getByText(/^In 6\d s, slow$/).waitFor();
     report.results.push({ id: 'a video that then arrives passes, named slow', status: 'pass', ms: Date.now() - started });
   } catch (e) {
     report.results.push({ id: 'past 60 s the page says it is still waiting; a video that then arrives passes, named slow', status: 'fail', error: String(e?.stack || e).slice(0, 3000) });

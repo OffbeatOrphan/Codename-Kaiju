@@ -109,7 +109,7 @@ function TitleLookups({ table, onOpen }: { table: IndexerTable | null; onOpen: (
     },
   ];
   return (
-    <Block title="Title lookups" note="Title to the IDs indexers search by" className="xl:col-start-1 xl:row-start-2">
+    <Block title="Finding titles" note="Title to the IDs indexers search by" className="xl:col-start-1 xl:row-start-2">
       <ul className="m-0 list-none p-0">
         {items.map((r) => (
           <li key={r.k} className={lookRow}>

@@ -16,6 +16,7 @@ import path from 'path';
 import { PassThrough } from 'stream';
 import type { Config } from '../types.js';
 import { encodeWebdavPath, WebDav404Error } from '../play/utils.js';
+import { sameAddress } from '../config/savedSecrets.js';
 import { getActiveBackend } from '../backends/index.js';
 import { evictReadyByVideoPath, markVideoPathBroken } from '../play/streamCache.js';
 import { incrementRedirectCounterOnUrl } from '../play/redirectHelpers.js';
@@ -24,6 +25,7 @@ import { userAgent } from '../userAgent.js';
 import { tuningInt } from '../config/tuning.js';
 import { videoSending } from '../play/playingFile.js';
 import { logStep } from '../utils/stepTiming.js';
+import { named } from '../utils/appLog.js';
 
 interface PlayDeps {
   config: Config;
@@ -37,8 +39,12 @@ export function createPlayApiRoutes(deps: PlayDeps): Router {
   const router = Router();
 
   // Backend test connection endpoint (dashboard status + settings "test connection").
-  // Fields missing from the body come from the saved settings.
+  // Fields missing from the body come from the saved settings; the saved key goes only to the saved address.
   router.post('/test', async (req, res) => {
+    const { altmountUrl, altmountApiKey } = req.body ?? {};
+    if (altmountUrl && altmountApiKey == null && !sameAddress(String(altmountUrl), deps.config.altmountUrl ?? '')) {
+      return res.status(400).json({ message: 'Enter its API key too: the saved key is only for the saved AltMount address.' });
+    }
     const status = await getActiveBackend().status(req.body ?? {});
     const reply: { message: string; testPath?: string } = { message: status.message };
     if (status.testPath !== undefined) reply.testPath = status.testPath;
@@ -76,7 +82,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
       loggedStreamHits.add(hitKey);
       setTimeout(() => loggedStreamHits.delete(hitKey), STREAM_HIT_LOG_TTL_MS);
       const qKeys = Object.keys(req.query).sort().join(',') || '(none)';
-      console.log(`\u{1F39F}\uFE0F /stream hit: kind=${kind} filename=${req.params.filename ?? '-'} q=[${qKeys}] ua=${(req.headers['user-agent'] ?? '').slice(0, 80)}`);
+      console.log(`\u{1F39F}\uFE0F /stream hit: kind=${kind} filename=${named(req.params.filename ?? '-')} q=[${qKeys}] ua=${(req.headers['user-agent'] ?? '').slice(0, 80)}`);
     }
 
     // Grab tracking occurs inside `grabNzb` (called by the shared step in
@@ -446,7 +452,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
       // Player will re-buffer from byte 0 instead of burning a candidate.
       if (status === 416 && req.headers.range) {
         upstream.destroy();
-        console.warn(`\u26A0\uFE0F WebDAV 416 for ${safePath} — retrying without Range`);
+        console.warn(`\u26A0\uFE0F WebDAV 416 for ${named(safePath)} — retrying without Range`);
         let retryUpstream: http.IncomingMessage | undefined;
         for (let attempt = 1; attempt <= MAX_PROXY_RETRIES; attempt++) {
           if (aborted) return;
@@ -482,7 +488,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
       if (status !== 200 && status !== 206) {
         ended = { why: 'altmount_error', status };
         upstream.destroy();
-        console.warn(`\u26A0\uFE0F WebDAV upstream returned ${status} for ${safePath} — triggering Regeneration`);
+        console.warn(`\u26A0\uFE0F WebDAV upstream returned ${status} for ${named(safePath)} — triggering Regeneration`);
         throw new Error(`WebDAV upstream returned ${status}`);
       }
       // Parse range info for reconnect
@@ -537,7 +543,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
         if (used > limit) {
           used = limit;
           ended = { why };
-          console.error(`  \u26D4 Exhausted ${limit} reconnect attempts with no film between them for ${safePath}`);
+          console.error(`  \u26D4 Exhausted ${limit} reconnect attempts with no film between them for ${named(safePath)}`);
           if (!res.writableFinished) res.end();
           return;
         }
@@ -574,7 +580,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
           // 404/410: video gone — evict stale cache so player's next retry regenerates
           if (newUpstream.statusCode === 404 || newUpstream.statusCode === 410) {
             const evicted = evictReadyByVideoPath(videoPath);
-            if (evicted) console.warn(`  🗑️ Evicted stale stream (reconnect ${newUpstream.statusCode}): ${evicted}`);
+            if (evicted) console.warn(`  🗑️ Evicted stale stream (reconnect ${newUpstream.statusCode}): ${named(evicted)}`);
             markVideoPathBroken(videoPath);
             if (evicted) console.log(`  🔄 Player retry will use the next Regeneration candidate`);
           } else if (newUpstream.statusCode >= 500) {
@@ -665,11 +671,11 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
         // bridges that gap with a short TTL; see streamCache.ts).
         if (err instanceof WebDav404Error) {
           const evicted = evictReadyByVideoPath(videoPath);
-          if (evicted) console.warn(`🗑️ Evicted stale stream (upstream ${err.statusCode}): ${evicted}`);
+          if (evicted) console.warn(`🗑️ Evicted stale stream (upstream ${err.statusCode}): ${named(evicted)}`);
           markVideoPathBroken(videoPath);
         } else {
           const evicted = evictReadyByVideoPath(videoPath, false);
-          if (evicted) console.warn(`🗑️ Evicted stream for retry (upstream error): ${evicted}`);
+          if (evicted) console.warn(`🗑️ Evicted stream for retry (upstream error): ${named(evicted)}`);
           markVideoPathBroken(videoPath);
         }
 

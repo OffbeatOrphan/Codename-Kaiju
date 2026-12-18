@@ -2,10 +2,10 @@
 // its nzbdav* play settings load with no streaming-mode key and lose the delivery, buffers, User-Agents, search cache
 // and Source memory settings,
 // the list-time health-check settings, Auto-queue's setting and the backup settings are dropped
-// from an old config and from a save by an old page, an old config on the Play entry on a press gets the Head start once,
+// from an old config and from a save by an old page, an old config on the Play entry on a press gets the Ambush once,
 // the old Regeneration settings are dropped and an old config with its main switch off plays with the
 // Play entry on, AltMount "test connection"; the config the UI reads and a page's save hold only the Results
-// settings and the Head start (the reduced shape: AltMount's settings are Codename: Kaiju's own).
+// settings and the Ambush (the reduced shape: AltMount's settings are Codename: Kaiju's own).
 // Real config/settings/test routes over HTTP; the Backend is a fake AltMount on loopback.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -97,9 +97,9 @@ try {
 
   // The settings API holds the reduced settings shape: it never sends the browser hidden
   // credentials (AltMount's among them) or the old card order.
-  await check('the config the UI reads holds only what the pages show: the Results settings, the Head start and the Playback page\'s name check', async () => {
+  await check('the config the UI reads holds only what the pages show: the Results settings, the Ambush, the Field Notes and the Playback page\'s name check', async () => {
     const { json } = await call('GET', '/api/config');
-    assert.deepEqual(Object.keys(json).sort(), ['entryStyle', 'filters', 'headStartDownloads', 'play']);
+    assert.deepEqual(Object.keys(json).sort(), ['detailedLog', 'entryStyle', 'filters', 'headStartDownloads', 'play']);
     assert.deepEqual(Object.keys(json.play), ['whenToResolve', 'oddNamesLookedUp']);
   });
 
@@ -158,7 +158,7 @@ try {
     assert.equal(d.indexers[0].name, 'Direct'); assert.equal(d.searchConfig.tmdbApiKey, 'synthetic-tmdb');
   });
 
-  await check('an old config on the Play entry on a press gets the Head start, and loses the backup settings and the attempts cap', async () => {
+  await check('an old config on the Play entry on a press gets the Ambush, and loses the backup settings and the attempts cap', async () => {
     const d = diskConfig().play;
     assert.equal(d.whenToResolve, 'on-results', 'on disk');
     for (const k of ['desiredBackups', 'backupProcessingLimit', 'maxAttempts']) assert.equal(k in d, false, `${k} on disk`);
@@ -201,7 +201,7 @@ try {
     assert.equal(d.altmountPrepareTimeout, undefined, 'the prepare cap');
   });
 
-  await check('the Head start move runs once: a later choice of the Play entry on a press stays', async () => {
+  await check('the Ambush move runs once: a later choice of the Play entry on a press stays', async () => {
     const put = await call('PUT', '/api/settings', { play: { enabled: true, whenToResolve: 'on-tile-selection' } });
     assert.equal(put.status, 200);
     assert.equal(diskConfig().play.whenToResolve, 'on-tile-selection');

@@ -37,8 +37,8 @@ type Door struct {
     Name string                 // "altmount" | "kaiju"
     Listen string               // host:port
     Side nntp.Side
-    Guards bool                 // true for altmount: the rules below; false for kaiju: a plain, honest pass-through at nntp.Check priority
-    Copies *copies.Registry     // this backend's copies
+    Guards bool                 // true for altmount: the rules below; false for kaiju: an honest pass-through at nntp.Check priority that shares first pieces
+    Copies *copies.Registry     // this backend's copies; for kaiju, those whose first pieces it shares
 }
 func New(up nntp.Upstream, log *slog.Logger) *Server
 func (s *Server) Configure(set settings.Settings, logins map[string]api.Login)   // live; before it every login is refused with 481
@@ -149,6 +149,11 @@ Its NNTP client gives an attempt 2 s, then asks the same piece again on another 
   of them, and AltMount is ready after it has read what it needs, long before all would be here.
 - Until the check ends first pieces are fetched too, at `Prepare` priority, 8 at a time, and held for AltMount. The 430 of
   one of them counts like any other; one that fails otherwise AltMount asks for itself.
+- A first piece is downloaded once for the gate and Unscramble together: a BODY at the `kaiju` door is answered
+  from what is held, or by the download under way, else by the provider, and then held for AltMount until its copy is
+  forgotten. Read before its copy is registered, it waits for that one minute, 256 MB of them at most (so does any
+  other body read of a piece no copy holds). A 430 or a body without data is not remembered there: Unscramble's next ask
+  reaches the provider. A registered copy's other pieces, and every STAT, pass straight through that door.
 - A 430 anywhere: the copy is refused, then `bad`. Any other failure: `incomplete`, never `bad`.
 - A STAT on the wire longer than `retry_late_sec` is asked again on another connection; the first yes or 430 wins, and any
   other answer waits for the other ask. The time counts from when it went out, not while it waits its turn.

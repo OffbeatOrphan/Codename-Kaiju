@@ -155,7 +155,7 @@ if ((configData as any).gluetunUrl !== undefined || configData.proxyMode === 'gl
   }
 }
 
-// Remove the legacy NZB Fallback fields. The Play entry, the Head start and walking on fully replace
+// Remove the legacy NZB Fallback fields. The Play entry, the Ambush and walking on fully replace
 // it and are always on, so there is nothing to carry over.
 {
   const c = configData as any;
@@ -182,10 +182,10 @@ if ((configData as any).gluetunUrl !== undefined || configData.proxyMode === 'gl
   }
 }
 
-// The Head start: a config that saved the old default, the Play entry on a press, gets the new one once.
+// The Ambush: a config that saved the old default, the Play entry on a press, gets the new one once.
 {
   if (migrateToHeadStart(configData as unknown as Record<string, unknown>)) {
     saveConfigFile(configData);
-    console.log('✅ The Play entry begins when the list is asked for (the Head start)');
+    console.log('✅ The Play entry begins when the list is asked for (the Ambush)');
   }
 }

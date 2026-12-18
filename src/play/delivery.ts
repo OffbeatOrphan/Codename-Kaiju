@@ -7,6 +7,7 @@ import type { Request, Response as ExpressResponse } from 'express';
 import { formatBytes } from '../parsers/metadataParsers.js';
 import { resolveBaseUrl } from '../utils/urlHelpers.js';
 import { getDeliveryLog } from './utils.js';
+import { named } from '../utils/appLog.js';
 
 /**
  * Serve a prepared video on this request. The log line goes out once per video, so the player's range probes and
@@ -22,7 +23,7 @@ export async function serveVideo(
   if (log) lastDeliveryLog.set(video.videoPath, { at: Date.now() });
   const size = video.videoSize ? ` (${formatBytes(video.videoSize)})` : '';
 
-  if (log) console.log(`  📡 Dual-Stage Proxy 302 streaming: ${video.videoPath}${size}`);
+  if (log) console.log(`  📡 Dual-Stage Proxy 302 streaming: ${named(video.videoPath)}${size}`);
   // The /v route adds auth, buffering and transparent reconnect; `_fb` brings a broken video back to this request.
   const proxyUrl = new URL(`${resolveBaseUrl(req)}${req.baseUrl}/v`);
   proxyUrl.searchParams.set('path', video.videoPath);

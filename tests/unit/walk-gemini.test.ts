@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Walk, type WalkDecision } from '../../src/play/walk.ts';
+import { isGemini } from '../../src/play/gemini.ts';
 
 /** A Walk over `size` Sources, all walked at once. `gemini`: the pairs [ready, above] that are Geminis. */
 function walkOver(size: number, { gemini = [], hits = {}, maybes = [], last = [] }: { gemini?: [number, number][]; hits?: Record<number, string>; maybes?: number[]; last?: number[] } = {}) {
@@ -88,4 +89,12 @@ test('a hand-over says which Sources it went before, and why', () => {
   walk.on({ type: 'grabbed', index: 2 });
   assert.deepEqual(walk.on({ type: 'checked', index: 2, verdict: 'healthy' }),
     [{ type: 'prepare', index: 2, before: [{ index: 0, why: 'slow' }, { index: 1, why: 'gemini' }] }]);
+});
+
+test('a file of several episodes is as big as its share for one episode', () => {
+  const source = (title: string, size: number, episodeSize?: number) => ({ nzbUrl: title, title, indexerName: 'Parity', size, ...(episodeSize ? { episodeSize } : {}) });
+  const above = source('Show.S04E29.1080p.WEB-DL.DDP2.0.H.264-ONE', 3e9);
+  const run = 'Show.S04E28E29E30.1080p.WEB-DL.DDP2.0.H.264-THREE';
+  assert.equal(isGemini(source(run, 3e9, 1e9), above), false, '1 GB an episode is worse than 3 GB');
+  assert.equal(isGemini(source(run, 9e9, 3e9), above), true);
 });

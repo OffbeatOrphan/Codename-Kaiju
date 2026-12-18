@@ -40,4 +40,4 @@ export { getIndexers, addIndexer, updateIndexer, deleteIndexer, reorderIndexers 
 export { updateSettings } from './settingsUpdater.js';
 
 // 6. Provider CRUD
-export { getProviders, addProvider, updateProvider, deleteProvider, reorderProviders, appProvider } from './providerCrud.js';
+export { getProviders, addProvider, updateProvider, appProvider } from './providerCrud.js';

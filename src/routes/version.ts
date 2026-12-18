@@ -72,7 +72,7 @@ export function createVersionRoutes(deps: VersionDeps): Router {
       return;
     }
     if (!isVersion(version) || deps.newest()?.version !== version) {
-      res.status(400).json({ message: 'Not started: that Version is not the newest one. Reload this page.' });
+      res.status(400).json({ message: 'Not started: that version is not the newest one. Reload this page.' });
       return;
     }
     begin(req, res, () => deps.updating.updateTo(version));
@@ -85,7 +85,7 @@ export function createVersionRoutes(deps: VersionDeps): Router {
       return;
     }
     if (!isVersion(version) || before() !== version) {
-      res.status(400).json({ message: "Not started: Codename: Kaiju can't go back to that Version. Reload this page." });
+      res.status(400).json({ message: "Not started: Codename: Kaiju can't go back to that version. Reload this page." });
       return;
     }
     begin(req, res, () => deps.updating.goBackTo(version));
@@ -103,7 +103,7 @@ export function createVersionRoutes(deps: VersionDeps): Router {
     const version: unknown = req.body?.version;
     const newest = deps.newest();
     if (!newest || !isVersion(version) || isNewer(version, newest.version)) {
-      res.status(400).json({ message: 'Not saved: that Version is not out. Reload this page.' });
+      res.status(400).json({ message: 'Not saved: that version is not out. Reload this page.' });
       return;
     }
     const last = deps.notNow();

@@ -74,11 +74,12 @@ async function timed(w, type, id) {
   return { ...seen, ms: Date.now() - at };
 }
 
-/** Run `fn` with the dev switch on, its console lines caught: { result, steps } (the `[KAIJU-STEP]` lines as objects). */
-async function withSteps(w, fn) {
+/** Run `fn` with the dev switch on (or as `dev` says), its console lines caught: { result, steps } (the `[KAIJU-STEP]`
+ *  lines as objects). */
+async function withSteps(w, fn, dev = true) {
   const lines = [], saved = { log: console.log, dev: w.configData.devDiagnostics };
   console.log = (...a) => { lines.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')); };
-  w.configData.devDiagnostics = true;
+  w.configData.devDiagnostics = dev;
   try {
     const result = await fn();
     await new Promise(r => setImmediate(r));
@@ -155,8 +156,66 @@ async function restartedAsk(episode) {
   return JSON.parse(line.slice('TITLE LOOKUP CHILD RESULT '.length));
 }
 
+/** Run `fn` with the suite's indexer listing these IDs for films and shows (`tvdbid`, ...), beside the name search. */
+async function withIds(w, ids, fn) {
+  const saved = w.configData.indexers;
+  const params = ['q', ...ids];
+  w.configData.indexers = [{ ...saved[0], caps: { version: 2, movieSearchParams: params, tvSearchParams: [...params, 'season', 'ep'] } }];
+  try { return await fn(); } finally { w.configData.indexers = saved; }
+}
+
+/** The IDs an indexer was asked by since its search number `from`, as `param=value`, in order of name. */
+const idsSince = (indexer, from) => indexer.searches.slice(from).flatMap(s => Object.entries(s.ids).map(([k, v]) => `${k}=${v}`)).sort();
+
+/** Run `fn` with Cinemeta, TMDB and TVDB each held past its 2 s, so that no place names the title in time. */
+async function withSourcesHeld(w, fn) {
+  const sources = [w.cinemeta.source, w.tmdb.source, w.tvdb.source];
+  for (const s of sources) s.hold(4000);
+  try { return await fn(); } finally { for (const s of sources) s.hold(0); }
+}
+
+/** Wait until the sources held have answered, and what was asked after them (TVDB's requests after its login) too. */
+async function sourcesAnswered(w) {
+  await Promise.all([w.cinemeta.source, w.tmdb.source, w.tvdb.source].map(s => s.answered()));
+  await new Promise(r => setTimeout(r, 500));
+}
+
+/** What an indexer was asked since its search number `from` and its name query number `names`: the IDs, the name
+ *  queries' text, and how many searches went out by no ID (one whose text is empty counts here alone). */
+const askedSince = (indexer, { searches, names }) => ({
+  ids: idsSince(indexer, searches), names: indexer.names.slice(names).map(n => n.q),
+  byNoId: indexer.searches.slice(searches).filter(s => Object.keys(s.ids).length === 0).length,
+});
+const askedSoFar = indexer => ({ searches: indexer.searches.length, names: indexer.names.length });
+
+/** Search memory holds `name` for a show, from its Cinemeta name, as after a play of a Source found by it. */
+async function remember(w, show, name, numbering = 'season') {
+  const { playedFrom } = await w.load('play/searchMemory');
+  playedFrom({ show, type: 'series' }, { title: name, foundBy: [`name:cinemeta:${numbering} "${name}"`] });
+}
+
 /** The title lookup's fixed limit per source: 2 s. A list waits no longer than it, plus the search's own time. */
 const LIMIT_MS = 2000, SEARCH_MS = 800;
+
+/** Three anime the offline lists know by name and TVDB ID and by no IMDb ID, each in its second season on TVDB (no
+ *  captured entry is so). The fake TVDB does not know the last. */
+const NO_IMDB = {
+  slow: { kitsu: 990001, tvdb: 991001, season: 2, title: 'Codename Kaiju Tide Runner' },
+  down: { kitsu: 990002, tvdb: 991002, season: 2, title: 'Codename Kaiju Dune Runner' },
+  unknown: { kitsu: 990003, tvdb: 991003, season: 2, title: 'Codename Kaiju Cave Runner' },
+};
+/** Two anime whose IMDb ID the offline lists know, with no Kitsu title: their main name comes from the sources asked
+ *  alone. Each has its second cour (from its season's episode 13) as an entry of its own, which Manami names. */
+const COURS = {
+  played: { imdb: 'tt0481005', tvdb: 991005, title: 'Codename Kaiju Cour Harbor' },
+  fresh: { imdb: 'tt0481006', tvdb: 991006, title: 'Codename Kaiju Cour Meadow' },
+};
+const courEntries = Object.values(COURS).flatMap(({ imdb, tvdb, title }) => [
+  { kitsu: tvdb * 10, anidb: tvdb * 10, imdb, tvdb, season: 1, title },
+  { kitsu: tvdb * 10 + 1, anidb: tvdb * 10 + 1, imdb, tvdb, season: 1, offset: 12, title: `${title} Part 2` },
+]);
+/** The episodes of two seasons of 24 and 12, as TVDB lists them: S02E05 is the 29th counted straight through. */
+const TWO_SEASONS = [24, 12].flatMap((count, i) => Array.from({ length: count }, (_, e) => ({ season: i + 1, episode: e + 1, aired: `2026-0${i + 1}-${String(e + 1).padStart(2, '0')}` })));
 
 const scenarios = [
   {
@@ -1001,10 +1060,450 @@ const scenarios = [
       return seen;
     },
   },
+  {
+    // A film is not anime only because Japan is one of its countries: The Super Mario Bros. Movie (tt6718170;
+    // United States, Japan, France; Animation; TMDB original language English) is searched as a film — no AniList
+    // lookup and no anime name searches for its TMDB alternative titles.
+    name: 'a film with Japan among its countries (The Super Mario Bros. Movie) is searched as a film, not anime',
+    run: async w => withTmdb(w, async () => {
+      const id = 'tt6718170', title = 'The Super Mario Bros. Movie';
+      w.cinemeta.add(id, { name: title, year: '2023', country: 'United States, Japan, France', genres: ['Animation', 'Adventure', 'Comedy'] });
+      w.tmdb.addFilm(id, {
+        like: 'tt5311514', id: 502356, title, original: title, language: 'en', released: '2023-04-05', runtime: 93,
+        genreIds: [16, 12, 35],
+        alternatives: ['Super Mario Movie', 'Super Mario Bros.', 'Super Mario Bros.: La pel·licula'],
+      });
+      w.indexer.offer(id, [{ title: 'The.Super.Mario.Bros.Movie.2023.2160p.WEB-DL.H265-GRP', link: w.indexer.nzbLink('mario-1011'), size: 12 * 1024 ** 3 }]);
+      const anilistFrom = w.anilist.asked.length;
+      const seen = await searched(w, 'movie', id);
+      assert.deepEqual(w.anilist.asked.slice(anilistFrom), [], 'AniList is not asked for a non-anime film');
+      assert.deepEqual(seen.names, ['The Super Mario Bros. Movie 2023'], `no anime name searches: ${JSON.stringify(seen.names)}`);
+      return seen;
+    }),
+  },
+  {
+    // A real anime film that the offline anime lists do not know still counts as anime: AniList is asked by
+    // TMDB's Japanese original title and its romaji name is asked alongside the main name.
+    name: 'a real anime film the offline lists do not know still counts as anime',
+    run: async w => withTmdb(w, async () => {
+      const id = 'tt0410103', title = 'Codename Kaiju Distant Sky', romaji = 'Kaijuu Tooi Sora', native = 'カイジュウ遠い空';
+      w.cinemeta.add(id, { name: title, year: '2026', country: 'Japan', genres: ['Animation', 'Fantasy'] });
+      w.tmdb.addFilm(id, { like: 'tt5311514', id: 990103, title, original: native, language: 'ja', released: '2026-07-10', runtime: 108, genreIds: [16, 14] });
+      w.anilist.copy(21519, 990103, { title: { romaji, english: title, native }, startDate: { year: 2026, month: 7, day: 10 }, seasonYear: 2026, synonyms: [], relations: { edges: [] } });
+      const undo = w.anilist.answerSearch(native, [990103]);
+      offerNamed(w, `${romaji} 2026`, [`${romaji.replaceAll(' ', '.')}.2026.1080p.BluRay.x264-GRP`]);
+      const anilistFrom = w.anilist.asked.length;
+      let seen;
+      try { seen = await searched(w, 'movie', id); } finally { undo(); }
+      assert.ok(w.anilist.asked.slice(anilistFrom).some(a => a.variables?.search === native), `AniList asked by TMDB's original title: ${JSON.stringify(w.anilist.asked.slice(anilistFrom))}`);
+      assert.ok(seen.names.includes(`${title} 2026`), `asked by main name: ${JSON.stringify(seen.names)}`);
+      assert.ok(seen.names.includes(`${romaji} 2026`), `asked by AniList's romaji: ${JSON.stringify(seen.names)}`);
+      return seen;
+    }),
+  },
+  {
+    // TVmaze is taken out: it found nothing the other ways did not, and every new show waited for it.
+    name: 'an indexer that lists tvmazeid is asked by its other IDs, and TVmaze is asked nothing',
+    run: async w => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid', 'tvmazeid'], async () => {
+      const show = 'tt0476001', name = 'Codename Kaiju Maze Harbor', episodes = [{ season: 1, episode: 1, aired: '2026-09-01' }];
+      w.cinemeta.addShow(show, { name, year: '2026', episodes });
+      w.tvdb.addShow(show, name, episodes);
+      const from = w.indexer.searches.length;
+      await listAndLate(w, 'series', `${show}:1:1`);
+      const ids = idsSince(w.indexer, from);
+      assert.deepEqual(ids.map(i => i.split('=')[0]), ['imdbid', 'tvdbid'], `no search carries tvmazeid: ${JSON.stringify(ids)}`);
+      assert.deepEqual(w.tvmaze.asked, [], 'nothing is asked of TVmaze');
+      return { ids };
+    })),
+  },
+  {
+    // A slow TVDB costs its 2 s once: the search goes out without its ID and does not ask for it again, the
+    // backup indexers' neither; its late ID is used by the title's next request.
+    name: 'a show with TVDB held past its 2 s is searched without its TVDB ID, which the next request uses',
+    run: async w => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const show = 'tt0476002', name = 'Codename Kaiju Slow Harbor';
+      const episodes = [1, 2].map(e => ({ season: 1, episode: e, aired: `2026-09-0${e}` }));
+      w.cinemeta.addShow(show, { name, year: '2026', episodes });
+      w.tvdb.addShow(show, name, episodes);
+      const [first] = w.configData.indexers;
+      w.configData.indexers = [first, { ...w.second.entry, caps: first.caps, backup: true }];
+      const from = w.indexer.searches.length, backupFrom = w.second.searches.length, tvdbFrom = w.tvdb.asked.length;
+      w.tvdb.source.hold(4000);
+      let held;
+      try { held = await timed(w, 'series', `${show}:1:1`); } finally { w.tvdb.source.hold(0); }
+      assert.ok(held.ms < LIMIT_MS + SEARCH_MS, `the list took ${held.ms} ms with TVDB held 4 s`);
+      assert.deepEqual(idsSince(w.indexer, from), ['imdbid=0476002'], 'searched without TVDB\'s ID');
+      assert.deepEqual(idsSince(w.second, backupFrom), ['imdbid=0476002'], 'the backup too');
+      await w.tvdb.source.answered();
+      await new Promise(r => setTimeout(r, 500)); // TVDB's requests after the held ones, answered at once
+      const lookups = w.tvdb.asked.slice(tvdbFrom).filter(a => a.includes(`/search/remoteid/${show}`));
+      assert.equal(lookups.length, 2, `TVDB looked the show up for the title lookup alone, its name and its episodes: ${JSON.stringify(lookups)}`);
+      const nextFrom = w.indexer.searches.length, nextBackup = w.second.searches.length;
+      await listAndLate(w, 'series', `${show}:1:2`);
+      const next = idsSince(w.indexer, nextFrom);
+      assert.deepEqual(next.map(i => i.split('=')[0]), ['imdbid', 'tvdbid'], `the next episode is searched by TVDB's ID: ${JSON.stringify(next)}`);
+      assert.deepEqual(idsSince(w.second, nextBackup), next, 'the backup is asked by the same IDs');
+      return { held, next };
+    })),
+  },
+  {
+    // The one lookup left: a film's TVDB ID, which the title lookup does not ask for. It holds only the search
+    // by that ID, for at most 2 s, and the ID that comes later is used by the film's next search; the backup's
+    // searches take the same answer.
+    name: 'a film with TVDB held is searched by IMDb ID and by name at once, and by its TVDB ID in a later search',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const film = 'tt0211915'; // Amelie, TVDB's film 863
+      const [first] = w.configData.indexers;
+      w.configData.indexers = [first, { ...w.second.entry, caps: first.caps, backup: true }];
+      const from = w.indexer.searches.length, names = w.indexer.names.length, backupFrom = w.second.searches.length, tvdbFrom = w.tvdb.asked.length;
+      const lookups = () => w.tvdb.asked.slice(tvdbFrom).filter(a => a.includes(`/search/remoteid/${film}`)).length;
+      w.tvdb.source.hold(4000);
+      const at = Date.now();
+      let ms, answered = false;
+      void new Promise(r => setTimeout(r, 100)).then(() => w.tvdb.source.answered()).then(() => { answered = true; });
+      try {
+        const listing = w.list('movie', film).then(() => { ms = Date.now() - at; });
+        // Both searches reach the indexer while TVDB is still held, well before the lookup's limit.
+        while (Date.now() - at < LIMIT_MS && !(idsSince(w.indexer, from).length && w.indexer.names.length > names)) await new Promise(r => setTimeout(r, 25));
+        const reached = Date.now() - at;
+        assert.deepEqual(idsSince(w.indexer, from), ['imdbid=0211915'], 'searched by IMDb ID before TVDB answered');
+        assert.ok(w.indexer.names.length > names, 'and by name');
+        assert.equal(answered, false, 'TVDB had not answered');
+        assert.ok(reached < SEARCH_MS, `both reached the indexer after ${reached} ms`);
+        await listing;
+      } finally { w.tvdb.source.hold(0); }
+      assert.ok(ms < LIMIT_MS + SEARCH_MS, `the list took ${ms} ms with TVDB held 4 s`);
+      assert.deepEqual([idsSince(w.indexer, from), idsSince(w.second, backupFrom)], [['imdbid=0211915'], ['imdbid=0211915']], 'no search by TVDB\'s ID, the backup\'s neither');
+      await w.tvdb.source.answered();
+      await new Promise(r => setTimeout(r, 300)); // TVDB's search after its login, answered at once
+      assert.equal(lookups(), 1, 'TVDB looked the film up once, for both indexers');
+      // The film's list stays saved: the late ID clears nothing.
+      const saved = w.indexer.searches.length;
+      await w.list('movie', film);
+      assert.equal(w.indexer.searches.length, saved, 'the saved list is served again');
+      // Its next search (the list no longer saved: an indexer more or less searches a title anew) asks by the ID kept.
+      w.configData.indexers = [first];
+      await listAndLate(w, 'movie', film);
+      const next = idsSince(w.indexer, saved);
+      assert.deepEqual(next, ['imdbid=0211915', 'tvdbid=863'], 'the next search asks by the late ID');
+      assert.equal(lookups(), 1, 'TVDB is not asked again');
+      return { ms, next };
+    }))),
+  },
+  {
+    // Only an IMDb ID is looked up: a title without one is searched by the IDs it came with and by name. Asked
+    // for by its TVDB ID, TMDB is asked nothing of it; asked for by a TMDB ID that leads only to a TVDB one, it
+    // came with both.
+    name: 'a title asked for by its TVDB ID or its TMDB ID is searched by the IDs it came with, and looked up by no other',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid', 'tmdbid'], async () => {
+      const name = 'Money Heist', tvdbId = 327417;
+      const ask = async id => {
+        const from = w.indexer.searches.length, names = w.indexer.names.length, tmdbFrom = w.tmdb.asked.length;
+        await listAndLate(w, 'series', id);
+        return { ids: idsSince(w.indexer, from), name: w.indexer.names[names]?.q, tmdb: w.tmdb.asked.slice(tmdbFrom) };
+      };
+      const byTvdb = await ask(`tvdb:${tvdbId}:1:7`);
+      assert.deepEqual(byTvdb, { ids: [`tvdbid=${tvdbId}`], name: `${name} S01E07`, tmdb: [] }, 'searched by its TVDB ID, and TMDB asked nothing');
+      w.tmdb.addShow('tt0476004', { like: 'tt10919420', id: 990476, name, original: name, firstAired: '2017-05-02', externalIds: { imdb_id: null, tvdb_id: tvdbId } });
+      const byTmdb = await ask('tmdb:990476:1:8');
+      assert.equal(byTmdb.name, `${name} S01E08`);
+      assert.deepEqual(byTmdb.ids, ['tmdbid=990476', `tvdbid=${tvdbId}`], 'searched by the TMDB ID it came with and the TVDB ID that gave');
+      assert.deepEqual(byTmdb.tmdb, ['GET /3/tv/990476/external_ids'], 'TMDB asked only for its other IDs');
+      return { byTvdb, byTmdb };
+    }))),
+  },
+  {
+    // A slow TMDB costs its 2 s once too: neither the search by its ID nor the episode's length asks it again for
+    // the show in the same request.
+    name: 'a show with TMDB held past its 2 s waits for it once, and TMDB is asked for the show once',
+    run: async w => withTmdb(w, () => withIds(w, ['imdbid', 'tmdbid'], async () => {
+      const show = 'tt0476005', name = 'Codename Kaiju Patient Harbor';
+      w.cinemeta.addShow(show, { name, year: '2026', episodes: [1, 2].map(e => ({ season: 1, episode: e })) });
+      w.tmdb.addShow(show, { like: 'tt10919420', id: 990477, name, original: name, firstAired: '2026-09-01' });
+      const from = w.indexer.searches.length, tmdbFrom = w.tmdb.asked.length;
+      w.tmdb.source.hold(4000);
+      let held;
+      try { held = await timed(w, 'series', `${show}:1:1`); } finally { w.tmdb.source.hold(0); }
+      await w.tmdb.source.answered();
+      await new Promise(r => setTimeout(r, 300));
+      assert.ok(held.ms < LIMIT_MS + SEARCH_MS, `the list took ${held.ms} ms with TMDB held 4 s`);
+      assert.deepEqual(idsSince(w.indexer, from), ['imdbid=0476005'], 'searched without TMDB\'s ID');
+      const finds = w.tmdb.asked.slice(tmdbFrom).filter(a => a.startsWith(`GET /3/find/${show}`));
+      assert.equal(finds.length, 1, `TMDB asked for the show once: ${JSON.stringify(finds)}`);
+      const nextFrom = w.indexer.searches.length;
+      await listAndLate(w, 'series', `${show}:1:2`);
+      assert.deepEqual(idsSince(w.indexer, nextFrom), ['imdbid=0476005', 'tmdbid=990477'], 'the next episode is searched by TMDB\'s ID');
+      return { held, finds };
+    })),
+  },
+  {
+    // An ID is used as soon as a place gave it, though the name beside it came too late: TVDB finds a Korean
+    // show at once and is slow with its English name.
+    name: 'a show whose TVDB ID came in time is searched by it, though its English name came late',
+    run: async w => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const show = 'tt0476006', name = 'Codename Kaiju Translated Harbor', episodes = [{ season: 1, episode: 1, aired: '2026-09-21' }];
+      w.cinemeta.addShow(show, { name, year: '2026', episodes });
+      w.tvdb.addShow(show, `${name} Lights`, episodes, { name: '느린 항구', language: 'kor' });
+      const from = w.indexer.searches.length;
+      w.tvdb.holdTranslation(3000);
+      let held;
+      try { held = await timed(w, 'series', `${show}:1:1`); } finally { w.tvdb.holdTranslation(0); }
+      assert.ok(held.ms < LIMIT_MS + SEARCH_MS, `the list took ${held.ms} ms`);
+      assert.equal(held.names[0], `${name} S01E01`, 'asked by Cinemeta\'s name, TVDB\'s came late');
+      const ids = idsSince(w.indexer, from);
+      assert.deepEqual(ids.map(i => i.split('=')[0]), ['imdbid', 'tvdbid'], JSON.stringify(ids));
+      return { held, ids };
+    })),
+  },
+  {
+    // An anime with no IMDb ID is named by the offline lists at once; only its episode details come from TVDB. A TVDB
+    // past the 2 s, its login and its episode list together, is not waited for: the search goes out by the anime's
+    // name and TVDB ID. The late details are kept, and the same episode asked again is searched again with them (by its
+    // number counted straight through, which only they give).
+    name: 'an anime with no IMDb ID waits 2 s at most for TVDB\'s episode details, and the next request uses the late ones',
+    run: async w => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const { kitsu, tvdb, title } = NO_IMDB.slow, id = `kitsu:${kitsu}:5`;
+      w.tvdb.addShowById(tvdb, title, TWO_SEASONS);
+      (await w.load('idResolver')).clearTvdbToken(); // the login is part of the wait
+      const from = w.indexer.searches.length, logins = w.tvdb.logins.length;
+      w.tvdb.source.hold(4000);
+      let held;
+      try { held = await timed(w, 'series', id); } finally { w.tvdb.source.hold(0); }
+      assert.ok(held.ms < LIMIT_MS + SEARCH_MS, `the list took ${held.ms} ms with TVDB held 4 s`);
+      assert.deepEqual(held.names.filter(n => / (S02E05|29)$/.test(n)), [`${title} S02E05`], `asked by its name, without the episode details: ${JSON.stringify(held.names)}`);
+      assert.deepEqual(idsSince(w.indexer, from), [`tvdbid=${tvdb}`], 'and by its TVDB ID');
+      await w.tvdb.source.answered();
+      // TVDB's episode list is asked after its held login, and answered at once.
+      const episodesAsked = () => w.tvdb.asked.filter(a => a === `GET /v4/series/${tvdb}/episodes/default`).length;
+      for (const end = Date.now() + 10_000; episodesAsked() === 0 && Date.now() < end;) await new Promise(r => setTimeout(r, 25));
+      await new Promise(r => setTimeout(r, 300));
+      assert.deepEqual([w.tvdb.logins.length - logins, episodesAsked()], [1, 1], 'TVDB kept running: one login, one episode list');
+      const next = await timed(w, 'series', id);
+      assert.ok(next.ms < SEARCH_MS, `the next list took ${next.ms} ms`);
+      assert.ok(next.names.includes(`${title} S02E05`), `the same episode is searched again: ${JSON.stringify(next.names)}`);
+      assert.ok(next.names.includes(`${title} 29`), `with TVDB's late details: ${JSON.stringify(next.names)}`);
+      assert.equal(episodesAsked(), 1, 'TVDB is not asked again');
+      return { held, next };
+    })),
+  },
+  {
+    // A TVDB that is down, or that does not know the show, only leaves its details out.
+    name: 'an anime with no IMDb ID is searched by its name and its TVDB ID when TVDB is down or does not know it',
+    run: async w => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const ask = async ({ kitsu, tvdb, title }) => {
+        const from = w.indexer.searches.length;
+        const seen = await timed(w, 'series', `kitsu:${kitsu}:5`);
+        assert.ok(seen.ms < SEARCH_MS, `the list took ${seen.ms} ms`);
+        assert.ok(seen.names.includes(`${title} S02E05`), JSON.stringify(seen.names));
+        assert.deepEqual(idsSince(w.indexer, from), [`tvdbid=${tvdb}`]);
+        return seen;
+      };
+      w.tvdb.source.down();
+      let down;
+      try { down = await ask(NO_IMDB.down); } finally { w.tvdb.source.up(); }
+      return { down, unknown: await ask(NO_IMDB.unknown) };
+    })),
+  },
+  {
+    // What a list waited for: with the dev switch on, a line per place the lookup asked (how long it was waited for,
+    // not ok when it missed its limit), one per request to it (a late one too), and one for the whole lookup.
+    name: 'with the dev switch on, the step lines say what the title lookup waited for; with it off there are none',
+    run: async w => withTmdb(w, () => withTvdb(w, async () => {
+      const show = 'tt0476037', name = 'Codename Kaiju Waiting Harbor', episodes = [1, 2].map(e => ({ season: 1, episode: e, aired: `2026-10-0${e}` }));
+      w.cinemeta.addShow(show, { name, year: '2026', episodes });
+      w.tmdb.addShow(show, { like: 'tt10919420', id: 991037, name, original: name, firstAired: '2026-10-01' });
+      w.tvdb.addShow(show, name, episodes);
+      (await w.load('idResolver')).clearTvdbToken(); // TVDB's login is one of its requests
+      const ref = `${show}:1:1`;
+      const { steps } = await withSteps(w, async () => {
+        w.tvdb.source.hold(4000);
+        try { await listAndLate(w, 'series', ref); } finally { w.tvdb.source.hold(0); }
+        await w.tvdb.source.answered();
+        await new Promise(r => setTimeout(r, 500)); // TVDB's requests after its held login
+      });
+      const lookup = steps.filter(s => s.step === 'title_lookup'), requests = steps.filter(s => s.step === 'title_request');
+      const waits = lookup.filter(s => s.place), whole = lookup.filter(s => !s.place);
+      assert.deepEqual(Object.fromEntries(waits.map(s => [s.place, s.ok])),
+        { Cinemeta: true, TMDB: true, TVDB: false, 'TVDB episodes': false, 'TVDB remakes': false }, JSON.stringify(lookup));
+      assert.equal(waits.length, 5, 'each place once');
+      assert.equal(whole.length, 1);
+      assert.equal(lookup.at(-1), whole[0], 'the whole lookup\'s line comes last');
+      for (const s of [...waits.filter(s => /^TVDB( episodes)?$/.test(s.place)), whole[0]]) assert.ok(s.ms >= LIMIT_MS - 50 && s.ms < LIMIT_MS + SEARCH_MS, JSON.stringify(s));
+      for (const s of waits.filter(s => s.ok)) assert.ok(s.ms < SEARCH_MS, JSON.stringify(s));
+      const asked = (place, ask) => requests.filter(s => s.place === place && s.ask === ask);
+      for (const [place, ask] of [['Cinemeta', 'title'], ['TMDB', 'title'], ['TVDB', 'login'], ['TVDB', 'title'], ['TVDB', 'episodes']]) {
+        assert.ok(asked(place, ask).length > 0, `${place} ${ask}: ${JSON.stringify(requests)}`);
+      }
+      assert.ok(asked('TVDB', 'login')[0].ms >= 3900, 'a late request says how long it took');
+      assert.equal(asked('TVDB', 'episodes')[0].page, 1);
+      for (const s of [...lookup, ...requests]) {
+        assert.equal(s.ref, ref);
+        assert.ok(!('source' in s), 'a place is not an indexer');
+        assert.doesNotMatch(JSON.stringify(s), /https?:|synthetic-/, 'no address, key or token');
+      }
+      const off = (await withSteps(w, () => listAndLate(w, 'series', `${show}:1:2`), false)).steps;
+      assert.ok(off.some(s => s.step === 'list'), 'the list was searched');
+      assert.deepEqual(off.filter(s => /^title_/.test(s.step)), [], 'none with the dev switch off');
+      return { lookup, requests };
+    })),
+  },
+  {
+    // A title no source named in time has no name to search by: its episode's number alone ("S01E01", "E01") fits any
+    // show's episode. It is asked by its IDs, the backup too, and by its name once the late answers are in.
+    name: 'an episode no source named in time is searched by its ID and by no name, the backup too, and the next request by its name',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const show = 'tt0481001', name = 'Codename Kaiju Unnamed Harbor';
+      const episodes = [1, 2].map(e => ({ season: 1, episode: e, aired: `2026-11-0${e}` }));
+      w.cinemeta.addShow(show, { name, year: '2026', episodes });
+      w.tvdb.addShow(show, name, episodes);
+      w.tmdb.addShow(show, { like: 'tt10919420', id: 991043, name, original: name, firstAired: '2026-11-01' });
+      const [first] = w.configData.indexers;
+      w.configData.indexers = [first, { ...w.second.entry, caps: first.caps, backup: true }];
+      const from = askedSoFar(w.indexer), backupFrom = askedSoFar(w.second);
+      await withSourcesHeld(w, () => listAndLate(w, 'series', `${show}:1:1`));
+      const byIdOnly = { ids: ['imdbid=0481001'], names: [], byNoId: 0 };
+      assert.deepEqual(askedSince(w.indexer, from), byIdOnly, 'the indexer');
+      assert.deepEqual(askedSince(w.second, backupFrom), byIdOnly, 'the backup');
+      await sourcesAnswered(w);
+      const nextFrom = askedSoFar(w.indexer);
+      await listAndLate(w, 'series', `${show}:1:2`);
+      const next = askedSince(w.indexer, nextFrom);
+      assert.equal(next.names[0], `${name} S01E02`, `the next episode is asked by the late name: ${JSON.stringify(next)}`);
+      return { next };
+    }))),
+  },
+  {
+    // The same for a title asked for by its TVDB ID, which TVDB alone names: the lookup ends there when TVDB gives no
+    // record in time.
+    name: 'an episode asked for by its TVDB ID, with TVDB held, is searched by that ID and by no name',
+    run: async w => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      // Squid Game, asked for by its TVDB ID in no other scenario, so TVDB's record of it is not kept yet.
+      const from = askedSoFar(w.indexer), tvdb = 383275;
+      await withSourcesHeld(w, () => listAndLate(w, 'series', `tvdb:${tvdb}:1:1`));
+      assert.deepEqual(askedSince(w.indexer, from), { ids: [`tvdbid=${tvdb}`], names: [], byNoId: 0 });
+      await sourcesAnswered(w);
+      const nextFrom = askedSoFar(w.indexer);
+      await listAndLate(w, 'series', `tvdb:${tvdb}:1:2`);
+      const next = askedSince(w.indexer, nextFrom);
+      assert.equal(next.names[0], 'Squid Game S01E02', JSON.stringify(next));
+      return { next };
+    })),
+  },
+  {
+    // A show played before: Search memory holds a real name for it, which is asked though no source names it in time.
+    name: 'a show no source named in time is still searched by the name Search memory holds for it',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const show = 'tt0481003', remembered = 'Codename Kaiju Remembered Quay';
+      w.cinemeta.addShow(show, { name: 'Codename Kaiju Unnamed Quay', year: '2026', episodes: [{ season: 1, episode: 1 }] });
+      await remember(w, show, remembered);
+      const from = askedSoFar(w.indexer);
+      await withSourcesHeld(w, () => listAndLate(w, 'series', `${show}:1:1`));
+      const held = askedSince(w.indexer, from);
+      assert.deepEqual(held, { ids: ['imdbid=0481003'], names: [`${remembered} S01E01`], byNoId: 1 });
+      await sourcesAnswered(w);
+      return { held };
+    }))),
+  },
+  {
+    // Named in time, but only in another script: no name is asked, not even the one Search memory holds (unlike a title
+    // no source named at all).
+    name: 'a show no place names in Latin letters is not asked by the name Search memory holds either',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, ['imdbid'], async () => {
+      const show = 'tt0481004', native = '주간 등산', episodes = [{ season: 1, episode: 1, aired: '2026-11-04' }];
+      w.cinemeta.addShow(show, { name: native, year: '2026', episodes });
+      w.tvdb.addShow(show, native, episodes);
+      await remember(w, show, 'Codename Kaiju Remembered Trail');
+      const from = askedSoFar(w.indexer);
+      await listAndLate(w, 'series', `${show}:1:1`);
+      const seen = askedSince(w.indexer, from);
+      assert.deepEqual(seen, { ids: ['imdbid=0481004'], names: [], byNoId: 0 });
+      return { seen };
+    }))),
+  },
+  {
+    // An anime's second cour: the offline lists hold its own cour's name, which is asked in that cour's numbering, and
+    // never the number counted straight through alone ("14").
+    name: 'an anime no source named in time is still searched by its own cour\'s name',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const { imdb, title } = COURS.fresh, from = askedSoFar(w.indexer);
+      await withSourcesHeld(w, () => listAndLate(w, 'series', `${imdb}:1:14`));
+      const held = askedSince(w.indexer, from);
+      assert.deepEqual(held, { ids: [`imdbid=${imdb.slice(2)}`], names: [`${title} Part 2 02`], byNoId: 1 });
+      await sourcesAnswered(w);
+      return { held };
+    }))),
+  },
+  {
+    // An anime's names are asked at once, Search memory's among them: in its season and counted straight through (and,
+    // once nothing was found, its season packs), as for an anime with a name, beside its own cour's.
+    name: 'an anime no source named in time is still searched by the name Search memory holds for it',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, ['imdbid', 'tvdbid'], async () => {
+      const { imdb, title } = COURS.played, remembered = 'Codename Kaiju Remembered Cour';
+      await remember(w, imdb, remembered);
+      const from = askedSoFar(w.indexer);
+      await withSourcesHeld(w, () => listAndLate(w, 'series', `${imdb}:1:14`));
+      const held = askedSince(w.indexer, from);
+      assert.deepEqual([...new Set(held.names)].sort(), [`${title} Part 2 02`, `${remembered} 14`, `${remembered} S01`, `${remembered} S01E14`], JSON.stringify(held));
+      assert.equal(held.byNoId, held.names.length, 'none by an empty name');
+      assert.deepEqual(held.ids, [`imdbid=${imdb.slice(2)}`]);
+      await sourcesAnswered(w);
+      return { held };
+    }))),
+  },
+  {
+    // An indexer that searches by no ID has nothing to be asked for a title with no name; the list comes back all the same.
+    name: 'an indexer that searches by no ID is asked nothing of an episode no source named in time',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, [], async () => {
+      const show = 'tt0481007';
+      w.cinemeta.addShow(show, { name: 'Codename Kaiju Unnamed Lock', year: '2026', episodes: [{ season: 1, episode: 1 }] });
+      const [first] = w.configData.indexers;
+      const byId = { ...w.second.entry, caps: { version: 2, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q', 'imdbid'] } };
+      w.configData.indexers = [first, byId];
+      w.second.offer(show, [episodeRelease(w, 'Codename Kaiju Unnamed Lock', 1, 'CKNL', 900)]);
+      const from = askedSoFar(w.indexer), secondFrom = askedSoFar(w.second);
+      const { result: streams, search } = await withSearchLines(w, () => withSourcesHeld(w, () => listAndLate(w, 'series', `${show}:1:1`)));
+      assert.deepEqual(askedSince(w.indexer, from), { ids: [], names: [], byNoId: 0 });
+      assert.deepEqual(askedSince(w.second, secondFrom), { ids: ['imdbid=0481007'], names: [], byNoId: 0 });
+      assert.ok(JSON.stringify(streams).includes('CKNL'), `the other indexer's Source is listed: ${JSON.stringify(streams)}`);
+      assert.deepEqual(search.filter(l => l.source === first.name), [], 'no search line of the indexer not asked');
+      await sourcesAnswered(w);
+      // Alone, so that nothing is found at all: an empty list, no error.
+      w.configData.indexers = [first];
+      const alone = 'tt0481008';
+      const errors = [], error = console.error;
+      console.error = (...a) => { errors.push(a.map(String).join(' ')); error(...a); };
+      let empty;
+      try { empty = await withSourcesHeld(w, () => w.list('series', `${alone}:1:1`)); } finally { console.error = error; }
+      assert.deepEqual(askedSince(w.indexer, from), { ids: [], names: [], byNoId: 0 });
+      assert.deepEqual([empty, errors], [[], []]);
+      await sourcesAnswered(w);
+      return { streams: streams.length };
+    }))),
+  },
+  {
+    // A film too: its empty name would ask for nothing but its category, the yearless film search included.
+    name: 'a film no source named in time is searched by its ID and by no name, the backup too, and later by its name',
+    run: async w => withTmdb(w, () => withTvdb(w, () => withIds(w, ['imdbid'], async () => {
+      const film = 'tt0481009', name = 'Codename Kaiju Unnamed Lantern';
+      w.cinemeta.add(film, { name, year: '2026' });
+      const [first] = w.configData.indexers;
+      w.configData.indexers = [first, { ...w.second.entry, caps: first.caps, backup: true }];
+      const from = askedSoFar(w.indexer), backupFrom = askedSoFar(w.second);
+      await withSourcesHeld(w, () => listAndLate(w, 'movie', film));
+      const byIdOnly = { ids: ['imdbid=0481009'], names: [], byNoId: 0 };
+      assert.deepEqual([askedSince(w.indexer, from), askedSince(w.second, backupFrom)], [byIdOnly, byIdOnly]);
+      await sourcesAnswered(w);
+      const nextFrom = askedSoFar(w.indexer);
+      await listAndLate(w, 'movie', film);
+      const next = askedSince(w.indexer, nextFrom);
+      assert.equal(next.names[0], `${name} 2026`, `the next request is asked by the late name: ${JSON.stringify(next)}`);
+      return { next };
+    }))),
+  },
 ];
 
 try {
-  const w = await createPlayTimeWorld({ root, listen });
+  const w = await createPlayTimeWorld({ root, listen, anime: [...Object.values(NO_IMDB), ...courEntries] });
   const results = [];
   for (const s of scenarios) {
     try { results.push({ name: s.name, status: 'pass', seen: await s.run(w) }); } catch (e) { results.push({ name: s.name, status: 'fail', error: String(e?.stack || e) }); }

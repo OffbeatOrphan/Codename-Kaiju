@@ -66,20 +66,20 @@ try {
     assert.equal(status.json?.status,'setup_required');
     assert.equal((await request(s.port,'/api/private-fixture')).status,401);
     assert.equal((await request(s.port,'/api/private-fixture',{headers:{Authorization:'Bearer junk'}})).status,401);
-    assert.equal((await request(s.port,'/api/auth/setup',jsonReq('POST',{username:'synthetic-user',password:'abcd1234'}))).status,200);
-    assert.equal((await request(s.port,'/api/auth/setup',jsonReq('POST',{username:'again',password:'abcd1234'}))).status,403);
+    assert.equal((await request(s.port,'/api/auth/setup',jsonReq('POST',{username:'synthetic-user',password:'abcd123456'}))).status,200);
+    assert.equal((await request(s.port,'/api/auth/setup',jsonReq('POST',{username:'again',password:'abcd123456'}))).status,403);
     assert.equal((await request(s.port,'/api/auth/login',jsonReq('POST',{username:'synthetic-user',password:'wrong'}))).status,401);
-    const login=await request(s.port,'/api/auth/login',jsonReq('POST',{username:'synthetic-user',password:'abcd1234'}));
+    const login=await request(s.port,'/api/auth/login',jsonReq('POST',{username:'synthetic-user',password:'abcd123456'}));
     assert.equal(login.status,200);
     jwt=login.json.token;
     assert.equal(typeof jwt,'string');
     assert.equal((await request(s.port,'/api/private-fixture',{headers:{Authorization:'Bearer '+jwt}})).status,200);
-    assert.equal((await request(s.port,'/api/private-fixture?token='+encodeURIComponent(jwt))).status,200);
+    assert.equal((await request(s.port,'/api/private-fixture?token='+encodeURIComponent(jwt))).status,401);
     assert.equal((await request(s.port,'/api/auth/status',{headers:{Authorization:'Bearer '+jwt}})).json?.status,'authenticated');
     const user=auth.getUserById(auth.verifyToken(jwt).userId);
     manifestKey=user.manifests[0].id;
     assert.equal(typeof manifestKey,'string');
-    record('A4-HTTP-001','pass',{setup:200,missingJWT:401,invalidJWT:401,duplicateSetup:403,wrongPassword:401,bearer:200,queryToken:200},'Actual original auth router, JWT implementation and middleware; all credentials synthetic');
+    record('A4-HTTP-001','pass',{setup:200,missingJWT:401,invalidJWT:401,duplicateSetup:403,wrongPassword:401,bearer:200,queryToken:401},'Actual original auth router, JWT implementation and middleware; all credentials synthetic');
   } finally { await s.close(); }
 } catch (e) { record('A4-HTTP-001','fail',{error:String(e)},'Original auth path did not meet synthetic assertions'); }
 
@@ -133,7 +133,7 @@ try {
   }));
   const s=await serve(app);
   try {
-    // A page's setting (the reduced settings shape: the Results settings and the Head start only).
+    // A page's setting (the reduced settings shape: the Results settings and the Ambush only).
     const one=await request(s.port,'/api/settings',jsonReq('PUT',{entryStyle:'compact'},jwt));
     assert.equal(one.status,200);
     assert.equal(one.json?.entryStyle,'compact');
@@ -155,11 +155,12 @@ try {
   } finally {await s.close();}
 } catch(e) {record('A4-AUTOSAVE-004','fail',{error:String(e)},'Settings backend behavior not confirmed; UI timer/concurrency remain unverified');}
 
-// Original provider /test handshake against a disposable NNTP greeting and
+// The Usenet page's Save and test: its handshake against a disposable NNTP greeting and
 // AUTHINFO server (loopback only). No external NNTP or real account is contacted.
 try {
   const net=await import('node:net');
-  const {createHealthCheckRoutes}=await src('routes/healthCheck.js');
+  const {createUsenetProviderRoutes}=await src('routes/usenetProvider.js');
+  const {testUsenetLogin}=await src('health/usenetLoginTest.js');
   const commands=[];
   const fake=net.createServer(socket=>{
     socket.write('200 A4 synthetic NNTP ready\r\n');
@@ -179,25 +180,30 @@ try {
   await new Promise(resolve=>fake.listen(0,'127.0.0.1',resolve));
   const port=fake.address().port;
   const app=express();app.use(express.json());app.use('/api',authMw.requireAuth);
-  app.use('/api/health-check',createHealthCheckRoutes({
-    getProviders:()=>[],addProvider:x=>x,updateProvider:(_,x)=>x,
-    deleteProvider:()=>{},reorderProviders:()=>{}
+  const saved=[];
+  app.use('/api/usenet',createUsenetProviderRoutes({
+    getProviders:()=>[],addProvider:x=>{saved.push(x.host);return x;},updateProvider:(_,x)=>x,
+    testLogin:testUsenetLogin,onProviderSaved:async()=>'',
+    getVerifyTlsCertificates:()=>true,setVerifyTlsCertificates:()=>{}
   }));
   const s=await serve(app);
   try {
-    const endpoint='/api/health-check/test';
+    const endpoint='/api/usenet/provider';
     const missing=await request(s.port,endpoint,jsonReq('POST',{host:'',port:0},jwt));
     assert.equal(missing.status,400);
+    assert.deepEqual(commands,[]);
     const ok=await request(s.port,endpoint,jsonReq('POST',{
-      host:'127.0.0.1',port,useTLS:false,username:'synthetic-user',password:'synthetic-pass'
+      host:'127.0.0.1',port,useTLS:false,username:'synthetic-user',password:'synthetic-pass',connections:20
     },jwt));
     assert.equal(ok.status,200);
-    assert.equal(ok.json?.success,true);
-    assert.deepEqual(commands,['AUTHINFO USER synthetic-user','AUTHINFO PASS [redacted]']);
-    record('A4-NNTP-HANDSHAKE-008','pass',{missing:400,authenticated:200,commands:commands.length},
-      'Original NNTP connection test route; local fake 200/381/281 handshake, no STAT or article availability check');
+    assert.equal(ok.json?.ok,true);
+    assert.deepEqual(saved,['127.0.0.1']);
+    const login=commands.filter(c=>c!=='QUIT'); // the goodbye may come after the answer
+    assert.deepEqual(login,['AUTHINFO USER synthetic-user','AUTHINFO PASS [redacted]']);
+    record('A4-NNTP-HANDSHAKE-008','pass',{missing:400,authenticated:200,commands:login.length},
+      'The Usenet page\'s Save and test; local fake 200/381/281 handshake, no STAT or article availability check');
   }finally{await s.close();await new Promise(resolve=>fake.close(resolve));}
-}catch(e){record('A4-NNTP-HANDSHAKE-008','fail',{error:String(e)},'Original NNTP auth route synthetic loopback test');}
+}catch(e){record('A4-NNTP-HANDSHAKE-008','fail',{error:String(e)},'Save and test synthetic loopback test');}
 
 // Article-level original STAT checker: two entirely synthetic NNTP servers
 // demonstrate pipelining, missing articles and backup provider recovery.
@@ -430,37 +436,45 @@ try {
   }finally{await new Promise(resolve=>server.close(resolve));}
 }catch(e){record('A4-HEALTH-SAMPLING-016','fail',{error:String(e)},'Original end-to-end synthetic NZB health pipeline fixture failed');}
 
-// Provider CRUD: invoke the original Express router with in-memory
-// synthetic repository callbacks. No NNTP credentials or external indexer traffic.
+// The provider's save: the Usenet page's router with in-memory synthetic repository callbacks.
+// No NNTP credentials or external indexer traffic.
 try {
-  const {createHealthCheckRoutes}=await src('routes/healthCheck.js');
-  let providers=[],n=0;
+  const {createUsenetProviderRoutes}=await src('routes/usenetProvider.js');
+  let providers=[],n=0,told=0;
   const app=express();app.use(express.json());app.use('/api',authMw.requireAuth);
-  app.use('/api/health-check',createHealthCheckRoutes({
+  app.use('/api/usenet',createUsenetProviderRoutes({
     getProviders:()=>providers,
     addProvider:p=>{const v={...p,id:'fixture-'+(++n)};providers.push(v);return v;},
     updateProvider:(id,v)=>{const i=providers.findIndex(x=>x.id===id);if(i<0)throw Error('not found');return providers[i]={...providers[i],...v};},
-    deleteProvider:id=>{const i=providers.findIndex(x=>x.id===id);if(i<0)throw Error('not found');providers.splice(i,1);},
-    reorderProviders:ids=>{if(ids.length!==providers.length||ids.some(x=>!providers.some(p=>p.id===x)))throw Error('invalid ids');providers=ids.map(id=>providers.find(x=>x.id===id));}
+    testLogin:async()=>({ok:true,message:'Connected'}),onProviderSaved:async()=>{told++;return '';},
+    getVerifyTlsCertificates:()=>true,setVerifyTlsCertificates:()=>{}
   }));
   const s=await serve(app);
-  const base='/api/health-check/providers';
-  const req=(url,opts)=>request(s.port,url,{headers:{Authorization:'Bearer '+jwt,...opts?.headers},...opts});
+  const base='/api/usenet/provider';
+  const save=body=>request(s.port,base,jsonReq('POST',body,jwt));
   try {
     assert.equal((await request(s.port,base)).status,401);
-    assert.equal((await req(base,{method:'POST',...jsonReq('POST',{name:'bad'},jwt)})).status,400);
-    const a=await req(base,jsonReq('POST',{name:'SyntheticA',host:'127.0.0.1',username:'dummy',password:'dummy'},jwt));
-    const b=await req(base,jsonReq('POST',{name:'SyntheticB',host:'127.0.0.1'},jwt));
-    assert.equal(a.status,201);assert.equal(b.status,201);
-    assert.equal(a.json.port,563);assert.equal(a.json.useTLS,true);
-    const reorder=await req(base+'/reorder',jsonReq('POST',{orderedIds:[b.json.id,a.json.id]},jwt));
-    assert.equal(reorder.status,200);assert.equal(providers[0].id,b.json.id);
-    assert.equal((await req(base+'/'+encodeURIComponent(a.json.id),jsonReq('PUT',{enabled:false},jwt))).json.enabled,false);
-    assert.equal((await req(base+'/'+encodeURIComponent(a.json.id),{method:'DELETE'})).status,204);
-    assert.equal(providers.length,1);
-    record('A4-PROVIDER-005','pass',{anonymous:401,created:2,reordered:reorder.status,deleted:1},'Original provider CRUD and reorder router; synthetic in-memory callbacks');
+    assert.equal((await request(s.port,base,jsonReq('POST',{host:'127.0.0.1',port:563,connections:20}))).status,401);
+    assert.equal((await save({port:563,connections:20})).status,400);
+    assert.deepEqual([providers.length,told],[0,0]);
+    const a=await save({host:'127.0.0.1',port:563,username:'dummy',password:'dummy-password',connections:20});
+    assert.equal(a.status,200);assert.equal(a.json.provider.useTLS,true);
+    const {id,...kept}=providers[0];
+    assert.deepEqual(kept,{name:'127.0.0.1',host:'127.0.0.1',port:563,useTLS:true,username:'dummy',password:'dummy-password',connections:20,enabled:true,type:'pool'});
+    const alone=await save({host:'127.0.0.1',port:119,useTLS:false,username:'dummy',connections:20});
+    assert.equal(alone.status,400,'another port needs the password again');assert.equal(providers[0].port,563);
+    assert.equal((await save({host:'127.0.0.1',port:563,username:'dummy',connections:30})).status,200);
+    assert.deepEqual([providers[0].connections,providers[0].password],[30,'dummy-password'],'another setting keeps it');
+    const b=await save({host:'127.0.0.1',port:119,useTLS:false,username:'dummy',password:'dummy-password',connections:20});
+    assert.equal(b.status,200);
+    assert.deepEqual([providers.length,providers[0].id,providers[0].port,providers[0].useTLS,providers[0].password],[1,id,119,false,'dummy-password']);
+    const shown=await request(s.port,base,{headers:{Authorization:'Bearer '+jwt}});
+    assert.deepEqual([shown.json.provider.port,shown.json.provider.hasPassword],[119,true]);
+    for(const r of [a,b,shown])assert.ok(!JSON.stringify(r.json).includes('dummy-password'),'no answer says the password');
+    assert.equal(told,3);
+    record('A4-PROVIDER-005','pass',{anonymous:401,incomplete:400,created:1,changedInPlace:1},'The Usenet page\'s provider router; synthetic in-memory callbacks');
   }finally{await s.close();}
-}catch(e){record('A4-PROVIDER-INDEXER','fail',{error:String(e)},'Synthetic provider CRUD fixture did not satisfy original route contract');}
+}catch(e){record('A4-PROVIDER-005','fail',{error:String(e)},'Synthetic provider save fixture did not satisfy the route contract');}
 
 
 try {

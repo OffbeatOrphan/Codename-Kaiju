@@ -1,9 +1,9 @@
-// One-time move of an old config onto the Head start, kept apart from migrations.ts
+// One-time move of an old config onto the Ambush, kept apart from migrations.ts
 // so it can be tested without loading a config from disk.
 
 /**
  * A config may hold `whenToResolve` 'on-tile-selection' (the Play entry begins on a press), which
- * gets no Head start. Once, it moves to 'on-results', the default; the
+ * gets no Ambush. Once, it moves to 'on-results', the default; the
  * marker `headStartMigrated` keeps a later choice of 'on-tile-selection'. True when anything changed.
  */
 export function migrateToHeadStart(c: Record<string, unknown>): boolean {

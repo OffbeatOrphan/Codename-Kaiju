@@ -11,6 +11,8 @@ import { fileURLToPath } from 'url';
 import type { UsenetIndexer, UsenetProvider, SearchConfig, FilterConfig } from '../types.js';
 import { DEFAULT_INDEXER_TIMEOUT_SECONDS } from '../types.js';
 import type { EntryStyle } from './entryStyle.js';
+import { keepOutOfLog } from '../utils/appLog.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,6 +47,8 @@ export interface ConfigData {
    * Every diagnostic line and field goes behind it; with it off, Codename: Kaiju logs exactly what a release logs.
    */
   devDiagnostics?: boolean;
+  /** Field Notes (Status page), off by default: the log names titles, releases and usernames (src/utils/appLog.ts). */
+  detailedLog?: boolean;
   indexers: UsenetIndexer[];
   altmountUrl?: string;
   altmountApiKey?: string;
@@ -73,9 +77,12 @@ export interface ConfigData {
    * in a container with no BASE_URL). It counts as BASE_URL does; BASE_URL wins when both are set.
    */
   baseUrl?: string;
+  /** Addresses the settings also open at, such as one behind a reverse proxy, approved on the Account page: each a host,
+   *  with its port when it has one (src/setup/settingsAddress.ts). */
+  approvedAddresses?: string[];
   /**
-   * The address a player last reached Codename: Kaiju's add-on at (the manifest, the stream lists, the plays), such as
-   * "http://192.168.1.20:1337"; never localhost. The address warning compares it with the Install page's link.
+   * The address a player last reached Codename: Kaiju's add-on at, kept before Device profiles: each profile now keeps its
+   * own (its manifest's `playerAddress`). Read only as the default profile's until its player is heard again.
    */
   playerAddress?: string;
   /** The highest Version the user said Not now to, or that was gone back from: the line on every page comes back only for a higher one. */
@@ -112,7 +119,7 @@ export interface ConfigData {
   // row and merges case-variant indexer rows. Bumps once on update; never
   // runs again.
   staleIndexerStatsCleanupVersion?: number;
-  /** The one-time move to the Head start's whenToResolve has run (headStartMigration.ts). */
+  /** The one-time move to the Ambush's whenToResolve has run (headStartMigration.ts). */
   headStartMigrated?: boolean;
 }
 
@@ -133,18 +140,11 @@ function loadConfigFile(): ConfigData {
   };
 }
 
-// Save config to file (atomic: write to .tmp, then rename). The .tmp name is per process: the unit test files run in
-// parallel processes on one config file, and a shared name let one process rename another's .tmp away (ENOENT).
-// The save keeps the owner of the file it replaces: otherwise a container run as root would leave
-// config.json root-owned, and its user could no longer write it.
+/** Save config.json, whole or not at all (src/utils/replaceFile.ts). */
 export function saveConfigFile(data: ConfigData): void {
-  const tmpFile = `${CONFIG_FILE}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
-    keepOwner(CONFIG_FILE, tmpFile);
-    fs.renameSync(tmpFile, CONFIG_FILE);
+    replaceFile(CONFIG_FILE, JSON.stringify(data, null, 2), 0o600);
   } catch (error) {
-    try { fs.unlinkSync(tmpFile); } catch { /* best-effort cleanup */ }
     console.error('Error saving config file:', error);
     throw new Error('Failed to save configuration');
   }
@@ -166,28 +166,12 @@ export function changeConfig<T>(change: () => T): T {
   }
 }
 
-/** Gives `tmpFile` the uid/gid of the file at `target`, when there is one and they differ. Never throws. */
-function keepOwner(target: string, tmpFile: string): void {
-  let old: fs.Stats, made: fs.Stats;
-  try {
-    old = fs.statSync(target);
-    made = fs.statSync(tmpFile);
-  } catch {
-    return; // No file there yet: a new file stays as the process makes it.
-  }
-  if (old.uid === made.uid && old.gid === made.gid) return;
-  try {
-    fs.chownSync(tmpFile, old.uid, old.gid);
-  } catch (error) {
-    console.warn(`⚠️ Config saved, but could not keep its owner ${old.uid}:${old.gid}:`, (error as Error).message);
-  }
-}
-
 /**
  * The shared mutable config state.
  * All modules import this and read/write it directly.
  */
 export let configData: ConfigData = loadConfigFile();
+keepOutOfLog(() => ({ settings: configData }));
 
 // Initialize config (write default to disk if no config file exists yet)
 if (!fs.existsSync(CONFIG_FILE)) {

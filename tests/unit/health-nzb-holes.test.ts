@@ -1,7 +1,8 @@
 // The Health check fails a Source whose NZB leaves out an article of a file the video needs (its RAR or 7z volumes, or
 // the plain video file), before it asks Usenet anything: a number missing between 1 and the highest one the NZB
-// lists for that file. What it cannot judge passes: the mark is for good. Goes through the Play-time check's call
-// (checkSource) and the fake news server, on two real NZBs (tests/fixtures/nzbs) and made-up ones.
+// lists for that file. So does one that leaves out whole volumes of the RAR set: a volume missing, by the names,
+// below the highest one listed. What it cannot judge passes: the mark is for good. Goes through the Play-time check's call
+// (checkSource) and the fake news server, on three real NZBs (tests/fixtures/nzbs) and made-up ones.
 // Run: npm run test:unit
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,6 +39,31 @@ test("the Flights post of Pan's Labyrinth, its subjects counting more articles t
   assert.equal(result.status, 'verified_stored', result.message);
 });
 
+// The Cat in the Hat (tt2321555), DrunkenSlug's NZB: 23 of the set's 35 volumes, .rar and .r00 to .r33.
+const CAT = 'The.Cat.in.The.Hat.DVDRiP.HeB.DubbeD-DDL-IL.ReUp';
+const CAT_NZB = 'missing-volumes-ddl-il.nzb';
+const CAT_LACKS = ['r02', 'r03', 'r06', 'r09', 'r15', 'r17', 'r18', 'r20', 'r22', 'r23', 'r26', 'r29'];
+/** The capture with the volumes it lacks listed too, each a copy of its .r01 under its own name and message-ids. */
+const filledIn = (xml: string) => {
+  const r01 = xml.match(/<file [^>]*\.r01&quot;[\s\S]*?<\/file>/)![0];
+  const added = CAT_LACKS.map(r => r01.replace('.r01&quot;', `.${r}&quot;`).replace(/@fixture/g, `-${r}@fixture`));
+  return xml.replace('</nzb>', `${added.join('')}</nzb>`);
+};
+
+test("The Cat in the Hat's NZB, 12 of its 35 RAR volumes not listed, fails without a question to Usenet", async () => {
+  const { result, asked } = await checked(await capturedNzbWithNews(CAT_NZB), CAT);
+  assert.equal(result.status, 'blocked', result.message);
+  assert.equal(result.message, `The NZB leaves out whole volumes of its RAR set, the lowest ${CAT}.r02`);
+  assert.equal(result.sourceOnly, true, "the gap is in this indexer's NZB");
+  assert.notEqual(result.episodeOnly, true);
+  assert.equal(asked, 0);
+});
+
+test("The Cat in the Hat's NZB with the 12 volumes listed passes", async () => {
+  const { result } = await checked(await capturedNzbWithNews(CAT_NZB, { edit: filledIn }), CAT);
+  assert.equal(result.status, 'verified_stored', result.message);
+});
+
 /** A RAR volume or a video file of 4 articles as the NZB lists it: the whole of it, or these numbers. */
 const file = (name: string, numbers?: F['numbers'], bytes = 750000): F => ({ name, segs: 4, bytes, ...(numbers ? { numbers } : {}) });
 const HOLE = [1, 2, 4], NO_START = [2, 3, 4];
@@ -46,6 +72,10 @@ const PACK = 'Show.S01.1080p.WEB-DL-GRP';
 
 // Each made NZB: what it is, the files, and what the check says of it: the hole's message ('' when it passes).
 const RAR = (n: number) => `${FILM}.part0${n}.rar`;
+/** The whole of each of these files, listed. */
+const whole = (...names: string[]) => names.map(name => file(name));
+/** What the check says of missing volumes: the lowest one's name. */
+const volumes = (lowest: string) => `whole volumes of its RAR set, the lowest ${lowest}`;
 const cases: Array<{ what: string; files: F[]; says: string; episode?: [number, number]; episodeOnly?: boolean }> = [
   { what: 'a hole in the middle of a RAR volume', files: [file(RAR(1)), file(RAR(2), HOLE)], says: `article 3 of ${RAR(2)}` },
   { what: "an old-style set's .r00 without its start", files: [file(`${FILM}.rar`), file(`${FILM}.r00`, NO_START)], says: `article 1 of ${FILM}.r00` },
@@ -94,6 +124,58 @@ const cases: Array<{ what: string; files: F[]; says: string; episode?: [number, 
   { what: 'a hole in a small RAR set beside a big file with no telling name', files: [file('Extras.rar', HOLE, 1000), file('abc123')], says: '' },
   { what: "a hole in a film beside its par2 files, however big", files: [file(`${FILM}.mkv`, HOLE), file(`${FILM}.vol00+01.par2`, undefined, 900000)], says: `article 3 of ${FILM}.mkv` },
   { what: "a hole in a pack's one set", episode: [1, 2], files: [file(`${PACK}.part01.rar`), file(`${PACK}.part02.rar`, HOLE)], says: `article 3 of ${PACK}.part02.rar` },
+
+  // Whole volumes the NZB leaves out of a RAR set.
+  { what: 'a .partNN.rar set without its part03', files: whole(RAR(1), RAR(2), RAR(4), RAR(5)), says: volumes(RAR(3)) },
+  { what: 'a .partNN.rar set without a gap', files: whole(RAR(1), RAR(2), RAR(3), RAR(4)), says: '' },
+  { what: 'a .partNN.rar set without its first volume', files: whole(RAR(2), RAR(3)), says: volumes(RAR(1)) },
+  { what: 'a .partNNN.rar set without its part010', files: whole(...Array.from({ length: 12 }, (_, i) => `${FILM}.part0${String(i + 1).padStart(2, '0')}.rar`).filter(n => !n.includes('part010'))), says: volumes(`${FILM}.part010.rar`) },
+  { what: 'a .partNN.rar set numbered from 0', files: whole(RAR(0), RAR(1), RAR(2)), says: '' },
+  { what: 'an old-style set without its .rar', files: whole(`${FILM}.r00`, `${FILM}.r01`), says: volumes(`${FILM}.rar`) },
+  { what: 'an old-style set without its .r00 and .r01', files: whole(`${FILM}.rar`, `${FILM}.r02`), says: volumes(`${FILM}.r00`) },
+  { what: 'an old-style set numbered .rar, .r01, without its .r03', files: whole(`${FILM}.rar`, `${FILM}.r01`, `${FILM}.r02`, `${FILM}.r04`), says: volumes(`${FILM}.r03`) },
+  { what: 'a set without a volume, another volume with a hole', files: [file(RAR(1), NO_START), file(RAR(3))], says: volumes(RAR(2)) },
+  { what: "an old-style set named Part1, without its .r01", files: whole('Movie.Part1.rar', 'Movie.Part1.r00', 'Movie.Part1.r02'), says: volumes('Movie.Part1.r01') },
+  { what: 'two old-style sets, named Part1 and Part3, each without its .r01', files: whole('Movie.Part1.rar', 'Movie.Part1.r00', 'Movie.Part1.r02', 'Movie.Part3.rar', 'Movie.Part3.r00', 'Movie.Part3.r02'), says: volumes('Movie.Part1.r01') },
+  { what: 'a hole in the .r00 of an old-style set named Part1', files: [file('Movie.Part1.rar'), file('Movie.Part1.r00', HOLE)], says: 'article 3 of Movie.Part1.r00' },
+  { what: "the asked episode's set of a pack without a volume", episode: [1, 2], files: whole('Show.S01E01.rar', 'Show.S01E01.r00', 'Show.S01E02.rar', 'Show.S01E02.r00', 'Show.S01E02.r02'), says: volumes('Show.S01E02.r01'), episodeOnly: true },
+  { what: "the asked episode's set of a pack without a volume that another episode's whole set has", episode: [1, 2], files: whole('Show.S01E01.rar', 'Show.S01E01.r00', 'Show.S01E01.r01', 'Show.S01E02.rar', 'Show.S01E02.r00', 'Show.S01E02.r02'), says: volumes('Show.S01E02.r01'), episodeOnly: true },
+  { what: "the asked episode's set of a pack without a volume, another episode's set with only that one and another", episode: [1, 2], files: whole('Show.S01E01.part02.rar', 'Show.S01E01.part04.rar', 'Show.S01E02.part01.rar', 'Show.S01E02.part03.rar'), says: volumes('Show.S01E02.part02.rar'), episodeOnly: true },
+  { what: 'a set without a volume, a far smaller set with a volume of that number', files: [...whole('Film.part01.rar', 'Film.part03.rar'), file('Extras.part02.rar', undefined, 1000), file('Extras.part04.rar', undefined, 1000)], says: volumes('Film.part02.rar') },
+  { what: 'one set without a volume, the other with a hole', files: [...whole('Film.rar', 'Film.r00', 'Film.r02'), file('Extras.rar', HOLE)], says: volumes('Film.r01') },
+
+  // Whole sets, and sets whose names prove no gap.
+  { what: 'an old-style set named Part1', files: whole('Movie.Part1.rar', 'Movie.Part1.r00', 'Movie.Part1.r01'), says: '' },
+  { what: 'old-style sets named Part1 and Part2', files: whole('Movie.Part1.rar', 'Movie.Part1.r00', 'Movie.Part2.rar', 'Movie.Part2.r00'), says: '' },
+  { what: 'old-style sets named Part1 and Part3, which are no .partN.rar set without its part2', files: whole('Movie.Part1.rar', 'Movie.Part1.r00', 'Movie.Part1.r01', 'Movie.Part3.rar', 'Movie.Part3.r00', 'Movie.Part3.r01'), says: '' },
+  { what: 'an old-style set named part01', files: whole('x.part01.rar', 'x.part01.r00', 'x.part01.r01', 'x.part01.r02'), says: '' },
+  { what: 'an old-style set named part02', files: whole('x.part02.rar', 'x.part02.r00'), says: '' },
+  { what: 'old-style names that differ in case', files: whole('Movie.rar', 'movie.r00', 'MOVIE.r01'), says: '' },
+  { what: 'a lone Part3.rar', files: whole('Harry.Potter.Part3.rar'), says: '' },
+  { what: 'an old-style set that goes from .rar to .r01: its poster can have numbered it so', files: whole('x.rar', 'x.r01', 'x.r02'), says: '' },
+  { what: 'a lone .r05', files: whole('Film.r05'), says: '' },
+  { what: 'volumes with a random name each', files: whole('a1.rar', 'b2.r00', 'c3.r01', 'd4.r02'), says: '' },
+  { what: 'a set whose missing volume can be the file a cut-off subject does not name', files: [...whole('x.rar', 'x.r00', 'x.r02'), { ...file('x.r01', undefined, 1000), subject: '[3/4] - x.r01"' }], says: '' },
+  { what: 'a set whose missing volume can be the file with an empty name', files: [...whole('x.rar', 'x.r00', 'x.r02'), { ...file('x.r01', undefined, 1000), subject: '[3/4] - ""' }], says: '' },
+  { what: 'a set whose missing volume can be the file with no quotes round its name', files: [...whole('x.rar', 'x.r00', 'x.r03'), { ...file('x.r01', undefined, 1000), subject: '[3/4] - x.r01' }], says: '' },
+  { what: 'a set whose missing volume can be a file as big, its extension lost', files: whole('Movie.2020.r00', 'Movie.2020.r01', 'Movie.2020.r02', 'Movie.2020'), says: '' },
+  { what: 'a set whose missing volume can be a file as big, named .r01.bin', files: whole('x.rar', 'x.r00', 'x.r02', 'x.r01.bin'), says: '' },
+  { what: 'a set whose missing volume can be a file as big, its subject quoting a title', files: [...whole('x.rar', 'x.r00', 'x.r02'), { ...file('x.r01'), subject: '"Some Title" - x.r01' }], says: '' },
+  { what: 'a set without a volume, beside an nfo, a par2 and a sample', files: [...whole('x.rar', 'x.r00', 'x.r02', 'x.vol00+01.par2', 'x-sample.mkv'), file('x.nfo', undefined, 1000)], says: volumes('x.r01') },
+  { what: 'a .partNN.rar set with its volumes under two names by turns', files: whole('Movie.part01.rar', 'Other.part02.rar', 'Movie.part03.rar', 'Other.part04.rar'), says: '' },
+  { what: 'a .partNN.rar set under two names, one volume under both', files: whole('Movie.part01.rar', 'Movie.part02.rar', 'Movie.part04.rar', 'Other.part02.rar', 'Other.part03.rar'), says: '' },
+  { what: 'an old-style set with its volumes under three names', files: whole('Movie.rar', 'Other.r00', 'Third.r01', 'Movie.r02', 'Other.r03', 'Third.r04'), says: '' },
+  { what: 'a volume listed with no segments', files: [file('x.rar'), file('x.r00'), file('x.r01', []), file('x.r02')], says: '' },
+  { what: 'volumes missing after the highest one listed, the subjects counting more', files: [1, 2, 3].map(i => ({ ...file(RAR(i)), subject: `[${i}/9] - "${RAR(i)}"` })), says: '' },
+  { what: 'one of two sets without a volume, either of which can hold the film', files: whole('Film.rar', 'Film.r00', 'Extras.rar', 'Extras.r00', 'Extras.r02'), says: '' },
+  { what: "another episode's set of a pack without a volume", episode: [1, 1], files: whole('Show.S01E01.rar', 'Show.S01E01.r00', 'Show.S01E02.rar', 'Show.S01E02.r00', 'Show.S01E02.r02'), says: '' },
+  { what: 'a small subtitle set without a volume', files: [...whole(RAR(1), RAR(2)), file(`${FILM}.subs.rar`, undefined, 1000), file(`${FILM}.subs.r00`, undefined, 1000), file(`${FILM}.subs.r02`, undefined, 1000)], says: '' },
+  { what: 'a small RAR set without a volume beside a big file with no telling name', files: [file('Extras.rar', undefined, 1000), file('Extras.r00', undefined, 1000), file('Extras.r02', undefined, 1000), file('abc123')], says: '' },
+  { what: 'a film.rar beside the film.part01.rar and part03.rar of its name', files: whole(`${FILM}.rar`, RAR(1), RAR(3)), says: '' },
+  { what: 'a volume listed twice in a set without another', files: whole(RAR(1), RAR(1), RAR(3)), says: '' },
+  { what: 'a file named by its season alone beside an old-style set of its name', files: whole('Show.rar', 'Show.r00', 'Show.S01'), says: '' },
+  { what: 'a 7z set without a volume', files: whole(`${FILM}.7z.001`, `${FILM}.7z.003`), says: '' },
+  { what: 'number-named files without a number', files: whole('3f9a1c7e5b2d4f60.001', '3f9a1c7e5b2d4f60.003'), says: '' },
 ];
 for (const { what, files, says, episode, episodeOnly } of cases) {
   test(`${what}: ${says ? 'fails' : 'passes'}`, async () => {

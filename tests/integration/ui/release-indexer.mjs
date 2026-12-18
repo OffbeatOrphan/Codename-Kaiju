@@ -1,4 +1,4 @@
-// A Newznab indexer for the browser suites of setup's Try it (ui-try, ui-try-slow).
+// A Newznab indexer for the browser suites of setup's Poke the Beast (ui-try, ui-try-slow).
 
 /** A Newznab indexer that answers caps, and every search with the releases offered (`offer`, read back as `offered`);
  *  `searches` lists each. Listens through `listen` (a suite's, closed with its servers). */

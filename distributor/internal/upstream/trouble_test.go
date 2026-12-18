@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -363,10 +364,21 @@ func TestAConnectionThatServesNothingMoreIsReplaced(t *testing.T) {
 	for _, code := range []int{400, 480, 481, 482, 502} {
 		synctest.Test(t, func(t *testing.T) {
 			refuses := func(s *session) bool { return s.conn == 1 }
+			badAsked := make(chan struct{})
+			var sawBad sync.Once
 			prov := &provider{t: t}
 			prov.reply = func(s *session, a ask) string {
-				if !strings.HasPrefix(a.id, "hello") && refuses(s) {
-					return fmt.Sprintf("%d no\r\n", code)
+				if !strings.HasPrefix(a.id, "hello") {
+					if refuses(s) {
+						sawBad.Do(func() { close(badAsked) })
+						return fmt.Sprintf("%d no\r\n", code)
+					}
+					// Hold good connections back until the refusing connection gets at least one piece.
+					select {
+					case <-badAsked:
+					case <-s.gone:
+						return ""
+					}
 				}
 				return stock(a)
 			}

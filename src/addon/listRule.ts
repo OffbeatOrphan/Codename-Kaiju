@@ -1,7 +1,7 @@
 /**
  * What the list keeps: one fixed order, asked by every
  * place that needs it. The full list, the list served again from the saved search, the early list (Kaiju Search's
- * list deadline), the backup indexers' test, the late Sources and setup's Try it all ask this module;
+ * list deadline), the backup indexers' test, the late Sources and setup's Poke the Beast all ask this module;
  * Kaiju Search holds no rule of its own.
  *
  * The order: every Source tagged with its origin, dedup and pre-filter (the remake filter), Search Flow's marks (sure or
@@ -14,6 +14,8 @@ import { deduplicateAndPreFilter, applyUserFilters } from './resultProcessor.js'
 import { markSources, flowTitleOf, oddNameQuery, type FlowTitle } from '../parsers/searchFlow.js';
 import { TITLE_LOOKUP_CAP_MS, sharedNameLookup, lookUpOdd, within, type NameAnswer, type NameLookup } from '../lookups/nameLookup.js';
 import { config } from '../config/index.js';
+import { resultsSettingsFor } from '../config/deviceProfiles.js';
+import type { FilterConfig } from '../types.js';
 import { releaseSourcesOf } from './kaijuSearch.js';
 import { candidatesOf } from './streamBuilder.js';
 import { recall } from '../play/sourceMemory.js';
@@ -21,6 +23,7 @@ import { makePlayContext, type PlayContext } from '../play/playContext.js';
 import type { RegenerationCandidate } from '../play/types.js';
 import type { ResolvedTitleInfo } from './titleResolver.js';
 import type { SearchContext } from './searchOrchestrator.js';
+import { named } from '../utils/appLog.js';
 
 /** The title's facts the list's order reads: its Search Flow title, and the remake filter's. */
 export interface ListFacts {
@@ -76,18 +79,19 @@ export interface AskedTitle { manifestKey: string; type: string; imdbId: string;
  *  count; the list's Regeneration group keeps it, every play of the list reads it). */
 export interface TitleRule { facts: TitleFacts; play: PlayContext; rule: ListRule }
 
-/** The list's rule for a title: the one maker the list path, Try it and the tests share. `names`: the name lookup (a
+/** The list's rule for a title: the one maker the list path, Poke the Beast and the tests share. `names`: the name lookup (a
  *  test's stand-in; the services' by default). */
 export function listRuleForTitle(asked: AskedTitle, facts: TitleFacts, { names = sharedNameLookup }: { names?: NameLookup } = {}): TitleRule {
   const play = makePlayContext({
     manifestKey: asked.manifestKey, type: asked.type, imdbId: asked.imdbId, season: asked.season, episode: asked.episode,
     aired: facts.episodeAired, episodesInSeason: facts.episodesInSeason, flow: facts.flow, show: asked.show, length: facts.tmdbLength,
   });
-  return { facts, play, rule: listRule(facts, play, asked.imdbId, names) };
+  return { facts, play, rule: listRule(facts, play, asked.imdbId, names, () => resultsSettingsFor(asked.manifestKey)) };
 }
 
-/** The list's rule for a title's facts and a play context (whose dead marks count). */
-function listRule(facts: ListFacts, play: PlayContext, imdbId: string, names: NameLookup): ListRule {
+/** The list's rule for a title's facts and a play context (whose dead marks count), filtered and sorted by the asking
+ *  Device profile's Results settings (`settings`, read at each use, so a save counts at once). */
+function listRule(facts: ListFacts, play: PlayContext, imdbId: string, names: NameLookup, settings: () => FilterConfig): ListRule {
   // The name lookup's answers for this list's odd names, by release name.
   const answers = new Map<string, NameAnswer>();
   const mark = (sources: any[]) => markSources(sources, facts.flow, release => answers.get(release));
@@ -109,14 +113,14 @@ function listRule(facts: ListFacts, play: PlayContext, imdbId: string, names: Na
     const dropped = [...marked, ...markedPacks].filter(another);
     if (dropped.length > 0 && logged) {
       console.log(`🚫 Dropped ${dropped.length} Source(s) whose name is another title's (${main.length + packs.length} remaining)`);
-      for (const r of dropped) console.log(`   ✂️  "${r.title}" [${r.indexerName || r.origin}]: ${r.flowWhy}`);
+      for (const r of dropped) console.log(`   ✂️  "${named(r.title)}" [${r.indexerName || r.origin}]: ${named(r.flowWhy)}`);
     }
     // Dead marks on both the main Sources and the deprioritized packs: yearless season packs of remade shows take the
     // deprioritized path (applyRemakeFilter) and would otherwise bypass them.
     const filterStart = performance.now();
     const timings = { sortMs: 0 };
     const live = withoutDead(main, play, logged), livePacks = withoutDead(packs, play, logged);
-    const kept = applyUserFilters(live, livePacks, logged ? { timings } : { quiet: true });
+    const kept = applyUserFilters(live, livePacks, { ...(logged ? { timings } : { quiet: true }), filters: settings() });
     if (logged) {
       // Step lines: the filters (dead marks and the user's filters) and the sort, apart.
       logStep({ step: 'list_filter', ms: performance.now() - filterStart - timings.sortMs, results: main.length + packs.length, kept: kept.length });
@@ -142,7 +146,7 @@ function withoutDead(releases: any[], play: PlayContext, logged: boolean): any[]
   });
   if (removed.length > 0 && logged) {
     console.log(`🚫 Filtered ${removed.length} dead NZB(s) from the Sources (${live.length} remaining)`);
-    for (const { title, indexer } of removed) console.log(`   ✂️  "${title}" [${indexer}]`);
+    for (const { title, indexer } of removed) console.log(`   ✂️  "${named(title)}" [${indexer}]`);
   }
   return live;
 }

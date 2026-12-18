@@ -10,6 +10,7 @@
 import { parseQuality, parseVisualTag, visualTagFilterKey, parseYear } from '../parsers/metadataParsers.js';
 import { isRemakeFiltered } from '../parsers/titleMatching.js';
 import type { FilterConfig } from '../types.js';
+import { named } from '../utils/appLog.js';
 
 /**
  * Filter out results from the wrong version of a remade/rebooted show.
@@ -58,11 +59,11 @@ export function applyRemakeFilter(allResults: any[], hasRemake?: boolean, episod
 
   if (removed.length > 0) {
     console.log(`🎯 Remake filter: removed ${removed.length} result(s) from wrong version (${results.length} remaining)`);
-    for (const title of removed) console.log(`   ✂️  "${title}"`);
+    for (const title of removed) console.log(`   ✂️  "${named(title)}"`);
   }
   if (deprioritizedTitles.length > 0) {
     console.log(`🎯 Remake filter: deprioritized ${deprioritizedTitles.length} yearless season pack(s) to end of results`);
-    for (const title of deprioritizedTitles) console.log(`   ⬇️  "${title}"`);
+    for (const title of deprioritizedTitles) console.log(`   ⬇️  "${named(title)}"`);
   }
 
   return { results, deprioritizedPacks };

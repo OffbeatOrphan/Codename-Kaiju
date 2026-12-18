@@ -101,7 +101,7 @@ try {
     await again();
     assert.deepEqual(fs.readdirSync(helper.config + '/new-helper').sort(), FILES.slice().sort());
     assert.equal(fs.readFileSync(helper.config + '/new-helper/codename_kaiju.py', 'utf8'), 'v0.1.2/codename_kaiju.py');
-    await says('The Kaiju Version Helper did not answer, so Codename: Kaiju fetched a fresh one. Updating to 0.1.2: this can take a few minutes.');
+    await says('The updater did not answer, so Codename: Kaiju fetched a fresh one. Updating to 0.1.2: this can take a few minutes.');
     helper.remove('new-helper');
     const taken = helper.take();
     assert.equal(taken.again, true);
@@ -260,7 +260,7 @@ try {
     assert.equal(helper.request(), 'update again to 0.1.2\n');
     helper.ahead(110);
     await says("The update to 0.1.2 didn't work. Nothing was changed.");
-    await going.getByText('What failed: The Kaiju Version Helper on the computer did not answer.', { exact: true }).waitFor();
+    await going.getByText('What failed: The updater on the computer did not answer.', { exact: true }).waitFor();
     await repair.waitFor();
     assert.equal(await repair.inputValue(), LINE);
     assert.equal(helper.request(), null, 'a helper repaired later starts nothing');

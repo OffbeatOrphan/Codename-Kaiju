@@ -50,7 +50,7 @@ test("an odd name the size of a sure Source is not made sure by its size alone (
 test('Casualty S01E02 with only Casualty 1900s, another show the lookup knows, keeps nothing, and the list says why', async () => {
   const names = standIn({ 'Casualty 1900s': { verdict: 'another', other: 'Casualty 1900s', service: 'TVDB' } });
   const rule = ruleOf('tt0096555', casualty, names);
-  const list = [found('Casualty.1900s.S01E02.WEBRip.x264-ION10', 668514675, ['id:imdb', 'id:tmdb', 'id:tvdb', 'id:tvmaze'])];
+  const list = [found('Casualty.1900s.S01E02.WEBRip.x264-ION10', 668514675, ['id:imdb', 'id:tmdb', 'id:tvdb'])];
   let kept: any[] = [];
   const logs = await captureLogs(async () => { await rule.lookUp(list); kept = rule.keeps(list, { logged: true }); });
   assert.deepEqual(kept, []);
@@ -129,7 +129,7 @@ test('with odd names looked up at play, the list asks nothing and keeps Casualty
   try {
     const names = standIn({ 'Casualty 1900s': { verdict: 'another', other: 'Casualty 1900s', service: 'TVDB' } });
     const rule = ruleOf('tt0096555', casualty, names);
-    const list = [found('Casualty.1900s.S01E02.WEBRip.x264-ION10', 668514675, ['id:imdb', 'id:tmdb', 'id:tvdb', 'id:tvmaze'])];
+    const list = [found('Casualty.1900s.S01E02.WEBRip.x264-ION10', 668514675, ['id:imdb', 'id:tmdb', 'id:tvdb'])];
     let kept: any[] = [];
     await captureLogs(async () => { await rule.lookUp(list); kept = rule.keeps(list); });
     assert.deepEqual(names.asked, [], 'the list does not wait for the lookup');

@@ -21,7 +21,7 @@ const PAGES = [
   ['/status', 'Status'], ['/indexers', 'Indexers'], ['/usenet', 'Usenet'], ['/results', 'Results'],
   ['/playback', 'Playback'], ['/install', 'Install'], ['/account', 'Account'],
 ];
-const SETUP = [['/setup/login', 'Create login'], ['/setup/connect', 'Connect'], ['/setup/try', 'Try it and install']];
+const SETUP = [['/setup/login', 'Create login'], ['/setup/connect', 'Connect'], ['/setup/try', 'Poke the Beast and install']];
 const EVERY = [...PAGES, ...SETUP];
 const WIDTHS = [1280, 1366, 1440, 1920, 390];
 // The tokens' cyan values.

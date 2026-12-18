@@ -72,7 +72,7 @@ const CASUALTY: Record<string, Reply> = {
 
 const casualty: FlowTitle = { type: 'series', name: 'Casualty', season: 1, episode: 2 };
 const casualty1900s = { title: 'Casualty.1900s.S01E02.WEBRip.x264-ION10', size: 668514675, link: 'https://indexer.test/getnzb/c1900s',
-  indexerName: 'DrunkenSlug', foundBy: ['id:imdb', 'id:tmdb', 'id:tvdb', 'id:tvmaze'] };
+  indexerName: 'DrunkenSlug', foundBy: ['id:imdb', 'id:tmdb', 'id:tvdb'] };
 
 test('the list path drops Casualty 1900s under Casualty: TMDB and TVDB both know it as another show', async () => {
   withKeys({ tmdb: true, tvdb: true });

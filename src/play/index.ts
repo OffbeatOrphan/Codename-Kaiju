@@ -9,6 +9,9 @@ export type { RegenerationCandidate } from './types.js';
 // Regeneration groups
 export { createRegenerationGroup, addToRegenerationGroup, getRegenerationGroup, clearRegenerationGroups, regenerationGroupCount } from './regeneration.js';
 
+// The Sources the lists' links name
+export { linkRefsOf } from './streamLinks.js';
+
 // Source memory (ready and dead Sources)
 export { remember, recall } from './sourceMemory.js';
 

@@ -67,7 +67,7 @@ const scenarios = [
   {
     // A real start's order: Codename: Kaiju is up, its startup's caps fetch
     // done, before the backup's stand-in answers. Then the list keeps the first indexer's two sure Sources, so the
-    // backup is not needed; both fail their Health check in the Head start's hunt, and the backup is asked once, for
+    // backup is not needed; both fail their Health check in the Ambush's hunt, and the backup is asked once, for
     // the sure Source a press of Pulse Hunt plays rather than the first indexer's maybe.
     name: 'every sure Source fails its Health check: the backup is asked once, and its sure Source plays, not the maybe',
     run: async w => {
@@ -143,9 +143,9 @@ const scenarios = [
     },
   },
   {
-    // The Head start's hunt asks the backup; a press of Pulse Hunt comes while its answer is out and joins the hunt. The
+    // The Ambush's hunt asks the backup; a press of Pulse Hunt comes while its answer is out and joins the hunt. The
     // backup's answer is held until the press has come, so the press meets the ask under way: one ask between them.
-    name: 'the Head start and a press ask the backup once between them',
+    name: 'the Ambush and a press ask the backup once between them',
     run: w => {
       const { id, backup: [sure] } = offerFilm(w, 'joined', failingFirst('joined'), [{ tag: 'joined-backup' }]);
       return asBackup(w, async () => {
@@ -156,7 +156,7 @@ const scenarios = [
           seen = await listAndPress(w, id, sure, async () => {
             const deadline = Date.now() + 20000;
             while (askedFor(w, id) === 0 && Date.now() < deadline) await new Promise(r => setTimeout(r, 25));
-            assert.equal(askedFor(w, id), 1, "the Head start's hunt asked the backup before the press");
+            assert.equal(askedFor(w, id), 1, "the Ambush's hunt asked the backup before the press");
             setTimeout(() => w.second.slow(0), 300); // its answer comes once the press has joined the hunt
           });
         } finally { clearTimeout(backstop); w.second.slow(0); }
@@ -167,7 +167,7 @@ const scenarios = [
     },
   },
   {
-    // A clicked list entry hunts on alone (Pulse Hunt's Head start off): down the list from the entry, its two sure
+    // A clicked list entry hunts on alone (Pulse Hunt's Ambush off): down the list from the entry, its two sure
     // Sources fail, and before the maybe the backup is asked; its sure Source plays.
     name: "a clicked entry's hunt asks the backup when every sure Source failed, and plays its sure Source",
     run: w => {

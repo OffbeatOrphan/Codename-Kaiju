@@ -27,6 +27,7 @@
   --color-warn-soft: var(--warn-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-on-danger: var(--on-danger);
   --color-focus: var(--focus);
   --color-scrim: var(--scrim);
   --color-mock-bg: var(--mock-bg);
@@ -48,6 +49,13 @@
 html {
   scrollbar-gutter: stable;
   background: var(--bg);
+  transition: background-color 200ms var(--ease-out);
+}
+
+/* While a dialog is open its scrollbar goes but the room stays, and the fixed backdrop can't paint there: only the
+   root's colour shows in it. So the root takes the scrim already laid over the page; body keeps --bg. */
+html:has([data-scrim]) {
+  background-color: var(--scrim-flat);
 }
 
 body {

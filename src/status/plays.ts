@@ -10,7 +10,7 @@
  * the list's own time, when this title's list was asked for before the press, plus press to video; the pause
  * between them is not counted.
  *
- * Setup's Try it is a showing too: it opens its press itself (`by: 'try-it'`, from the start of its search, its
+ * Setup's Poke the Beast is a showing too: it opens its press itself (`by: 'try-it'`, from the start of its search, its
  * time its own: no Player's list is counted) and ends it when its video arrives or its hunt ends without one.
  *
  * The plays are kept in config/plays.json (the newest MAX_KEPT), so Today survives a restart.
@@ -44,8 +44,10 @@ export interface PlayRecord {
   failedSources: number;
   /** Why it did not play, in Codename: Kaiju's words. */
   reason?: string;
-  /** Whose showing it was when not a Player's: `try-it`, setup's Try it. */
+  /** Whose showing it was when not a Player's: `try-it`, setup's Poke the Beast. */
   by?: ShowingBy;
+  /** The install key of the Device profile whose link the press came through (the Status page shows its name). */
+  profileKey?: string;
 }
 
 let plays: PlayRecord[] = load();
@@ -106,11 +108,13 @@ export interface PressInfo {
   releases: string[];
   /** The press's first request: no redirect count and no list position. */
   fresh: boolean;
-  /** When the showing began, if before this request (Try it's: when it began its search). Its time then counts
+  /** When the showing began, if before this request (Poke the Beast's: when it began its search). Its time then counts
    *  from it alone, never a list's asked before. */
   startedAt?: number;
   /** Whose showing it is when not a Player's (PlayRecord.by). */
   by?: ShowingBy;
+  /** The install key the press came through (PlayRecord.profileKey). */
+  profileKey?: string;
 }
 
 /** A press's end, recorded once: each returns the record it wrote, or undefined when the press had already ended. */
@@ -151,7 +155,7 @@ export function pressOf(info: PressInfo): Press {
       const at = Date.now();
       const id = press.info.sessionKey ? stremioIdOf(press.info.sessionKey) : undefined;
       const list = id ? lists.get(id) : undefined;
-      // A showing whose start is given (Try it's, from its own search) is timed from it alone: a Player's list is not its.
+      // A showing whose start is given (Poke the Beast's, from its own search) is timed from it alone: a Player's list is not its.
       const ownStart = press.info.startedAt !== undefined;
       const listMs = !ownStart && list && list.startedAt <= press.startedAt && press.startedAt - list.startedAt < LIST_COUNTS_MS ? list.ms : 0;
       const failed = failures.filter((f) => f.at >= press.startedAt && press.info.releases.includes(f.title));
@@ -159,6 +163,7 @@ export function pressOf(info: PressInfo): Press {
         at: new Date(press.startedAt).toISOString(), title: press.info.title, result: 'played',
         seconds: Math.round((listMs + at - press.startedAt) / 100) / 10, release, indexer, failedSources: failed.length,
         ...(press.info.by ? { by: press.info.by } : {}),
+        ...(press.info.profileKey ? { profileKey: press.info.profileKey } : {}),
       });
     },
     didNotPlay() {
@@ -170,6 +175,7 @@ export function pressOf(info: PressInfo): Press {
         at: new Date(press.startedAt).toISOString(), title: press.info.title, result: 'failed', failedSources: failed.length,
         reason: newest?.reason || 'No Source in the list could play',
         ...(press.info.by ? { by: press.info.by } : {}),
+        ...(press.info.profileKey ? { profileKey: press.info.profileKey } : {}),
       });
     },
   };

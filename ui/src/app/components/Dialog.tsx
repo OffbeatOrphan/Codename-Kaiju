@@ -5,7 +5,7 @@ import { Dialog as D } from '@base-ui/react/dialog';
 import { cn } from '@/lib/utils';
 
 export function Dialog({
-  open, onClose, title, description, children, wide, initialFocus,
+  open, onClose, title, description, children, wide, initialFocus, finalFocus,
 }: {
   open: boolean;
   onClose: () => void;
@@ -14,13 +14,17 @@ export function Dialog({
   children: ReactNode;
   wide?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
+  /** Where focus goes when it closes, when that is not simply what had focus as it opened (a form in it that focuses
+   *  its own field at once hides the opener from Base UI). */
+  finalFocus?: RefObject<HTMLElement | null>;
 }) {
   return (
     <D.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <D.Portal>
-        <D.Backdrop className="fixed inset-0 z-40 bg-scrim transition-opacity duration-200 ease-out data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <D.Backdrop data-scrim="" className="fixed inset-0 z-40 bg-scrim transition-opacity duration-200 ease-out data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <D.Popup
           initialFocus={initialFocus}
+          finalFocus={finalFocus}
           className={cn(
             'fixed top-[8vh] left-1/2 z-50 flex max-h-[84vh] w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-md border border-border bg-surface text-text shadow-[var(--pop-shadow)]',
             'transition-opacity duration-200 ease-out data-[ending-style]:opacity-0 data-[starting-style]:opacity-0',

@@ -1,8 +1,8 @@
-// Setup's last step, Try it and install, and the Install page, through a real browser,
+// Setup's last step, Poke the Beast and install, and the Install page, through a real browser,
 // plus the manifest link over HTTP. The real Codename: Kaiju server serves the built UI on a fresh install with
 // nothing connected. Headless Chromium, as a first-time viewer, finds the step locked with its reason in words while the
 // Usenet provider, the TMDB key and an indexer are added one by one (over the same test-then-save calls Connect uses),
-// then sees it open: Try it plays The Super Mario Bros. Movie by itself as a showing with no Player: it searches
+// then sees it open: Poke the Beast plays The Super Mario Bros. Movie by itself as a showing with no Player: it searches
 // the fake indexer, hunts down the list as Pulse Hunt does (the top Source's articles are missing on the fake news
 // server, so its check fails and the second plays), hands the Source to fake AltMount and says what it proved; the
 // Status page shows its showing. Finish setup ends on the Install page with the manifest link. The browser reaches
@@ -76,7 +76,7 @@ try {
   });
   const { base, backend, news } = world;
   // Releases with NZBs: on top one whose articles the fake news server is missing (taken down: its check fails), then
-  // `healthy`, the one Try it plays (from the second check on, the one above it is dead to the list).
+  // `healthy`, the one Poke the Beast plays (from the second check on, the one above it is dead to the list).
   backend.useNews(news);
   const gone = { title: 'The.Super.Mario.Bros.Movie.2023.2160p.UHD.BluRay.REMUX.x265-CKGONE', size: 60 * GB };
   gone.link = backend.addMovie('ckgone', gone.title, Buffer.from('synthetic try-it bytes ckgone'), { dead: true });
@@ -104,11 +104,11 @@ try {
   const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) });
   const lockedWith = async (reason) => {
     await page.goto(lanBase + '/setup/try');
-    await page.locator('main h1').filter({ hasText: 'Try it and install' }).waitFor();
+    await page.locator('main h1').filter({ hasText: 'Poke the Beast and install' }).waitFor();
     const locked = page.getByRole('region', { name: 'Locked' });
     await locked.getByText(reason, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: /Finish setup/ }).count(), 0, 'no way on while locked');
-    assert.equal(indexer.searches.length, 0, 'Try it does not search while locked');
+    assert.equal(indexer.searches.length, 0, 'Poke the Beast does not search while locked');
   };
 
   await check('locked with nothing connected: "Add your Usenet provider first"', async () => {
@@ -116,7 +116,7 @@ try {
     // The Connect rail's steps give the same reason.
     await page.goto(lanBase + '/setup/connect');
     await page.getByText('Locked: Add your Usenet provider first', { exact: true }).waitFor();
-    assert.equal((await post('/api/setup/try', {})).status, 409, 'the server refuses Try it while locked');
+    assert.equal((await post('/api/setup/try', {})).status, 409, 'the server refuses Poke the Beast while locked');
   });
 
   await check('with the provider passed: "Add the TMDB key first"', async () => {
@@ -131,13 +131,13 @@ try {
     await lockedWith('Add an indexer first');
   });
 
-  await check('with an indexer passed the step opens: the top Source fails its check, the second plays, and Try it says played, names it and says one was skipped', async () => {
+  await check('with an indexer passed the step opens: the top Source fails its check, the second plays, and Poke the Beast says played, names it and says one was skipped', async () => {
     const r = await post('/api/indexers/add', { name: 'Release indexer', url: indexer.url, apiKey: 'synthetic-indexer-key' });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     indexer.searches.length = 0; // the add's own test search
     const readsBefore = news.state.reads.length + news.state.stats.length;
     await page.goto(lanBase + '/setup/try');
-    const tryIt = page.getByRole('region', { name: 'Try it' });
+    const tryIt = page.getByRole('region', { name: 'Poke the Beast' });
     await tryIt.getByText('The Super Mario Bros. Movie (2023)').first().waitFor();
     await tryIt.getByRole('status').getByText(/^Codename: Kaiju played The Super Mario Bros\. Movie \(2023\): video in \d+ s, from the 2nd Source; 1 was skipped\.$/).waitFor({ timeout: 30_000 });
     await tryIt.getByText(healthy.title).waitFor();
@@ -153,28 +153,28 @@ try {
     await page.getByRole('button', { name: 'Finish setup' }).waitFor();
   });
 
-  await check('AltMount refuses the first healthy Source and the next plays: Try it says played', async () => {
+  await check('AltMount refuses the first healthy Source and the next plays: Poke the Beast says played', async () => {
     const refused = { title: 'The.Super.Mario.Bros.Movie.2023.2160p.UHD.BluRay.x265-CKREFUSED', size: 30 * GB };
     refused.link = backend.addRejected('ckrefused', refused.title);
     indexer.offer([refused, healthy]);
     try {
-      await page.getByRole('region', { name: 'Try it' }).getByRole('button', { name: 'Try again' }).click();
-      await page.getByRole('region', { name: 'Try it' }).getByRole('status')
+      await page.getByRole('region', { name: 'Poke the Beast' }).getByRole('button', { name: 'Try again' }).click();
+      await page.getByRole('region', { name: 'Poke the Beast' }).getByRole('status')
         .getByText(/^Codename: Kaiju played The Super Mario Bros\. Movie \(2023\): video in \d+ s, from the 2nd Source; 1 was skipped\.$/).waitFor({ timeout: 30_000 });
       assert.ok(backend.submitsFor('ckrefused') >= 1, 'the first healthy Source was handed to AltMount, which refused it');
     } finally { indexer.offer([gone, healthy]); }
   });
 
   // That the words are Pulse Hunt's, the reason a Player's press records for the same list, is try-it.mjs's check: here
-  // the page shows the sentence of Try it's showing.
-  await check('every Source failing fails: the page says so, with the reason of Try it\'s showing on the Status page', async () => {
+  // the page shows the sentence of Poke the Beast's showing.
+  await check('every Source failing fails: the page says so, with the reason of Poke the Beast\'s showing on the Status page', async () => {
     const lost = { title: 'The.Super.Mario.Bros.Movie.2023.1080p.WEB-DL.x264-CKLOST', size: 6 * GB };
     lost.link = backend.addMovie('cklost', lost.title, Buffer.from('synthetic try-it bytes cklost'), { dead: true });
     const balked = { title: 'The.Super.Mario.Bros.Movie.2023.1080p.WEB-DL.x264-CKBALKED', size: 5 * GB };
     balked.link = backend.addRejected('ckbalked', balked.title);
     indexer.offer([lost, balked]);
     try {
-      const tryIt = page.getByRole('region', { name: 'Try it' });
+      const tryIt = page.getByRole('region', { name: 'Poke the Beast' });
       await tryIt.getByRole('button', { name: 'Try again' }).click();
       const said = tryIt.getByRole('status').getByText(/^Found 2 Sources, but Codename: Kaiju could not play The Super Mario Bros\. Movie \(2023\): /);
       await said.waitFor({ timeout: 30_000 });
@@ -185,7 +185,7 @@ try {
     } finally { indexer.offer([gone, healthy]); }
   });
 
-  await check('Try it skips a Source Codename: Kaiju knows is dead, as the list does', async () => {
+  await check('Poke the Beast skips a Source Codename: Kaiju knows is dead, as the list does', async () => {
     // A third Release the list would rank first, whose NZB Codename: Kaiju remembers dead: a mark it saved, read again at its
     // restart. Its articles are all there, so only the dead mark keeps it out.
     const dead = { title: 'The.Super.Mario.Bros.Movie.2023.2160p.UHD.BluRay.REMUX.x265-CKDEAD', size: 70 * GB };
@@ -201,9 +201,9 @@ try {
     const readsBefore = news.state.reads.length + news.state.stats.length;
     const r = await post('/api/setup/try', {});
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.ok(indexer.searches.length > searched, 'Try it searched again');
-    // Neither dead Source is counted: the one remembered dead, nor the one whose check failed in Try it's first
-    // showing (Try it's dead marks are any showing's).
+    assert.ok(indexer.searches.length > searched, 'Poke the Beast searched again');
+    // Neither dead Source is counted: the one remembered dead, nor the one whose check failed in Poke the Beast's first
+    // showing (Poke the Beast's dead marks are any showing's).
     assert.equal(r.json.found, 2, 'the dead Sources are not counted: ' + JSON.stringify(r.json));
     assert.equal(r.json.played?.title, healthy.title, 'the Source the list keeps on top plays, not the dead one: ' + JSON.stringify(r.json));
     assert.equal(r.json.played?.place, 1, JSON.stringify(r.json));
@@ -211,7 +211,7 @@ try {
     assert.ok(!asked.some((id) => id.startsWith('ckdead')), 'the dead Source is never checked: ' + JSON.stringify(asked));
   });
 
-  await check('Try it asks the backup indexer when the others\' sure Sources are all dead or hidden, as the list does', async () => {
+  await check('Poke the Beast asks the backup indexer when the others\' sure Sources are all dead or hidden, as the list does', async () => {
     // The release indexer offers two sure Sources the list keeps neither of: the one Codename: Kaiju remembers dead (the
     // check before this one) and one in a resolution the viewer hides. The backup indexer offers a live sure Source.
     const hidden = { title: 'The.Super.Mario.Bros.Movie.2023.720p.BluRay.x264-CKHID', size: 4 * GB };
@@ -242,7 +242,7 @@ try {
 
   await check('the manifest link uses the address the viewer reached, never localhost', async () => {
     const lan = await getWithHost(base, '/api/install/link', '192.168.1.20:1337', token);
-    assert.deepEqual(lan.json, { url: `http://192.168.1.20:1337/stremio/${manifestKey}/manifest.json`, address: 'http://192.168.1.20:1337', from: 'browser' });
+    assert.deepEqual(lan.json, { url: `http://192.168.1.20:1337/stremio/${manifestKey}/manifest.json`, profiles: [{ name: 'King of the Kaiju', default: true, url: `http://192.168.1.20:1337/stremio/${manifestKey}/manifest.json` }], address: 'http://192.168.1.20:1337', from: 'browser' });
     // Opened at localhost on a machine with no network address (this sandbox: loopback only): no link, the reason.
     for (const host of [`127.0.0.1:${port}`, `localhost:${port}`]) {
       const local = await getWithHost(base, '/api/install/link', host, token);
@@ -268,14 +268,14 @@ try {
     await page.waitForURL(lanBase + '/status');
   });
 
-  await check('the Status page shows Try it\'s showing, marked as Try it\'s', async () => {
+  await check('the Status page shows Poke the Beast\'s showing, marked as Poke the Beast\'s', async () => {
     const recent = page.getByRole('region', { name: 'Recent plays' });
     const row = recent.getByRole('listitem').filter({ hasText: 'The Super Mario Bros. Movie (2023)' }).filter({ hasText: 'Played in' }).first();
     await row.waitFor({ timeout: 30_000 });
-    await row.getByText('· Try it').waitFor();
+    await row.getByText('· Poke the Beast').waitFor();
     await row.getByText(`${healthy.title} from `, { exact: false }).waitFor(); // the newest: the backup indexer's
     const { plays } = (await api('/api/status')).json;
-    assert.ok(plays.every((p) => p.by === 'try-it'), 'every showing so far is Try it\'s: ' + JSON.stringify(plays));
+    assert.ok(plays.every((p) => p.by === 'try-it'), 'every showing so far is Poke the Beast\'s: ' + JSON.stringify(plays));
   });
 
   await check('the search box finds the manifest link and lands on it', async () => {
@@ -289,14 +289,14 @@ try {
     await page.waitForFunction(() => document.activeElement?.closest('[data-search-target="manifest-link"]'));
   });
 
-  await check('axe is clean and nothing overflows on Try it and Install, light and dark, 1440 and 390', async () => {
+  await check('axe is clean and nothing overflows on Poke the Beast and Install, light and dark, 1440 and 390', async () => {
     for (const colorScheme of ['light', 'dark']) {
       for (const width of [1440, 390]) {
         const { ctx, page: p } = await open(width, colorScheme);
         for (const path of ['/setup/try', '/install']) {
           await p.goto(lanBase + path);
           await p.locator('main h1').waitFor();
-          if (path === '/setup/try') await p.getByRole('region', { name: 'Try it' }).getByRole('status').getByText(/^Codename: Kaiju played/).waitFor({ timeout: 30_000 });
+          if (path === '/setup/try') await p.getByRole('region', { name: 'Poke the Beast' }).getByRole('status').getByText(/^Codename: Kaiju played/).waitFor({ timeout: 30_000 });
           else await p.getByRole('textbox', { name: 'Manifest link' }).waitFor();
           const axe = await new AxeBuilder({ page: p }).analyze();
           assert.deepEqual(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`), [], `${path} ${colorScheme} ${width}`);
@@ -307,14 +307,14 @@ try {
       }
     }
   });
-  await check('opened at localhost with no address to tell, Install asks for this machine\'s address: prefilled from the browser, a local or silent address refused in words, one Codename: Kaiju answers at saved as the base URL, and the link shows', async () => {
+  await check('opened at localhost with no address to tell, Install asks for this computer\'s address: prefilled from the browser, a local or silent address refused in words, one Codename: Kaiju answers at saved as the base URL, and the link shows', async () => {
     const { ctx, page: p } = await open();
     await p.goto(`http://localhost:${port}/install`);
-    const box = p.getByLabel("This machine's address", { exact: true });
+    const box = p.getByLabel("This computer's address", { exact: true });
     assert.equal(await box.inputValue(), `http://localhost:${port}`, 'prefilled from what the browser shows');
     const save = p.getByRole('button', { name: 'Test and save' });
     await save.click();
-    await p.getByText('That address only works on this machine.', { exact: false }).waitFor();
+    await p.getByText('That address only works on this computer.', { exact: false }).waitFor();
     await box.fill('192.168.1.21:1337');
     await save.click();
     await p.getByText("Not saved: Codename: Kaiju didn't answer at http://192.168.1.21:1337.", { exact: false }).waitFor();
@@ -343,7 +343,7 @@ try {
     assert.equal(u.manifestKey, manifestKey);
     for (const host of ['192.168.1.20:1337', `127.0.0.1:${new URL(baseUrlWorld.base).port}`]) {
       const r = await getWithHost(baseUrlWorld.base, '/api/install/link', host, u.token);
-      assert.deepEqual(r.json, { url: `https://codename-kaiju.example.org/stremio/${u.manifestKey}/manifest.json`, address: 'https://codename-kaiju.example.org', from: 'base-url' });
+      assert.deepEqual(r.json, { url: `https://codename-kaiju.example.org/stremio/${u.manifestKey}/manifest.json`, profiles: [{ name: 'King of the Kaiju', default: true, url: `https://codename-kaiju.example.org/stremio/${u.manifestKey}/manifest.json` }], address: 'https://codename-kaiju.example.org', from: 'base-url' });
     }
   });
 

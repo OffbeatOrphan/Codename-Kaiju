@@ -133,7 +133,7 @@ const scenarios = [
       const remembered = episodeSource(w, FOURTH, 12, 'CKSM12F', 2, { sound: 'AAC2.0.' });
       w.indexer.offer(FRIEREN, [main]);
       w.indexer.offerByName(`${FOURTH} S01E12`, [remembered]);
-      // With no Head start the hunt begins at the press, with every search in; one begun on the list's first Source goes
+      // With no Ambush the hunt begins at the press, with every search in; one begun on the list's first Source goes
       // on with it, whatever comes after.
       const play = w.configData.play;
       w.configData.play = { ...play, whenToResolve: 'on-tile-selection' };
@@ -212,7 +212,7 @@ const scenarios = [
     // one of the title's names. Money Heist's alias query for episode 5 also brings back episode 3 (the bigger, listed
     // first): a maybe, which the Walk does not try before episode 5's Source, so nothing fails and the memory stays.
     // (No TMDB key, as above.)
-    name: 'what the remembered way finds is never sure when its name says another episode, and the Walk does not try it first',
+    name: 'what the remembered way finds is never sure when its name says another episode, and the Walk does not poke the beast first',
     run: async w => withKeys(w, async () => {
       const wrong = heistSource(w, 3, 'CKSMH5W', 5), right = heistSource(w, 5, 'CKSMH5', 2);
       w.indexer.offer(HEIST, []);
@@ -289,6 +289,33 @@ const scenarios = [
       try { noKeys = await listAndPlay(w, 3, show, 2); } finally { w.configData.searchConfig = saved; }
       assert.deepEqual(noKeys.ways['memory:main:absolute'], [[counted.title, 'maybe', null]], `a counted number is no proof: ${JSON.stringify(noKeys.ways)}`);
       return { played, seen, noKeys };
+    }),
+  },
+  {
+    // A show remembered by its main name counted straight through, whose next episode no source names in time: it plays
+    // by the name held, and its play leaves that name in Search memory, never the title's empty one.
+    name: 'a play of a title no source named in time keeps the name Search memory holds',
+    run: async w => withKeys(w, async () => {
+      const show = 'tt0387301', name = 'Codename Kaiju Memory Quay';
+      const episodes = [1, 2, 3].map(episode => ({ season: 1, episode }));
+      w.cinemeta.addShow(show, { name, year: '2026', episodes });
+      w.tvdb.addShow(show, name, episodes.map((e, i) => ({ ...e, aired: `2026-04-${pad(i + 1)}` })));
+      // As after a play of its first episode, found by "Codename Kaiju Memory Quay E01".
+      (await w.load('play/searchMemory')).playedFrom({ show, type: 'series', flow: { name } }, { title: name, foundBy: ['name:main:absolute'] });
+      const title = 'Codename.Kaiju.Memory.Quay.E02.1080p.WEB.H264-CKMQ2', media = mediaFor('CKMQ2');
+      w.indexer.offerByName(`${name} E02`, [{ title, link: w.backend.addSeries('CKMQ2', title, [{ season: 1, episode: 2, media }]), size: 2 * GB }]);
+      const sources = [w.cinemeta.source, w.tmdb.source, w.tvdb.source];
+      for (const s of sources) s.hold(4000);
+      let held;
+      try { held = await listAndPlay(w, 2, show); } finally { for (const s of sources) s.hold(0); }
+      assert.deepEqual(held.queries, [`${name} E02`], 'asked by the name held alone');
+      assertBytes(held.answer.body, media, 'the episode plays');
+      await Promise.all(sources.map(s => s.answered()));
+      await new Promise(r => setTimeout(r, 500)); // TVDB's requests after its held ones
+      const next = await listOnly(w, 3, show);
+      assert.ok(next.queries.includes(`${name} E03`), `the next episode is asked by it: ${JSON.stringify(next.queries)}`);
+      assert.deepEqual(next.queries.filter(q => !q.startsWith(name)), [], 'and by no empty name');
+      return { held, next };
     }),
   },
   {

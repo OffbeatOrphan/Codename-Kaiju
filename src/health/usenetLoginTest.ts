@@ -58,7 +58,7 @@ const NEEDS_A_LOGIN = 'This server needs a login: enter the username and passwor
 async function testThroughDistributor(s: UsenetLogin): Promise<LoginResult> {
   const { ok, code, message } = await distributor.loginTest({ id: '', name: s.host, enabled: true, type: 'pool', ...s });
   if (ok) return { ok, message: 'Connected' };
-  if (code === undefined) return { ok, message: `Codename: Kaiju couldn't test the login: ${message}.` };
+  if (code === undefined) return { ok, message: `Codename: Kaiju couldn't test the login: ${message.replace(/\bDistributor\b/g, 'Yamata Reactor')}.` };
   if (code === 0) return { ok, message: `Couldn't log in to the server (${message}). Check the server address, port and TLS.` };
   if (code === 480) return { ok, rejected: true, message: NEEDS_A_LOGIN };
   if ((code === 481 || code === 482) && !OUT_OF_CONNECTIONS.test(message)) {

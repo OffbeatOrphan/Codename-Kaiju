@@ -1360,7 +1360,7 @@ func TestRule10AllNNTPCommands(t *testing.T) {
 // --- Plain kaiju door (Guards: false) ---
 
 func TestKaijuDoorPlainPassThrough(t *testing.T) {
-	// Even if Copies has Verified, Refused, Held, and Missing, kaiju door answers nothing from memory.
+	// Whatever Copies knows, the kaiju door answers nothing from memory but a first piece, which none of these is.
 	reg := copies.NewRegistry()
 	reg.Register(copies.Copy{ID: "c1", Pieces: []string{"p1@example.test", "p2@example.test"}})
 	reg.Set("c1", func(s *copies.State) { s.Verified = true; s.Refused = true; s.Playing = true })

@@ -73,7 +73,7 @@ try {
     await ctx.addInitScript((t) => localStorage.setItem('auth_token', t), user.token);
     const page = await ctx.newPage();
     await page.goto(base + '/results');
-    await page.getByRole('radiogroup', { name: 'Entry style' }).waitFor();
+    await page.getByRole('radiogroup', { name: 'How the list looks' }).waitFor();
     return { ctx, page };
   };
   const style = (page, name) => page.getByRole('radio', { name: new RegExp(`^${name}`) });
@@ -97,7 +97,7 @@ try {
     assert.deepEqual(await entry(), { name: '4K', title: 'BluRay REMUX · HDR10+ · Atmos (TrueHD)\n5 GB · GALAXY' });
 
     await page.reload();
-    await page.getByRole('radiogroup', { name: 'Entry style' }).waitFor();
+    await page.getByRole('radiogroup', { name: 'How the list looks' }).waitFor();
     assert.equal(await style(page, 'Compact').isChecked(), true, 'a reload shows the saved style');
     await ctx.close();
   });
@@ -167,8 +167,8 @@ try {
     await page.goto(base + '/status');
     await page.getByRole('combobox', { name: /Search pages, indexers/ }).click();
     await page.keyboard.type('entry style');
-    await page.getByRole('option', { name: /Entry style/ }).waitFor();
-    while (!(await page.getByRole('option', { name: /Entry style/, selected: true }).count())) await page.keyboard.press('ArrowDown');
+    await page.getByRole('option', { name: /How the list looks/ }).waitFor();
+    while (!(await page.getByRole('option', { name: /How the list looks/, selected: true }).count())) await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.activeElement?.matches('input[type=radio]') && location.pathname === '/results');
     await ctx.close();
@@ -184,8 +184,8 @@ try {
       await page.keyboard.press('/');
       assert.equal(await page.getByRole('combobox', { name: /Search pages, indexers/ }).evaluate((e) => e === document.activeElement), true, '/ from a checkbox');
       await page.keyboard.type('entry style');
-      await page.getByRole('option', { name: /Entry style/ }).waitFor();
-      while (!(await page.getByRole('option', { name: /Entry style/, selected: true }).count())) await page.keyboard.press('ArrowDown');
+      await page.getByRole('option', { name: /How the list looks/ }).waitFor();
+      while (!(await page.getByRole('option', { name: /How the list looks/, selected: true }).count())) await page.keyboard.press('ArrowDown');
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.activeElement?.matches('input[type=radio]'));
       assert.match(await page.evaluate(() => document.activeElement.closest('label').textContent), /^Compact/, 'the picked style, not the first');

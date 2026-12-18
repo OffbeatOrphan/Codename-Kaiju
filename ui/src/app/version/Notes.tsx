@@ -48,7 +48,7 @@ function pieces(notes: string): Piece[] {
 
 function Notes({ text }: { text: string }) {
   const shown = pieces(text);
-  if (shown.length === 0) return <p className="m-0">This Version came without notes.</p>;
+  if (shown.length === 0) return <p className="m-0">This version came without notes.</p>;
   return (
     // Takes focus, so the keyboard scrolls long notes.
     <div role="group" aria-label="Notes" tabIndex={0} className="flex flex-col gap-2 [overflow-wrap:anywhere]">

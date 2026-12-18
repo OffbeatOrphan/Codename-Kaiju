@@ -13,6 +13,7 @@ import { config as globalConfig } from '../config/index.js';
 import { clearRegenerationGroups } from './regeneration.js';
 import { clearDeliveryLog, isPlayEntryActive } from './utils.js';
 import { remember, recall, keyOf, isRemembered, expireRemembered, forgetEntry, memoryStats, type RememberedSource } from './sourceMemory.js';
+import { named } from '../utils/appLog.js';
 
 export {
   saveCacheToDisk, evictReadyByVideoPath, recalculateTTLExpirations, clearTimeoutEntries, clearReadyCache, forgetDeadSources,
@@ -68,7 +69,7 @@ let prepareFn: PrepareFn | null = null;
 /** The console line that says a Source goes to the Backend now, the same for every prepare (a clicked list entry,
  *  The Play entry). For people reading the log; a play is read from the `played` and `play_failed` step lines. */
 export function logPrepareStart(logPrefix: string, title: string): void {
-  console.log(`${logPrefix}\u{1F195} Starting new stream preparation: ${title}`);
+  console.log(`${logPrefix}\u{1F195} Starting new stream preparation: ${named(title)}`);
 }
 
 export function setPrepareFn(fn: PrepareFn): void {
@@ -109,7 +110,7 @@ export async function getOrCreateStream(
   // The ready Source is not recalled here: `prepareStream` reuses it only after its first-byte probe passes.
   const { dead } = recall(source, play);
   if (dead) {
-    if (verbose) console.log(`${logPrefix}❌ Source memory (dead): ${title} - ${dead.message}`);
+    if (verbose) console.log(`${logPrefix}❌ Source memory (dead): ${named(title)} - ${dead.message}`);
     throw dead;
   }
 
@@ -117,10 +118,10 @@ export async function getOrCreateStream(
   const pending = pendingCache.get(cacheKey);
   if (pending) {
     if (pending.expiresAt <= Date.now()) {
-      if (verbose) console.log(`${logPrefix}⏳ Prepare under way expired, starting again: ${title}`);
+      if (verbose) console.log(`${logPrefix}⏳ Prepare under way expired, starting again: ${named(title)}`);
       pendingCache.delete(cacheKey);
     } else {
-      if (verbose) console.log(`${logPrefix}⏳ Prepare under way, joined: ${title}`);
+      if (verbose) console.log(`${logPrefix}⏳ Prepare under way, joined: ${named(title)}`);
       return pending.promise;
     }
   }

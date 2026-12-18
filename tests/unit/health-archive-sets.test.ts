@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { configData } from '../../src/config/index.ts';
 import { checkSource } from '../../src/play/playTimeCheck.ts';
 import { buildEpisodePattern } from '../../src/play/utils.ts';
-import { archiveFixture, nzbWithNews, type F } from './health-nzb.ts';
+import { archiveFixture, nzbWithNews, upToR97, type F } from './health-nzb.ts';
 import { IVY_PARTS } from '../integration/parity/archive-releases.mjs';
 
 const savedHealthChecks = configData.healthChecks;
@@ -63,8 +63,12 @@ test("iVy's set with a random name per part is blocked for S01E04", async () => 
   await blocked(ivy(i => RANDOM[i]), 1, 4, NOT_E04);
 });
 
-test("iVy's set named .rar, .r98, .r99, then .s00 on, is one set: blocked for S01E04", async () => {
-  await blocked(ivy(i => `ivy.${['rar', 'r98', 'r99', 's00', 's01', 's02'][i]}`), 1, 4, NOT_E04);
+test("iVy's set named .rar, .r00 to .r99, then .s00 on, is one set: blocked for S01E04", async () => {
+  await blocked([...ivy(i => `ivy.${['rar', 'r98', 'r99', 's00', 's01', 's02'][i]}`), ...upToR97('ivy')], 1, 4, NOT_E04);
+});
+
+test("iVy's set named old style with a stem ending in part1 is one set: blocked for S01E04", async () => {
+  await blocked(ivy(i => `ivy.part1.${i ? `r0${i - 1}` : 'rar'}`), 1, 4, NOT_E04);
 });
 
 test('a season pack of one random-named archive per episode passes for S01E04: one archive is not the release', async () => {

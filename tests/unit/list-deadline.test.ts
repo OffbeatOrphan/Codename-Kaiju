@@ -65,7 +65,7 @@ test('an indexer\'s search by ID finds a sure Source while its search by name is
   assert.deepEqual(await Promise.all(answer.looks!), LATE_LOOKS_MS.map(() => undefined), 'every search was in by the first look: nothing to look at');
 });
 
-test('a search still out after the list: the Head start\'s looks hold what had come by then', async () => {
+test('a search still out after the list: the Ambush\'s looks hold what had come by then', async () => {
   const GB = 1_000_000_000;
   const ctx: SearchContext = { type: 'movie', imdbId: 'tt0133093', title: 'The Matrix', year: '1999', isAnime: false };
   const BY_ID = 'The.Matrix.1999.1080p.BluRay.x264-AAA', BY_NAME = 'The.Matrix.1999.2160p.BluRay.x265-BBB';

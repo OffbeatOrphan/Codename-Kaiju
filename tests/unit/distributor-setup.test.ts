@@ -18,7 +18,7 @@ import { enabledHealthCheckProviders } from '../../src/play/playTimeCheck.ts';
 import { videoSending } from '../../src/play/playingFile.ts';
 import { testUsenetLogin } from '../../src/health/usenetLoginTest.ts';
 import { cacheNzbContent } from '../../src/health/nzbContentCache.ts';
-import { createHealthCheckRoutes } from '../../src/routes/healthCheck.ts';
+import { createUsenetProviderRoutes } from '../../src/routes/usenetProvider.ts';
 import { getConnections } from '../../src/status/connections.ts';
 import type { UsenetProvider } from '../../src/types.ts';
 import { createAltmountSetupFake } from '../integration/parity/fake-altmount-setup.mjs';
@@ -359,22 +359,28 @@ test('Codename: Kaiju\'s own checks ask the Distributor\'s door once, whatever b
   assert.deepEqual(enabledHealthCheckProviders(), [], 'the Distributor does not serve a backup');
 });
 
-test('a login test goes through the Distributor while it is in use, saved or not, from the form and from the old route', async t => {
+test('a login test goes through the Distributor while it is in use, saved or not, and so does the Usenet page\'s save', async t => {
   const realNntp = await startFakeNntp();
   const login = { host: '127.0.0.1', port: realNntp.port, useTLS: false, username: 'new-user', password: 'new-password' };
   resetConfigData({ healthChecks: { providers: [], verifyTlsCertificates: true } });
   const app = express();
   app.use(express.json());
-  app.use(createHealthCheckRoutes({} as any));
+  app.use(createUsenetProviderRoutes({
+    getProviders: () => [], addProvider: p => ({ ...p, id: 'added' }), updateProvider: () => { throw new Error('unused'); },
+    testLogin: testUsenetLogin, onProviderSaved: async () => '',
+    getVerifyTlsCertificates: () => true, setVerifyTlsCertificates: () => { throw new Error('unused'); },
+    altmount: () => { throw new Error('unused'); },
+  }));
   const base = await listenHttp(app);
   const route = async (body: unknown) => {
-    const r = await fetch(`${base}/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    return [r.status, await r.json()];
+    const r = await fetch(`${base}/provider`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const { ok, message } = await r.json() as { ok: boolean; message: string };
+    return [r.status, ok, message];
   };
 
   const inUse = t.mock.method(distributor, 'inUse', () => false);
   assert.equal((await testUsenetLogin(login)).ok, true);
-  await captureLogs(async () => { assert.equal((await route(login))[0], 200); });
+  assert.equal((await route({ ...login, connections: 20 }))[0], 200);
   assert.equal(realNntp.connections, 2);
 
   inUse.mock.mockImplementation(() => true);
@@ -383,7 +389,8 @@ test('a login test goes through the Distributor while it is in use, saved or not
   assert.deepEqual(await testUsenetLogin({ ...login, verifyTlsCertificates: false }), { ok: true, message: 'Connected' });
   const [sent] = asked.mock.calls[0].arguments as any[];
   assert.deepEqual([sent.host, sent.port, sent.useTLS, sent.username, sent.password, sent.verifyTlsCertificates], ['127.0.0.1', realNntp.port, false, 'new-user', 'new-password', false]);
-  assert.deepEqual(await route(login), [200, { success: true, message: 'Connected' }]);
+  assert.deepEqual(await route({ ...login, connections: 20 }), [200, true, 'Connected, 20 connections allowed']);
+  assert.equal(asked.mock.callCount(), 2);
 
   // `rejected`: the start-up check does not send it again (`unclear`: once more).
   const told = async (code: number | undefined, message: string) => {
@@ -400,9 +407,9 @@ test('a login test goes through the Distributor while it is in use, saved or not
   assert.deepEqual(await told(0, 'connection refused'), [false, false]);
   assert.deepEqual(await told(undefined, 'the Distributor is not running'), [false, false]);
   answer = { ok: false, message: 'authentication rejected', code: 481 };
-  assert.equal((await route(login))[0], 502);
+  assert.deepEqual(await route({ ...login, connections: 20 }), [422, false, 'Login failed: the server rejected the username or password. Check both.']);
   answer = { ok: false, message: 'connection refused', code: 0 };
-  assert.equal((await route(login))[0], 500);
+  assert.deepEqual(await route({ ...login, connections: 20 }), [422, false, 'Couldn\'t log in to the server (connection refused). Check the server address, port and TLS.']);
   assert.equal(realNntp.connections, 2, 'nothing went straight to the provider');
 });
 

@@ -1,8 +1,8 @@
-// Setup's Try it is a showing with no Player, as a press of Pulse Hunt would be: in the play-time world
-// (parity/play-time-world.mjs), through setup's own route (`POST /api/setup/try`, mounted as server.ts mounts it), Try it
+// Setup's Poke the Beast is a showing with no Player, as a press of Pulse Hunt would be: in the play-time world
+// (parity/play-time-world.mjs), through setup's own route (`POST /api/setup/try`, mounted as server.ts mounts it), Poke the Beast
 // searches The Super Mario Bros. Movie (2023) on the fake indexer, hunts down the list the Player would get as a press of
 // Pulse Hunt does, hands the first healthy Source to fake AltMount and waits for its video. Each scenario offers its own
-// Sources for the title and asserts on Try it's answer, what reached fake AltMount and the Status page.
+// Sources for the title and asserts on Poke the Beast's answer, what reached fake AltMount and the Status page.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,13 +16,13 @@ const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-TRY-IT-001', backend: 'altmount', boundaries: [...PLAY_TIME_BOUNDARIES, 'Setup\'s Try it route, mounted as server.ts mounts it'] };
+const report = { id: 'INT-TRY-IT-001', backend: 'altmount', boundaries: [...PLAY_TIME_BOUNDARIES, 'Setup\'s Poke the Beast route, mounted as server.ts mounts it'] };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 
 const scenarios = [
   {
-    id: 'the top Source fails its check and the second plays: Try it says played, names the second Source and says one was skipped',
+    id: 'the top Source fails its check and the second plays: Poke the Beast says played, names the second Source and says one was skipped',
     async run(w) {
       const [top, second] = offerMario(w, [{ kind: 'dead' }, { kind: 'healthy' }]);
       const r = await w.tryIt();
@@ -38,7 +38,7 @@ const scenarios = [
     },
   },
   {
-    id: 'two uploads of one release name, the first dead and the second played: Try it names the 2nd Source, the one that played',
+    id: 'two uploads of one release name, the first dead and the second played: Poke the Beast names the 2nd Source, the one that played',
     async run(w) {
       const title = 'The.Super.Mario.Bros.Movie.2023.2160p.WEB-DL.H265-TWICE';
       const [dead, second] = offerMario(w, [{ kind: 'dead', title }, { kind: 'healthy', title }]);
@@ -52,7 +52,7 @@ const scenarios = [
     },
   },
   {
-    id: 'AltMount refuses the first healthy Source and the next plays: Try it says played',
+    id: 'AltMount refuses the first healthy Source and the next plays: Poke the Beast says played',
     async run(w) {
       const [refused, next] = offerMario(w, [{ kind: 'rejected' }, { kind: 'healthy' }]);
       const r = await w.tryIt();
@@ -74,9 +74,9 @@ const scenarios = [
       assert.equal(r.json.played, undefined, JSON.stringify(r.json));
       assert.equal(w.backend.submitsFor(dead.tag), 0, 'the Source that failed its check was never handed to AltMount');
       assert.ok(w.backend.submitsFor(refused.tag) >= 1, 'the healthy one was handed to AltMount, which refused it');
-      // A Player presses Pulse Hunt on the same title, its list the same Sources (new uploads of each: Try it's dead
+      // A Player presses Pulse Hunt on the same title, its list the same Sources (new uploads of each: Poke the Beast's dead
       // marks would keep the first ones out): it gets the failure video, and the reason its showing records is the one
-      // Try it gave.
+      // Poke the Beast gave.
       offerMario(w, [{ kind: 'dead' }, { kind: 'rejected' }]);
       const streams = await w.list('movie', MARIO.imdbId);
       const res = await fetch(streams[0].url, { signal: AbortSignal.timeout(60_000) });
@@ -90,14 +90,14 @@ const scenarios = [
     },
   },
   {
-    id: 'the Status page shows Try it\'s showing, its step lines are a showing\'s marked as Try it\'s, and its marks are kept: a Player\'s showing of the title afterwards starts at once',
+    id: 'the Status page shows Poke the Beast\'s showing, its step lines are a showing\'s marked as Poke the Beast\'s, and its marks are kept: a Player\'s showing of the title afterwards starts at once',
     async run(w) {
       const [dead, healthy] = offerMario(w, [{ kind: 'dead' }, { kind: 'healthy' }]);
       const lines = [];
       (await w.load('utils/stepTiming')).onStepLine(rec => lines.push(rec));
       const r = await w.tryIt();
       assert.equal(r.json.ok, true, JSON.stringify(r.json));
-      // The Status page's showing: Try it's, played, from the healthy Source, title to video in seconds.
+      // The Status page's showing: Poke the Beast's, played, from the healthy Source, title to video in seconds.
       const showing = (await w.load('status/plays')).recentPlays()[0];
       assert.equal(showing.title, 'The Super Mario Bros. Movie (2023)', JSON.stringify(showing));
       assert.equal(showing.result, 'played', JSON.stringify(showing));
@@ -105,33 +105,33 @@ const scenarios = [
       assert.equal(showing.indexer, 'Parity', JSON.stringify(showing));
       assert.equal(showing.by, 'try-it', JSON.stringify(showing));
       assert.equal(typeof showing.seconds, 'number', JSON.stringify(showing));
-      // A showing's step lines (the Health checks, the video's first byte, played), each marked as Try it's.
+      // A showing's step lines (the Health checks, the video's first byte, played), each marked as Poke the Beast's.
       const of = (step, title) => lines.filter(l => l.step === step && l.title === title);
       assert.ok(of('play_check', dead.title).some(l => l.ok === false && l.by === 'try-it'), JSON.stringify(lines.filter(l => l.step === 'play_check')));
       assert.ok(of('played', healthy.title).some(l => l.by === 'try-it'), JSON.stringify(lines.filter(l => l.step === 'played')));
       assert.ok(lines.filter(l => ['play_check', 'nzb_fetch', 'first_byte', 'played'].includes(l.step)).every(l => l.by === 'try-it'),
-        'every showing line of Try it is marked: ' + JSON.stringify(lines));
+        'every showing line of Poke the Beast is marked: ' + JSON.stringify(lines));
       // Its marks are any showing's: the Source that failed its check is dead to a Player's list, and the one it played
       // is ready, so the Player's showing of it starts at once (nothing handed to AltMount again).
       const saved = w.configData.play;
-      w.configData.play = { ...saved, whenToResolve: 'on-tile-selection' }; // no Head start: the click alone plays
+      w.configData.play = { ...saved, whenToResolve: 'on-tile-selection' }; // no Ambush: the click alone plays
       try {
         const streams = await w.list('movie', MARIO.imdbId);
         const titles = streams.map(entryTitleOf).filter(Boolean);
         assert.ok(!titles.includes(dead.title), 'the dead Source is not listed: ' + JSON.stringify(titles));
         const entry = streams.find(s => entryTitleOf(s) === healthy.title);
-        assert.ok(entry, 'the Source Try it played is listed');
+        assert.ok(entry, 'the Source Poke the Beast played is listed');
         const submits = w.backend.submitsFor(healthy.tag);
         const res = await fetch(entry.url, { signal: AbortSignal.timeout(30_000) });
         assert.equal(res.status, 200);
-        assertBytes(Buffer.from(await res.arrayBuffer()), healthy.media, 'the Player gets the video Try it played');
+        assertBytes(Buffer.from(await res.arrayBuffer()), healthy.media, 'the Player gets the video Poke the Beast played');
         assert.equal(w.backend.submitsFor(healthy.tag), submits, 'ready: not handed to AltMount again');
-        assert.ok(lines.some(l => l.step === 'played' && l.title === healthy.title && l.by === undefined), 'the Player\'s showing is not marked as Try it\'s');
+        assert.ok(lines.some(l => l.step === 'played' && l.title === healthy.title && l.by === undefined), 'the Player\'s showing is not marked as Poke the Beast\'s');
       } finally { w.configData.play = saved; }
     },
   },
   {
-    id: 'the backups were not needed and the sure Source fails its check: Try it asks them, as Pulse Hunt does, and plays their Source',
+    id: 'the backups were not needed and the sure Source fails its check: Poke the Beast asks them, as Pulse Hunt does, and plays their Source',
     async run(w) {
       const [failing] = offerMario(w, [{ kind: 'dead' }]);
       const [backups] = offerMario({ backend: w.backend, indexer: w.second }, [{ kind: 'healthy' }]);
@@ -153,7 +153,7 @@ const scenarios = [
     },
   },
   {
-    id: 'a maybe above the Source it played: Try it names its place in the Player\'s list (the 2nd) and skipped none',
+    id: 'a maybe above the Source it played: Poke the Beast names its place in the Player\'s list (the 2nd) and skipped none',
     async run(w) {
       const [maybe, sure] = offerMario(w, [{ kind: 'healthy', maybe: true }, { kind: 'healthy' }]);
       const r = await w.tryIt();
@@ -165,7 +165,7 @@ const scenarios = [
     },
   },
   {
-    id: 'a Health check opt-out above the Source it played: Try it names its place in the Player\'s list (the 2nd)',
+    id: 'a Health check opt-out above the Source it played: Poke the Beast names its place in the Player\'s list (the 2nd)',
     async run(w) {
       const [optedOut] = offerMario({ backend: w.backend, indexer: w.second }, [{ kind: 'healthy' }], { top: 41 });
       const [played] = offerMario(w, [{ kind: 'healthy' }]);
@@ -207,7 +207,7 @@ const scenarios = [
     },
   },
   {
-    id: 'a hunt that ends in an error, not with nothing to play (stopped under way): Try it says the error, not Pulse Hunt\'s words',
+    id: 'a hunt that ends in an error, not with nothing to play (stopped under way): Poke the Beast says the error, not Pulse Hunt\'s words',
     async run(w) {
       const [slow] = offerMario(w, [{ kind: 'healthy' }]);
       w.backend.slowImports(slow.tag, 10_000);
@@ -220,12 +220,12 @@ const scenarios = [
         const r = await answer;
         assert.equal(r.status, 200, JSON.stringify(r.json));
         assert.equal(r.json.ok, false, JSON.stringify(r.json));
-        assert.equal(r.json.message, 'Try it ended with an error: Play entry cancelled. Try again.');
+        assert.equal(r.json.message, 'Poke the Beast ended with an error: Play entry cancelled. Try again.');
       } finally { w.backend.slowImports(slow.tag, 0); }
     },
   },
   {
-    id: 'a Player asked the title\'s list just before: Try it\'s time is its own, press to video, never the Player\'s list\'s',
+    id: 'a Player asked the title\'s list just before: Poke the Beast\'s time is its own, press to video, never the Player\'s list\'s',
     async run(w) {
       offerMario(w, [{ kind: 'healthy' }]);
       const saved = w.configData.play;
@@ -241,15 +241,15 @@ const scenarios = [
       clearSearchCache();
       const r = await w.tryIt();
       assert.equal(r.json.ok, true, JSON.stringify(r.json));
-      assert.ok(r.json.seconds < 2, 'Try it\'s own time: ' + JSON.stringify(r.json));
+      assert.ok(r.json.seconds < 2, 'Poke the Beast\'s own time: ' + JSON.stringify(r.json));
       assert.match(r.json.message, /: video in [01] s, /, r.json.message);
       const showing = (await w.load('status/plays')).recentPlays()[0];
       assert.equal(showing.by, 'try-it', JSON.stringify(showing));
-      assert.equal(showing.seconds, r.json.seconds, 'the Status page gives Try it\'s showing the same time: ' + JSON.stringify(showing));
+      assert.equal(showing.seconds, r.json.seconds, 'the Status page gives Poke the Beast\'s showing the same time: ' + JSON.stringify(showing));
     },
   },
   {
-    id: 'a maybe plays: Try it\'s played line is a Player\'s, from the same maker, naming the Source\'s flow',
+    id: 'a maybe plays: Poke the Beast\'s played line is a Player\'s, from the same maker, naming the Source\'s flow',
     async run(w) {
       const [maybe] = offerMario(w, [{ kind: 'healthy', maybe: true }]);
       const lines = [];

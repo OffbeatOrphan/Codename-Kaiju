@@ -1,8 +1,8 @@
 /**
- * Setup's Try it: a showing with no Player, as a press of Pulse Hunt would be. Codename: Kaiju
+ * Setup's Poke the Beast: a showing with no Player, as a press of Pulse Hunt would be. Codename: Kaiju
  * searches a well-known title by itself, as a Player's list would (the list's own rule), and hunts down that list
  * with Pulse Hunt's own hunt (`playEntryFromCandidates`, the same code, not a copy): a few Sources at a time, sure first,
- * the same 30 grabs and refusing-indexer skip; the first healthy Source is handed to AltMount and Try it waits for its
+ * the same 30 grabs and refusing-indexer skip; the first healthy Source is handed to AltMount and Poke the Beast waits for its
  * video's first bytes, hunting on when AltMount refuses one. Its dead and ready marks are kept as any showing's, the
  * Status page shows it and Search memory learns from it; its step lines are a showing's, marked `by: "try-it"`.
  *
@@ -20,22 +20,22 @@ import { pressOf } from '../status/plays.js';
 import { showingPlayed } from '../play/streamHandler.js';
 import { withStepMark, type ShowingBy } from '../utils/stepTiming.js';
 
-/** The title Try it shows: a family film with long lists on every general indexer. */
+/** The title Poke the Beast shows: a family film with long lists on every general indexer. */
 export const TRY_TITLE = { type: 'movie' as const, imdbId: 'tt6718170', name: 'The Super Mario Bros. Movie', year: '2023' };
-/** The title as Try it says it before the search names it: "The Super Mario Bros. Movie (2023)". */
+/** The title as Poke the Beast says it before the search names it: "The Super Mario Bros. Movie (2023)". */
 const TRY_TITLE_SHOWN = `${TRY_TITLE.name} (${TRY_TITLE.year})`;
 
-/** Try it's mark (ShowingBy): on its step lines and its Status page entry, and whose list its showing is in its session
- *  key, Try it's own, never a Player's manifest. */
+/** Poke the Beast's mark (ShowingBy): on its step lines and its Status page entry, and whose list its showing is in its session
+ *  key, Poke the Beast's own, never a Player's manifest. */
 const TRY_IT: ShowingBy = 'try-it';
 
-/** The Slow showing's 60 s: a showing whose video comes later is slow, not failed. Past it the page says Try it is still waiting. */
+/** The Slow showing's 60 s: a showing whose video comes later is slow, not failed. Past it the page says Poke the Beast is still waiting. */
 export const SLOW_SHOWING_MS = 60_000;
 
 export interface TryResult {
   /** The title searched, as shown: "The Super Mario Bros. Movie (2023)". */
   title: string;
-  /** Sources in the list; not yet known while Try it is still waiting. */
+  /** Sources in the list; not yet known while Poke the Beast is still waiting. */
   found?: number;
   /** True when the video arrived: Codename: Kaiju played the title. */
   ok: boolean;
@@ -55,20 +55,20 @@ export interface TryResult {
   message: string;
 }
 
-/** Try it's answer past the Slow showing's 60 s, while it still waits for the video. */
+/** Poke the Beast's answer past the Slow showing's 60 s, while it still waits for the video. */
 export function stillWaiting(): TryResult {
   const title = TRY_TITLE_SHOWN;
   return {
     title, ok: false, waiting: true,
-    message: `Still waiting for the video of ${title} after ${SLOW_SHOWING_MS / 1000} s. If it arrives, Try it passes, as a slow showing.`,
+    message: `Still waiting for the video of ${title} after ${SLOW_SHOWING_MS / 1000} s. If it arrives, Poke the Beast passes, as a slow showing.`,
   };
 }
 
-const sources = (n: number) => `${n} Source${n === 1 ? '' : 's'}`; // one indexer's NZB is a Source
+const sources = (n: number) => `${n} ${n === 1 ? 'Source' : 'Sources'}`; // one indexer's NZB is a Source
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
 
-/** Try it, as setup's route runs it. */
+/** Poke the Beast, as setup's route runs it. */
 export function tryIt(): Promise<TryResult> {
   return withStepMark(TRY_IT, showing);
 }
@@ -87,12 +87,12 @@ async function showing(): Promise<TryResult> {
     return { title, found: 0, ok: false, message: `Your indexers found no Sources of ${title}. Check your indexer on Connect, then try again.` };
   }
 
-  // A press of Pulse Hunt with no Player: its hunt starts here (no Head start), and the press claims it, so no Player's
-  // list request stops it before its video arrives. The Status page's showing began with Try it's search; each Try it
+  // A press of Pulse Hunt with no Player: its hunt starts here (no Ambush), and the press claims it, so no Player's
+  // list request stops it before its video arrives. The Status page's showing began with Poke the Beast's search; each Poke the Beast
   // is a showing of its own, never a seek of the one before (its key is the run's).
   const { play, sources: list } = found;
   const press = pressOf({ key: `${play.sessionKey}@${startedAt}`, sessionKey: play.sessionKey, title, releases: list.map(c => c.title), fresh: true, startedAt, by: TRY_IT });
-  playEntryFromCandidates(play, list, config.play!).catch(err => console.error('❌ Try it\'s hunt:', err));
+  playEntryFromCandidates(play, list, config.play!).catch(err => console.error('❌ Poke the Beast\'s hunt:', err));
   claimSession(play.sessionKey);
   const hunting = getSessionPromise(play.sessionKey);
   let video: StreamData;
@@ -104,7 +104,7 @@ async function showing(): Promise<TryResult> {
     // Pulse Hunt's words only where a Player's press shows the failure video: its Walk found nothing to play
     // (streamHandler.ts, `walkFoundNothing`). Any other end of the hunt is an error, said as one.
     if (!walkFoundNothing(err)) {
-      return { title, found: n, ok: false, message: `Try it ended with an error: ${sentence((err as Error).message)} Try again.` };
+      return { title, found: n, ok: false, message: `Poke the Beast ended with an error: ${sentence((err as Error).message)} Try again.` };
     }
     const reason = recorded?.reason ?? 'No Source in the list could play';
     return { title, found: n, ok: false, message: `Found ${sources(n)}, but Codename: Kaiju could not play ${title}: ${sentence(reason)}` };

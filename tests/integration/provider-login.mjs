@@ -1,7 +1,8 @@
 // The Usenet provider's login with no username, over HTTP: Save and test
 // and Status's provider check both have to show that Codename: Kaiju can read without a login, not just that the server
 // greets. Real providers greet anyone and answer 480 ("authentication required") to every read until AUTHINFO; a few
-// servers need no login. The real Codename: Kaiju server on the UI world, plus two news servers of this suite's own.
+// servers need no login. Then what the settings answer about a saved login: never its password. The real
+// Codename: Kaiju server on the UI world, plus two news servers of this suite's own.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -107,6 +108,38 @@ try {
     const r = await save({ ...noUsername(locked), ...LOGIN });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.equal(r.json.message, 'Connected, 20 connections allowed');
+  });
+
+  await check('the old provider addresses are gone: each answers 404 to a signed-in viewer and changes nothing', async () => {
+    const before = world.savedProviders();
+    const old = '/api/health-check';
+    const { id } = before[0];
+    const asked = [['GET', '/providers'], ['POST', '/test', { ...noUsername(open) }], ['POST', '/providers', { name: 'Another', host: open.host }],
+      ['PUT', `/providers/${id}`, { connections: 5 }], ['POST', '/providers/reorder', { orderedIds: [id] }], ['DELETE', `/providers/${id}`]];
+    const answers = [];
+    for (const [method, path, body] of asked) {
+      const r = await fetch(base + old + path, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` }, body: body && JSON.stringify(body) });
+      answers.push(`${method} ${path.replace(id, ':id')} ${r.status}`);
+    }
+    assert.deepEqual(answers, asked.map(([method, path]) => `${method} ${path.replace(id, ':id')} 404`));
+    assert.deepEqual(world.savedProviders(), before);
+  });
+
+  await check('no settings page is told the saved password, nor is a save that keeps it or one that is refused', async () => {
+    assert.equal(world.savedProviders()[0].password, LOGIN.password, 'it is saved');
+    const said = async (path, init = {}) => {
+      const r = await fetch(base + path, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` } });
+      const text = await r.text();
+      assert.ok(!text.includes(LOGIN.password), `${init.method ?? 'GET'} ${path} says it`);
+      return r.status;
+    };
+    for (const path of ['/api/usenet/provider', '/api/usenet/altmount', '/api/status?fresh=1', '/api/setup/state', '/api/config', '/api/entry-styles',
+      '/api/indexers', '/api/indexers/table', '/api/indexers/failing', '/api/distributor-settings', '/api/profiles', '/api/install/link', '/api/lookups',
+      '/api/helper', '/api/version', '/api/auth/status', '/api/auth/recovery']) assert.equal(await said(path), 200, path);
+    const post = (body) => said('/api/usenet/provider', { method: 'POST', body: JSON.stringify({ ...noUsername(locked), connections: 20, ...body }) });
+    assert.equal(await post({ username: LOGIN.username }), 200, 'a save with no password keeps the saved one');
+    assert.equal(await post({ username: LOGIN.username, password: 'not-the-password' }), 422);
+    assert.equal(world.savedProviders()[0].password, LOGIN.password, 'still saved');
   });
 
   await check('a server that needs no login still saves with no username, and Status says Connected', async () => {

@@ -70,7 +70,7 @@ def read_play(text, visit):
 
     played_source: the release name of the visit's top pick, the first Source Codename: Kaiju tried for the play: the title of
     the first `played` line (its video was served) or `play_failed` line (it failed and the play went on, or showed the
-    failure video), whichever comes first. A Head start writes the lines of its prepare before the press, so they
+    failure video), whichever comes first. A Ambush writes the lines of its prepare before the press, so they
     count as a pressed Play entry's do. None when there is no such line.
     cause: the reason on the first `play_failed` line, in Codename: Kaiju's words; '' when there is none.
 
