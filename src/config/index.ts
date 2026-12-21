@@ -10,7 +10,7 @@
  */
 
 // 1. Schema first — loads config from disk and initialises configData
-export { configData, saveConfigFile, changeConfig, CONFIG_FILE, HELPER_FILE, NEWEST_VERSION_FILE, PLAYING_FILE } from './schema.js';
+export { configData, configUnreadable, saveConfigFile, changeConfig, CONFIG_FILE, HELPER_FILE, NEWEST_VERSION_FILE, PLAYING_FILE } from './schema.js';
 export type { ConfigData, DistributorSettings } from './schema.js';
 
 // 2. Migrations — runs all one-time data migrations (side-effect import)

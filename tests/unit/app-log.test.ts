@@ -117,7 +117,7 @@ test('an error nothing caught ends the app as before, said in a cleaned line wit
     console.log('set outside the app: from-the-environment, env-news-account');
     process.emitWarning('a warning with kept-word-of-it');
     setTimeout(() => { throw new Error('fell over on https://x.example/a?k=kept-word-of-it'); }, 50);
-  `], { encoding: 'utf8', env: { ...process.env, SOME_API_KEY: 'from-the-environment', HEALTH_CHECK_NNTP_USER: 'env-news-account' } });
+  `], { encoding: 'utf8', env: { ...process.env, SOME_API_KEY: 'from-the-environment', SOME_SERVICE_USER: 'env-news-account' } });
   const out = r.stdout + r.stderr;
   assert.equal(r.status, 1, out);
   assert.doesNotMatch(out, /kept-word-of-it|in-the-request/);
@@ -162,4 +162,79 @@ test('what describes a title is written with Field Notes on only, and is not tak
   assert.equal(cleanLog('started on 2023-11-04'), 'started on 2023-11-04');
   withDetailed(true);
   assert.equal(line(), 'Resolved "Quokka Returns" (2023, Japan) [Drama] [104min]');
+});
+
+// --- A very long line ---
+
+/** A program's answer can be one line this long. Read again from each of its characters, it held the whole app up. */
+const LONG_LINE = 40_000;
+/** Of the processor's own time, so a busy machine fails nothing. */
+const LIMIT_MS = 400;
+const long = (piece: string, length = LONG_LINE) => piece.repeat(Math.ceil(length / piece.length)).slice(0, length);
+const HOSTILE_LINES: [what: string, line: string][] = [
+  ['one word', long('a')],
+  ['ordinary words', long('the list was asked for again and nothing came back ')],
+  ['words with dots between', long('a.')],
+  ['slashes', long('/')],
+  ['paths', long(' /a')],
+  ['addresses cut off', long('http:/ ')],
+  ['addresses', long('http://a.example/b?c=d ')],
+  ['quotes', long('"')],
+  ['quotes before the end of a JSON error', `${long('" ')} is not valid JSON`],
+  ['spaces', `a${long(' ')}b`],
+  ['video names', long('a film.mkv ')],
+  ['video endings', long('.mkv')],
+  ['video endings run on into a word', long('.mkva')],
+  ['the mark of a step line', long('[KAIJU-STEP] {', 3 * LONG_LINE)],
+  ['the mark of a step line, its end in place', `${long('[KAIJU-STEP] {', 3 * LONG_LINE)}\u2028}`],
+  ['keys named with no value', long('password ')],
+  ['login words', long('Basic ')],
+];
+
+for (const on of [false, true]) {
+  for (const [what, line] of HOSTILE_LINES) {
+    test(`a very long line is cleaned at once: ${what} (Field Notes ${on ? 'on' : 'off'})`, () => {
+      withDetailed(on);
+      const start = process.cpuUsage();
+      cleanLog(line);
+      const ms = process.cpuUsage(start).user / 1000;
+      assert.ok(ms < LIMIT_MS, `it took ${Math.round(ms)} ms, over ${LIMIT_MS}`);
+    });
+  }
+
+  test(`a line is cleaned to its end, however long it is (Field Notes ${on ? 'on' : 'off'})`, () => {
+    withDetailed(on);
+    assert.equal(cleanLog(''), '');
+    const end = ' password=unsaved1 https://indexer.example/a?key=unsaved2 "/media/Some Film.mkv"';
+    const cleaned = ` password=*** https://indexer.example${on ? '/a?***' : ''} "${on ? '/media/Some Film.mkv' : '/<name>'}"`;
+    for (const length of [0, LONG_LINE - 1, LONG_LINE, LONG_LINE + 1]) {
+      const before = long('so it went on, ', length - Math.min(length, end.length));
+      assert.equal(cleanLog(before + end), before + cleaned, `${length} characters`);
+    }
+  });
+}
+
+test('names, paths, addresses and JSON errors are taken out of an ordinary line', () => {
+  const lines: [line: string, short: string, withFieldNotes: string][] = [
+    ['opened Some Film 2026.mkv and Other.mp4 now', '<name> now', 'opened Some Film 2026.mkv and Other.mp4 now'],
+    ['opened: Some Film.mkv, then "Other Film.mkv" (x.avi)', 'opened: <name>, then "<name>" (<name>)', 'opened: Some Film.mkv, then "Other Film.mkv" (x.avi)'],
+    ['a Film.mkvx and .mkv', '<name>', 'a Film.mkvx and .mkv'],
+    ['.mkv alone', '.mkv alone', '.mkv alone'],
+    ['in /media/Some Film/Film.mkv now', 'in /<name> now', 'in /media/Some Film/Film.mkv now'],
+    ['in a/b/Film.mkv and /c/Film.mkv', 'in a/b/<name> and /<name>', 'in a/b/Film.mkv and /c/Film.mkv'],
+    ['_http://host.example/a?b c', '_http://host.example/a?*** c', '_http://host.example/a?*** c'],
+    ['1http://host.example/a?b c', '1http://host.example/a?*** c', '1http://host.example/a?*** c'],
+    ['-x+http://u:p@host.example/a?b c', '-x+http://host.example c', '-x+http://host.example/a?*** c'],
+    ['://host.example/a http://u@b.example/c', '://host.example/a http://b.example', '://host.example/a http://b.example/c'],
+    ['a?/b?c d?e /f? /g?h', 'a?/b?*** d?e /f? /g?***', 'a?/b?*** d?e /f? /g?***'],
+    ['it said ..."a "b" c"... is not valid JSON', 'it said what was sent is not valid JSON', 'it said what was sent is not valid JSON'],
+    ['x "a" is not valid JSON, "b" is not valid JSON "c"', 'x what was sent is not valid JSON "c"', 'x what was sent is not valid JSON "c"'],
+    ['one " is not valid JSON', 'one " is not valid JSON', 'one " is not valid JSON'],
+  ];
+  for (const [line, short, withFieldNotes] of lines) {
+    withDetailed(false);
+    assert.equal(cleanLog(line), short, line);
+    withDetailed(true);
+    assert.equal(cleanLog(line), withFieldNotes, line);
+  }
 });

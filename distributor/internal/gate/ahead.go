@@ -112,7 +112,7 @@ func (g *Gate) Ahead(ctx context.Context, reg *copies.Registry, id string, notic
 				askedAt[i] = time.Now()
 			}
 			out++
-			wait := g.stat(ctx, pieces[i], nntp.CheckAhead, late)
+			wait := g.stat(ctx, id, pieces[i], nntp.CheckAhead, late)
 			wg.Go(func() {
 				ans := wait()
 				tell(news{i, &ans})
@@ -148,6 +148,7 @@ func (g *Gate) Ahead(ctx context.Context, reg *copies.Registry, id string, notic
 				left--
 				know[n.i] = there
 				g.markChecked(reg, id, pieces[n.i])
+				reg.MarkPiece(id, pieces[n.i], copies.PieceAhead)
 			case n.ans.Missing():
 				left--
 				know[n.i] = missing

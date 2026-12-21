@@ -15,6 +15,7 @@
 
 import { extractFilename, videoFilesOf } from '../health/fileClassifier.js';
 import { altMountEpisodeNames } from '../health/altmountPassRule.js';
+import { applyEdits, fileTags, postedBetween, type TextEdit } from './nzbText.js';
 import { xmlEscape, xmlUnescape } from './unscramble.js';
 
 /**
@@ -24,33 +25,29 @@ import { xmlEscape, xmlUnescape } from './unscramble.js';
  * name), so a file it judged by its new name gets that name.
  */
 export function renameEpisodeFiles(nzb: string, season: number, episode: number, releaseName: string | undefined): { nzb: string; renamed: number } {
-  const files = [...nzb.matchAll(/<file\b[^>]*?\bsubject\s*=\s*"([^"]*)"[^>]*>/dg)].map(m => {
-    const subject = xmlUnescape(m[1]);
-    const [start, end] = m.indices![1];
+  let posted: ReturnType<typeof postedBetween> | undefined;
+  const files = [...fileTags(nzb, false)].map(tag => {
+    const subject = xmlUnescape(tag.rawSubject);
     return {
-      start, end, raw: m[1], subject, name: extractFilename(subject),
-      // Read only when a video is named as a sample: a big NZB has tens of thousands of segments.
+      start: tag.subjectStart, end: tag.subjectEnd, raw: tag.rawSubject, subject, name: extractFilename(subject),
+      // The file's bytes as one. Read only when a video is named as a sample: a big NZB has tens of thousands of segments.
       get segments() {
-        const close = nzb.indexOf('</file>', end);
-        return [...nzb.slice(end, close < 0 ? undefined : close).matchAll(/<segment\b[^>]*?\bbytes\s*=\s*"(\d+)"/g)].map(seg => ({ bytes: Number(seg[1]) }));
+        posted ??= postedBetween(nzb);
+        return [{ bytes: posted(tag.end, tag.bodyEnd < 0 ? nzb.length : tag.bodyEnd) }];
       },
     };
   });
   const videos = videoFilesOf(files, releaseName);
   const names = altMountEpisodeNames(videos.map(v => v.name), season, episode);
-  let out = nzb;
-  let renamed = 0;
-  // Last first, so the earlier subjects' index ranges hold.
-  for (let i = videos.length - 1; i >= 0; i--) {
-    const v = videos[i];
+  const edits: TextEdit[] = [];
+  for (const [i, v] of videos.entries()) {
     if (names[i] === v.name) continue;
     const oldEscaped = xmlEscape(v.name);
     const at = v.raw.indexOf(oldEscaped);
     const subject = at >= 0
       ? v.raw.slice(0, at) + xmlEscape(names[i]) + v.raw.slice(at + oldEscaped.length)
       : xmlEscape(xmlUnescape(v.raw).replace(v.name, names[i]));
-    out = out.slice(0, v.start) + subject + out.slice(v.end);
-    renamed++;
+    edits.push({ start: v.start, end: v.end, replacement: subject });
   }
-  return { nzb: out, renamed };
+  return { nzb: applyEdits(nzb, edits), renamed: edits.length };
 }

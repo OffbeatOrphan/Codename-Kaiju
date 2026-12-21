@@ -15,7 +15,9 @@
  */
 
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
+import { webAddressOf } from '../webAddress.js';
 
 export interface AddressFacts {
   baseUrl?: string;
@@ -36,8 +38,21 @@ export type InstallAddress =
   | { base: string; from: 'base-url' | 'saved' | 'helper' | 'browser' | 'lan' }
   | { base: null; why: string };
 
-export const isLoopback = (host: string) =>
-  host === 'localhost' || host.endsWith('.localhost') || /^127\./.test(host) || host === '::1' || host === '0.0.0.0' || host === '::';
+/** This machine's own addresses: 127.0.0.0/8, ::1 and the two that mean "any of mine". An IPv6 address is compared by
+ *  its value, so its long form and an IPv4 address written as IPv6 (::ffff:127.0.0.1) match too. */
+const LOOPBACK_ADDRESSES = new net.BlockList();
+LOOPBACK_ADDRESSES.addSubnet('127.0.0.0', 8, 'ipv4');
+LOOPBACK_ADDRESSES.addAddress('0.0.0.0', 'ipv4');
+LOOPBACK_ADDRESSES.addAddress('::1', 'ipv6');
+LOOPBACK_ADDRESSES.addAddress('::', 'ipv6');
+
+/** Whether `host` (an IPv6 address without its brackets) is this machine itself: localhost, or a whole IP address that
+ *  is one of its own. A name is never read as an address. */
+export function isLoopback(host: string): boolean {
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  const version = net.isIP(host);
+  return version !== 0 && LOOPBACK_ADDRESSES.check(host, version === 6 ? 'ipv6' : 'ipv4');
+}
 
 /** Split "host:port", "[v6]:port" or a bare host. */
 function splitHost(hostHeader: string): { host: string; port?: string } {
@@ -46,6 +61,15 @@ function splitHost(hostHeader: string): { host: string; port?: string } {
   if (v6) return { host: v6[1], port: v6[2] };
   const m = /^([^:]+)(?::(\d+))?$/.exec(h);
   return m ? { host: m[1].toLowerCase(), port: m[2] } : { host: h };
+}
+
+/** A split-off `host` as a URL has it, which writes a short address (127.1) in full; as it is when no URL can have it. */
+function asInUrl(host: string): string {
+  try {
+    return new URL(`http://${host.includes(':') ? `[${host}]` : host}`).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return host;
+  }
 }
 
 /** A private IPv4 address (10/8, 172.16/12, 192.168/16): one on a home network. */
@@ -70,7 +94,7 @@ export function installAddress(f: AddressFacts): InstallAddress {
   if (f.savedUrl) return { base: f.savedUrl.replace(/\/+$/, ''), from: 'saved' };
   if (f.helperUrl) return { base: f.helperUrl, from: 'helper' };
   const asked = f.requestHost ? splitHost(f.requestHost) : undefined;
-  if (asked && !isLoopback(asked.host) && !(f.inContainer && ownAddresses(f.interfaces).includes(asked.host))) {
+  if (asked && !isLoopback(asInUrl(asked.host)) && !(f.inContainer && ownAddresses(f.interfaces).includes(asked.host))) {
     const host = asked.host.includes(':') ? `[${asked.host}]` : asked.host;
     return { base: `${f.protocol}://${host}${asked.port ? `:${asked.port}` : ''}`, from: 'browser' };
   }
@@ -94,7 +118,7 @@ export function installAddress(f: AddressFacts): InstallAddress {
 export function playerAddressOf(hostHeader: string | undefined, protocol: string): string | undefined {
   if (!hostHeader || hostHeader.length > 300) return undefined;
   const { host, port } = splitHost(hostHeader);
-  if (!host || isLoopback(host)) return undefined;
+  if (!host || isLoopback(asInUrl(host))) return undefined;
   try {
     const u = new URL(`${protocol}://${host.includes(':') ? `[${host}]` : host}${port ? `:${port}` : ''}`);
     return u.hostname && u.pathname === '/' && !u.username ? u.origin : undefined;
@@ -133,7 +157,7 @@ export function typedAddress(typed: unknown): { base: string } | { error: string
   } catch {
     return { error: 'That isn\'t an address. Type it as http://192.168.1.20:1337.' };
   }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { error: 'The address starts with http:// or https://.' };
+  if (!webAddressOf(u.href)) return { error: 'The address starts with http:// or https://.' };
   if (u.search || u.hash || u.username) return { error: 'Type only the address and port, such as http://192.168.1.20:1337.' };
   if (isLoopback(u.hostname.replace(/^\[|\]$/g, ''))) {
     return { error: 'That address only works on this computer. Type the one other devices use, such as http://192.168.1.20:1337.' };

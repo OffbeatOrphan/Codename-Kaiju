@@ -2,17 +2,18 @@
 // plays in the main column, and Today and Codename: Kaiju in the rail, each rail block level with the main block beside
 // it. Below 1280px everything is one column (a phone opens on Status). Loading, signed out and error each say in words
 // what is going on.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { CircleAlert, CircleCheck, CircleX, LoaderCircle, RotateCw } from 'lucide-react';
 import { Block, PageHead, row } from '@/components/layout';
-import { StateLine, type Tone as StateTone } from '@/components/form';
+import { Button, StateLine, type Tone as StateTone } from '@/components/form';
 import { useAuth } from '@/auth/auth';
 import { SignInForm } from '@/auth/SignIn';
 import { cn } from '@/lib/utils';
 import { TvLinkWarning } from '@/pages/install/AddressWarning';
+import { Dialog } from '@/components/Dialog';
 import { SavingSwitch } from '@/components/SavingSwitch';
-import { CallError, clearCache, getDetailedLog, getStatus, saveDetailedLog, type PlayRecord, type StatusData, type Verdict } from './api';
+import { CallError, clearCache, clearHistory, getDetailedLog, getStatus, saveDetailedLog, type PlayRecord, type StatusData, type Verdict } from './api';
 
 const primary =
   'inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm bg-accent px-3 text-[14px] font-semibold text-on-accent no-underline hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45';
@@ -178,7 +179,50 @@ function playDetail(p: PlayRecord): string {
   return p.failedSources ? `${from}, after ${p.failedSources} ${p.failedSources === 1 ? 'Source' : 'Sources'} failed` : from;
 }
 
-function RecentPlays({ data, now }: { data: StatusData | null; now: number }) {
+/** Clear history: asks first, then empties the saved plays; the plays on the page go when the answer comes. */
+function ClearHistory({ onCleared }: { onCleared: () => void }) {
+  const opener = useRef<HTMLButtonElement>(null);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [done, setDone] = useState<string>();
+  const close = () => { setAsking(false); setError(undefined); };
+  const go = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const r = await clearHistory();
+      setDone(r.message.replace(/\.$/, ''));
+      setAsking(false);
+      onCleared();
+    } catch (e) {
+      setError(`Not cleared. ${(e as Error).message}.`);
+    }
+    setBusy(false);
+  };
+  return (
+    <div className={cn(row, 'flex items-center justify-between gap-4')}>
+      <span role="status" aria-live="polite" className="min-w-0 text-[13px] text-text-muted">
+        {done ? <StateLine tone="ok" className="text-[13px]">{done}</StateLine> : 'The saved plays. Your settings and links stay.'}
+      </span>
+      <button ref={opener} type="button" data-search-target="clear-history" className={quiet} onClick={() => { setDone(undefined); setAsking(true); }}>
+        Clear history
+      </button>
+      <Dialog open={asking} onClose={close} title="Clear the play history?" finalFocus={opener}>
+        <div className="flex flex-col gap-3">
+          <p className="m-0">Every saved play goes from Recent plays and Today. Your settings and install links stay, and a film that is playing carries on.</p>
+          <div className="-mx-6 -mb-5 mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border bg-raised px-6 py-2.5">
+            <Button kind="danger" onClick={go} disabled={busy}>Clear history</Button>
+            <Button onClick={close}>Cancel</Button>
+            <div role="alert" className="min-w-0 text-[14px]">{error && <StateLine tone="danger">{error}</StateLine>}</div>
+          </div>
+        </div>
+      </Dialog>
+    </div>
+  );
+}
+
+function RecentPlays({ data, now, onCleared }: { data: StatusData | null; now: number; onCleared: () => void }) {
   const plays = data?.plays;
   const failed = plays?.filter((p) => p.result === 'failed').length ?? 0;
   return (
@@ -219,6 +263,7 @@ function RecentPlays({ data, now }: { data: StatusData | null; now: number }) {
           ))}
         </ol>
       )}
+      {plays && <ClearHistory onCleared={onCleared} />}
     </Block>
   );
 }
@@ -370,7 +415,7 @@ export function StatusPage() {
       {load.phase !== 'failed' && (
         <div className="grid grid-cols-1 gap-y-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:grid-rows-[auto_auto] xl:gap-x-10">
           <Connections data={data} now={now} checking={checking} onCheck={recheck} />
-          <RecentPlays data={data} now={now} />
+          <RecentPlays data={data} now={now} onCleared={() => void fetchStatus(false)} />
           <Today data={data} />
           <ThisApp version={data?.version ?? null} />
         </div>

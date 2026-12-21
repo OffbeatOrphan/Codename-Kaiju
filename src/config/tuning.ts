@@ -3,7 +3,7 @@
  * this one list and work only with the dev switch on (`devDiagnostics`: on in development, off in a Version). With
  * it off each gives its default, and one startup line names those set and ignored. DEVELOPING.md explains each.
  *
- * The user settings env can set (SEARCH_TIMEOUT, the proxy, the health-check provider, AltMount's address,
+ * The user settings env can set (SEARCH_TIMEOUT, the proxy, AltMount's address,
  * CODENAME_KAIJU_USER_AGENT) are not tuning numbers and are not here.
  */
 import { devSwitchOn } from '../utils/stepTiming.js';

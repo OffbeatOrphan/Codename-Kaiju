@@ -9,6 +9,9 @@
  *   startedAt       when this start began; checkedAt, when the file was last written
  *   altmount        "reached" or "not reached"; altmountDetail, what went wrong, in words
  *   provider        "logged in", "failed" or "not set up" (not set up is a pass); providerDetail, the login's answer
+ *   config          "lost" when config.json or users.json can't be read, or config.json was emptied; configDetail, in words.
+ *                   Left out when all is well.
+ *                   The provider is then "failed", never "not set up": a helper from before this field reads only that
  *
  * An earlier start's file is removed before Codename: Kaiju listens, so a file there always stands for this start. Compose
  * starts AltMount beside Codename: Kaiju, and the built-in AltMount takes Codename: Kaiju's streams only once Codename: Kaiju has set it
@@ -24,6 +27,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LoginResult, UsenetLogin } from '../health/usenetLoginTest.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 export const STARTUP_CHECK_FILE_NAME = 'startup-check.json';
 /** How long AltMount and the provider are asked again after a start: past the helper's own wait (about 3 minutes). */
@@ -41,12 +45,16 @@ export interface StartupCheckFile {
   altmountDetail?: string;
   provider: 'logged in' | 'failed' | 'not set up';
   providerDetail?: string;
+  config?: 'lost';
+  configDetail?: string;
 }
 
 export interface StartupCheckDeps {
   /** Codename: Kaiju's settings folder. */
   configDir: string;
   version: string;
+  /** Why Codename: Kaiju does not have its settings, in words, or null when it has them. */
+  settingsLost: () => string | null;
   /** AltMount's reachability check, as the Usenet page's status line asks it. */
   altmount: () => Promise<{ ok: boolean; message: string }>;
   /** Codename: Kaiju's provider as a login, or null when none is set up. */
@@ -70,7 +78,9 @@ export function startStartupCheck(deps: StartupCheckDeps): Promise<void> {
   const askAltmount = () => deps.altmount().catch(err => ({ ok: false, message: words(err) }));
   let rejectedBefore = false;
   /** One login: what the file says of it, whether it stands (no later try changes it), and when it may be tried again. */
-  const tryProvider = async (): Promise<{ stands: boolean; notBefore: number; part: Pick<StartupCheckFile, 'provider' | 'providerDetail'> }> => {
+  const tryProvider = async (): Promise<{ stands: boolean; notBefore: number; part: Pick<StartupCheckFile, 'provider' | 'providerDetail' | 'config' | 'configDetail'> }> => {
+    const lost = deps.settingsLost();
+    if (lost) return { stands: true, notBefore: 0, part: { config: 'lost', configDetail: lost, provider: 'failed', providerDetail: lost } };
     const login = deps.providerLogin();
     if (!login) return { stands: true, notBefore: 0, part: { provider: 'not set up' } };
     const r: LoginResult = await deps.testLogin(login).catch(err => ({ ok: false, message: words(err) }));
@@ -81,14 +91,11 @@ export function startStartupCheck(deps: StartupCheckDeps): Promise<void> {
 
   let writeFailed = '';
   const write = (content: StartupCheckFile) => {
-    const tmp = `${file}.${process.pid}.tmp`;
     try {
       fs.mkdirSync(deps.configDir, { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify(content, null, 2) + '\n');
-      fs.renameSync(tmp, file);
+      replaceFile(file, JSON.stringify(content, null, 2) + '\n', 0o600);
       writeFailed = '';
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch { /* nothing more to do */ }
       if (words(err) !== writeFailed) console.warn(`⚠️  Start-up check: ${STARTUP_CHECK_FILE_NAME} could not be written: ${words(err)}`);
       writeFailed = words(err);
     }

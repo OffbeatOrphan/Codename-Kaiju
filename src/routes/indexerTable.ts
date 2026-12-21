@@ -17,6 +17,7 @@ import { fetchIndexerCaps } from '../parsers/newznabClient.js';
 import { runTestSearch, type FetchLike } from '../parsers/indexerTestSearch.js';
 import { userAgent } from '../userAgent.js';
 import { trackQuery } from '../statsTracker.js';
+import { requireWebAddress } from '../webAddress.js';
 import { normalizeNewznabUrl } from './indexers.js';
 import { getIndexerTable, proxyView, removeIndexer, restoreIndexer, saveTestedIndexer, switchIndexer, markBackup, type Reply } from '../indexers/indexerTable.js';
 
@@ -49,8 +50,7 @@ export function createIndexerTableRoutes(deps: { proxyFetch: FetchLike }): Route
     const through: unknown = req.body?.through;
     if (address) {
       try {
-        const u = new URL(address);
-        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('not http');
+        requireWebAddress(address);
       } catch {
         return res.status(400).json({ ok: false, message: 'Enter the proxy as a full web address, like http://10.0.0.2:8888.' });
       }
@@ -97,9 +97,7 @@ export function createIndexerTableRoutes(deps: { proxyFetch: FetchLike }): Route
     const typed = text(req.body?.url);
     if (typed && !sameAddress(typed, ix.url)) {
       try {
-        const u = new URL(typed);
-        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('not http');
-        url = normalizeNewznabUrl(u.href);
+        url = normalizeNewznabUrl(requireWebAddress(typed).href);
       } catch {
         return res.status(400).json({ ok: false, message: 'Enter the API address as a full web address, like https://indexer.example/api.' });
       }

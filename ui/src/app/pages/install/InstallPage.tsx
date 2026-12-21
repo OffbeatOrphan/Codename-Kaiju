@@ -17,10 +17,11 @@ import { lockReason } from '@/setup/lock';
 import { Locked } from '@/setup/TryIt';
 import { AddressWarning } from './AddressWarning';
 import { DefaultTag } from '@/components/DefaultTag';
+import { Dialog } from '@/components/Dialog';
 
 type From = 'base-url' | 'saved' | 'helper' | 'browser' | 'lan';
 /** A Device profile's link; `tvAddress`: its player still uses another address (the address warning). */
-type ProfileLink = { name: string; default: boolean; url: string; tvAddress?: string };
+type ProfileLink = { key: string; name: string; default: boolean; url: string; tvAddress?: string };
 type Link = { url: string; address: string; from: From; profiles: ProfileLink[] } | { url: null; why: string; askAddress?: boolean };
 
 const FROM: Record<From, string> = {
@@ -63,10 +64,50 @@ function AddressForm({ why, onSaved, initial }: { why?: string; onSaved: () => v
   );
 }
 
+/** "New link": warns first, naming the profile, that its Player must add the add-on again; only then is the link replaced. */
+function NewLinkDialog({ profile, open, onClose, onRenewed, finalFocus }: {
+  profile: ProfileLink; open: boolean; onClose: () => void; onRenewed: (newKey: string) => void; finalFocus: React.RefObject<HTMLElement | null>;
+}) {
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const close = () => { setError(undefined); onClose(); };
+  const go = async () => {
+    setBusy(true);
+    setError(undefined);
+    const r = await api<{ key?: string; message?: string; error?: string }>(`/api/profiles/${encodeURIComponent(profile.key)}/new-link`, { method: 'POST', body: {} });
+    setBusy(false);
+    if (r.status === 200 && r.body.key) return onRenewed(r.body.key);
+    setError(r.body?.message ?? r.body?.error ?? `Codename: Kaiju answered ${r.status}.`);
+  };
+  return (
+    <Dialog open={open} onClose={close} finalFocus={finalFocus} title={`Make a new link for ${profile.name}?`}>
+      <div className="flex flex-col gap-3">
+        <p className="m-0">
+          The player on {profile.name} must add the add-on again with the new link. Its old link stops working at once: until then that player shows no list, and a video it is playing stops.
+        </p>
+        <p className="m-0 text-text-muted">
+          {profile.name} keeps its name and its settings{profile.default ? ', and stays the default profile' : ''}. Other profiles' links are not touched.
+        </p>
+        {error && <div role="alert"><StateLine tone="danger">{error}</StateLine></div>}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button kind="danger" onClick={go} disabled={busy}>
+            Make a new link for {profile.name}
+          </Button>
+          <Button onClick={close}>Cancel</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 /** One Device profile's row: its name (the default marked so), its address warning, its link and Copy link. */
-function ProfileRow({ profile, first, only }: { profile: ProfileLink; first: boolean; only: boolean }) {
+function ProfileRow({ profile, first, only, fresh, onRenewed }: { profile: ProfileLink; first: boolean; only: boolean; fresh: boolean; onRenewed: (newKey: string) => void }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  // Where focus goes as the dialog closes: the button that opened it, or, once the link is new, its Copy link.
+  const focusTo = useRef<HTMLElement | null>(null);
   const id = useId();
   const url = profile.url;
   const copy = async () => {
@@ -86,12 +127,22 @@ function ProfileRow({ profile, first, only }: { profile: ProfileLink; first: boo
   return (
     <section aria-labelledby={`${id}-name`} className="border-b border-border last:border-b-0">
       <div className="flex flex-col gap-3 px-4 py-3">
-        <h3 className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] leading-6 font-semibold">
-          <span id={`${id}-name`} className="min-w-0 [overflow-wrap:anywhere]">
-            {profile.name}
-          </span>
-          {profile.default && <DefaultTag />}
-        </h3>
+        <div>
+          <h3 className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] leading-6 font-semibold">
+            <span id={`${id}-name`} className="min-w-0 [overflow-wrap:anywhere]">
+              {profile.name}
+            </span>
+            {profile.default && <DefaultTag />}
+          </h3>
+          {/* Always here, so a screen reader hears the words come. */}
+          <div role="status" aria-live="polite" className={cn(fresh && 'mt-3')}>
+            {fresh && (
+              <StateLine tone="ok">
+                New link made. Add it to the player on {profile.name}: in Stremio, paste it into the add-on search box, then press Install. The old link no longer works.
+              </StateLine>
+            )}
+          </div>
+        </div>
         {profile.tvAddress && <AddressWarning name={profile.name} tvAddress={profile.tvAddress} />}
         <label htmlFor={`${id}-link`} className="sr-only">
           Manifest link for {profile.name}
@@ -111,19 +162,30 @@ function ProfileRow({ profile, first, only }: { profile: ProfileLink; first: boo
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border bg-raised px-4 py-2.5">
         {/* One primary button per area: with several rows, no row's Copy link outranks another's. */}
-        <Button kind={only ? 'primary' : 'secondary'} onClick={copy} aria-describedby={`${id}-name`}>
+        <Button ref={copyButton} kind={only ? 'primary' : 'secondary'} onClick={copy} aria-describedby={`${id}-name`}>
           Copy link
         </Button>
         <p role="status" aria-live="polite" className="m-0 min-w-0 text-[14px]">
           {copied && <StateLine tone="ok">{copied}</StateLine>}
         </p>
+        <Button kind="quiet" className="ml-auto" onClick={(e) => { focusTo.current = e.currentTarget; setAsking(true); }} aria-label={`New link for ${profile.name}`}>
+          New link
+        </Button>
       </div>
+      <NewLinkDialog
+        profile={profile}
+        open={asking}
+        finalFocus={focusTo}
+        onClose={() => setAsking(false)}
+        onRenewed={(k) => { focusTo.current = copyButton.current; setCopied(null); setAsking(false); onRenewed(k); }}
+      />
     </section>
   );
 }
 
 function ManifestLinks({ link, onAddressSaved }: { link: Link; onAddressSaved: () => void }) {
   const [changing, setChanging] = useState(false);
+  const [fresh, setFresh] = useState<string | null>(null);
   if (link.url === null) {
     if (link.askAddress) return <AddressForm why={link.why} onSaved={onAddressSaved} />;
     return <div className="px-4 py-3"><StateLine tone="warn">{link.why}</StateLine></div>;
@@ -145,8 +207,9 @@ function ManifestLinks({ link, onAddressSaved }: { link: Link; onAddressSaved: (
           )}
         </p>
       </div>
+      {/* By place and name, not by install key: a new link changes the key, and its row, with the focus in it, stays. */}
       {link.profiles.map((p, i) => (
-        <ProfileRow key={p.url} profile={p} first={i === 0} only={link.profiles.length === 1} />
+        <ProfileRow key={`${i} ${p.name}`} profile={p} first={i === 0} only={link.profiles.length === 1} fresh={fresh === p.key} onRenewed={(k) => { setFresh(k); onAddressSaved(); }} />
       ))}
     </>
   );

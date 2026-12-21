@@ -79,7 +79,7 @@ try {
     assert.deepEqual(shown.map(([g]) => g), ['Pages', 'Actions'], 'an empty box lists the pages and the actions');
     assert.deepEqual(shown[0][1].slice(0, 7), ['Status', 'Indexers', 'Usenet', 'Results', 'Playback', 'Install', 'Account']);
     // Every action, not only those that fit beside the ten pages ("Check connections again" too).
-    assert.deepEqual([...shown[1][1]].sort(), ['Add indexer', 'Check connections again', 'Clear cache']);
+    assert.deepEqual([...shown[1][1]].sort(), ['Add indexer', 'Check connections again', 'Clear cache', 'Clear history']);
     await results(page).getByRole('option', { name: /Usenet/ }).click();
     await heading(page).filter({ hasText: 'Usenet' }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/usenet');

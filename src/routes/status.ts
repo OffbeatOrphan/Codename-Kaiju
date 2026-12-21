@@ -5,11 +5,12 @@
  *                                   name, never its install key), today, the version
  *                                   (`?fresh=1` checks the connections now instead of using the last minute's check)
  *   POST /api/status/clear-cache  — forget saved searches and remembered Sources; settings stay. Says what it cleared.
+ *   POST /api/status/clear-history — empty the saved plays (Recent plays and Today); nothing else. Says how many went.
  */
 import { Router } from 'express';
 import { getConnections } from '../status/connections.js';
 import { verdictOf } from '../status/verdict.js';
-import { recentPlays, todayOf } from '../status/plays.js';
+import { clearPlays, recentPlays, todayOf } from '../status/plays.js';
 
 export interface StatusDeps {
   version: string;
@@ -45,6 +46,15 @@ export function createStatusRoutes(deps: StatusDeps): Router {
       });
     } catch (error) {
       res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  router.post('/clear-history', (_req, res) => {
+    try {
+      const plays = clearPlays();
+      res.json({ plays, message: 'History cleared.' });
+    } catch {
+      res.status(500).json({ error: "the plays could not be written to Codename: Kaiju's settings folder, so they were kept" });
     }
   });
 

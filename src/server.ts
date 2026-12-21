@@ -14,7 +14,7 @@ import addonSDK from 'stremio-addon-sdk';
 import addon, { clearSearchCache, addonManifest } from './addon/index.js';
 import { config, getIndexers, addIndexer, updateSettings, getProviders, addProvider, updateProvider } from './config/index.js';
 import { runStaleIndexerStatsCleanup } from './statsTracker.js';
-import { handleStream, isStreamCached, saveCacheToDisk } from './play/index.js';
+import { handleStream, isStreamCached } from './play/index.js';
 import { proxyFetch } from './proxy.js';
 import { fetchIndexerCaps } from './parsers/newznabClient.js';
 import { prefetchIndexerCaps } from './addon/searchOrchestrator.js';
@@ -22,15 +22,17 @@ import { hasAnyUsers, createUser, authenticateUser, generateToken, verifyToken, 
 import * as login from './auth/auth.js';
 import { createRecovery } from './auth/recovery.js';
 import { createGuesses } from './auth/guesses.js';
-import { refuseWhileUsersUnreadable, requireAuth, validateManifestKey } from './auth/authMiddleware.js';
+import { refuseWhileFileUnreadable, requireAuth, unreadableFile, validateManifestKey, cutOpenRequests } from './auth/authMiddleware.js';
+import { endProfileSessions } from './play/playEntry.js';
 import { createProfileRoutes } from './routes/profiles.js';
-import { profilesOf, addProfile, newProfileName, saveProfileResults, changeProfile, deleteProfile, linksOf, rememberPlayerAddress, profileNameOf } from './config/deviceProfiles.js';
+import { profilesOf, addProfile, newProfileName, saveProfileResults, changeProfile, deleteProfile, renewProfileLink, linksOf, rememberPlayerAddress, profileNameOf } from './config/deviceProfiles.js';
 import { bindDetailedLog } from './utils/appLog.js';
 import { requestContext } from './requestContext.js';
 import { answerRouteErrors } from './routeErrors.js';
 import { resolveBaseUrl } from './utils/urlHelpers.js';
 import { UI_PAGE_PATH, OLD_UI_PATH } from './uiPages.js';
-import { initAnimeDatabase, startDailyRefresh, stopDailyRefresh, getDatabaseStatus } from './anime/animeDatabase.js';
+import { initAnimeDatabase, startDailyRefresh, getDatabaseStatus } from './anime/animeDatabase.js';
+import { installShutdownHandlers } from './shutdown.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -48,7 +50,7 @@ import { isAltmountBuiltIn } from './backends/altmountBuiltIn.js';
 import { distributor } from './distributor/index.js';
 import { getActiveBackend } from './backends/index.js';
 import { noSavedSecretsInWords } from './config/savedSecrets.js';
-import { configData, saveConfigFile, changeConfig, CONFIG_FILE, HELPER_FILE, NEWEST_VERSION_FILE, appProvider } from './config/index.js';
+import { configData, configUnreadable, saveConfigFile, changeConfig, CONFIG_FILE, HELPER_FILE, NEWEST_VERSION_FILE, appProvider } from './config/index.js';
 import { bindVerifyTlsCertificates } from './health/nntpConnection.js';
 import { createStatusRoutes } from './routes/status.js';
 import { clearReadyCache, forgetDeadSources } from './play/index.js';
@@ -57,10 +59,11 @@ import { createUsenetProviderRoutes } from './routes/usenetProvider.js';
 import { createTitleLookupRoutes } from './routes/titleLookups.js';
 import { testTmdbKey, testTvdbKey } from './lookups/keyTests.js';
 import { startTvdbTokenRenewals } from './idResolver.js';
-import { getSetupState, markSetupStarted, markSetupFinished } from './setup/setupState.js';
+import { getSetupState, markSetupStarted, markSetupFinished, settingsEmptied } from './setup/setupState.js';
 import { tryIt } from './setup/tryIt.js';
 import { readHelperFile } from './setup/helperFile.js';
 import { playerAddressOf } from './setup/installAddress.js';
+import { pageHeaders } from './securityHeaders.js';
 import { settingsOnly, settingsPageOnly } from './setup/settingsAddress.js';
 import { createAddressRoutes } from './routes/addresses.js';
 import { createInstallRoutes } from './routes/install.js';
@@ -98,6 +101,9 @@ const addresses = {
   port: PORT,
 };
 app.use('/api', settingsOnly(addresses));
+// The settings app's own pages carry the security headers; what Players are answered does not.
+const isSettingsPage = (reqPath: string) => /^\/(?:stremio\/?)?(?:index\.html)?$/.test(reqPath) || UI_PAGE_PATH.test(reqPath) || OLD_UI_PATH.test(reqPath);
+app.use((req, res, next) => { if (isSettingsPage(req.path)) pageHeaders(res); next(); });
 app.use(settingsPageOnly(addresses, path.join(__dirname, '..', 'ui', 'dist', 'index.html')));
 const anyWebsite = cors();
 // A save from an old settings page can still carry its regex and SEL rules (deleted: dropped on save), which can
@@ -107,6 +113,8 @@ app.use(express.json({ limit: '5mb' }));
 const staticMiddleware = express.static('ui/dist', {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('icon-512.png')) res.setHeader('Access-Control-Allow-Origin', '*'); // the add-on's logo: a Player's page shows it
+    else res.setHeader('X-Content-Type-Options', 'nosniff'); // the app's own files are never read as another kind
+    if (filePath.endsWith('.html')) pageHeaders(res);
     if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('registerSW.js') || filePath.endsWith('manifest.webmanifest')) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     }
@@ -115,11 +123,12 @@ const staticMiddleware = express.static('ui/dist', {
 app.use(staticMiddleware);
 app.use('/stremio', staticMiddleware);
 
-// Health check (public — used by Docker HEALTHCHECK)
+// Health check (public — used by Docker HEALTHCHECK). With a login or settings file that can't be read it still answers 200, so the
+// Updater can tell which Version runs (one going back is tried until it answers), but never says "ok".
 app.get('/health', (req, res) => {
   const animeDb = getDatabaseStatus();
   res.json({
-    status: 'ok',
+    status: unreadableFile()?.status ?? 'ok',
     indexers: config.indexers.length,
     animeDbLoaded: animeDb.loaded,
     animeDbLastRefresh: animeDb.lastRefresh,
@@ -131,8 +140,8 @@ app.get('/health', (req, res) => {
 // No /api answer holds a saved key or password, a failure's words neither.
 app.use('/api', noSavedSecretsInWords);
 
-// A login file that can't be read: nothing under /api answers, and nothing is written over it.
-app.use('/api', refuseWhileUsersUnreadable);
+// A login or settings file that can't be read: nothing under /api answers, and nothing is written over it.
+app.use('/api', refuseWhileFileUnreadable);
 
 // Wrong tries at the login, its reset and the Account page's current password share one count.
 const guesses = createGuesses();
@@ -235,7 +244,10 @@ app.use('/api/setup', createSetupRoutes({
 }));
 
 // Device profiles: each install link's own Results settings (src/config/deviceProfiles.ts).
-app.use('/api/profiles', createProfileRoutes({ profilesOf, addProfile, newProfileName, saveProfileResults, changeProfile, deleteProfile }));
+const endProfile = (key: string) => { cutOpenRequests(key); endProfileSessions(key); };
+app.use('/api/profiles', createProfileRoutes({ profilesOf, addProfile, newProfileName, saveProfileResults, changeProfile,
+  deleteProfile: (userId, key) => deleteProfile(userId, key, endProfile),
+  renewProfileLink: (userId, key) => renewProfileLink(userId, key, endProfile) }));
 
 app.use('/api/install', createInstallRoutes({
   linksOf,
@@ -337,6 +349,7 @@ app.use('/:manifestKey', anyWebsite, validateManifestKey, rememberPlayerAddressO
 
 // SPA fallback — serve index.html for all non-API, non-asset routes
 app.get('*', (req, res) => {
+  pageHeaders(res);
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.join(__dirname, '..', 'ui', 'dist', 'index.html'));
 });
@@ -349,20 +362,8 @@ answerRouteErrors(app);
 import fs from 'fs';
 try { fs.unlinkSync(path.join(__dirname, '..', 'config', 'segment-cache.json')); } catch {}
 
-// Graceful shutdown — persist caches and stop the Distributor, for which it waits 3 s at most
-const STOP_WAIT_MS = 3_000;
-let shuttingDown = false;
-const shutdown = (signal: string) => {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  console.log(`[shutdown] ${signal} received, saving caches...`);
-  stopDailyRefresh();
-  saveCacheToDisk();
-  setTimeout(() => process.exit(0), STOP_WAIT_MS);
-  void distributor.stop().finally(() => process.exit(0));
-};
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
+// Graceful shutdown — persist caches and pending user updates, and stop the Distributor
+installShutdownHandlers(() => distributor.stop());
 
 // Async startup: start the Distributor, load anime databases, then start listening
 (async () => {
@@ -374,6 +375,8 @@ process.on('SIGINT', () => shutdown('SIGINT'));
   void startStartupCheck({
     configDir: path.dirname(CONFIG_FILE),
     version: CODENAME_KAIJU_VERSION,
+    settingsLost: () => unreadableFile()?.error ?? (settingsEmptied(hasAnyUsers())
+      ? 'config/config.json holds no settings, though there is a login: no indexer, Usenet provider or TMDB or TVDB key.' : null),
     altmount: altmountState,
     providerLogin: () => {
       const p = appProvider(getProviders());
@@ -395,14 +398,17 @@ process.on('SIGINT', () => shutdown('SIGINT'));
     console.error('⚠️  Anime database initialization failed (addon will still work for IMDB IDs):', (err as Error).message);
   }
 
-  // One-time best-effort migration. Fire-and-forget so it never blocks
-  // listening; gated internally by a config version flag.
-  runStaleIndexerStatsCleanup().catch(err =>
-    console.error('Stale indexer stats cleanup error:', err)
-  );
+  // Both save what they did in config.json. With one that can't be read, AltMount would get a login that is then lost.
+  if (!configUnreadable()) {
+    // One-time best-effort migration. Fire-and-forget so it never blocks
+    // listening; gated internally by a config version flag.
+    runStaleIndexerStatsCleanup().catch(err =>
+      console.error('Stale indexer stats cleanup error:', err)
+    );
 
-  // The built-in AltMount: set up through its API, tried again until it answers.
-  startBuiltInAltmountSetup();
+    // The built-in AltMount: set up through its API, tried again until it answers.
+    startBuiltInAltmountSetup();
+  }
 
   // Each enabled Newznab indexer with no caps saved has them fetched now, so the first search need not wait.
   prefetchIndexerCaps().catch(err => console.error('Indexer caps fetch error:', err));
@@ -413,7 +419,9 @@ process.on('SIGINT', () => shutdown('SIGINT'));
     console.log(`\u{1F4CB} Configured indexers: ${config.indexers.length} Newznab`);
     console.log(`\u{1F512} Auth: ${login.usersUnreadable() ? 'config/users.json can\'t be read: the settings stay closed and the file is left as it is' : !hasAnyUsers() ? 'Setup required (first run)' : login.loginNeeded() ? 'A login is needed: open the settings to make one' : 'Configured'}\n`);
 
-    if (config.indexers.length === 0) {
+    if (configUnreadable()) {
+      console.warn('⚠️  config/config.json can\'t be read: the settings stay closed and the file is left as it is\n');
+    } else if (config.indexers.length === 0) {
       console.warn('\u26A0\uFE0F  No indexers configured! Please add indexers on the Indexers page\n');
     }
 

@@ -6,7 +6,9 @@
  * the reply's body is read, not only its status.
  */
 
-export type FetchLike = (url: string, options?: { headers?: Record<string, string>; signal?: AbortSignal }, indexerName?: string)
+import { BodyTooLargeError, limits } from '../limits.js';
+
+export type FetchLike = (url: string, options?: { headers?: Record<string, string>; signal?: AbortSignal; maxBytes?: number }, indexerName?: string)
   => Promise<{ ok: boolean; status: number; statusText: string; text: () => Promise<string> }>;
 
 export interface TestSearch { ok: boolean; message: string; results?: number }
@@ -21,10 +23,11 @@ export async function runTestSearch(fetchFn: FetchLike, url: string, apiKey: str
   const searchUrl = `${url}?t=search&apikey=${encodeURIComponent(apiKey)}&q=test&limit=10`;
   let status: number, statusText: string, body: string;
   try {
-    const r = await fetchFn(searchUrl, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(15_000) }, name);
+    const r = await fetchFn(searchUrl, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(15_000), maxBytes: limits.indexerAnswerBytes }, name);
     ({ status, statusText } = r);
     body = await r.text();
   } catch (e) {
+    if (e instanceof BodyTooLargeError) return { ok: false, message: `Test search failed: ${host(url)} sent an answer larger than the app reads. Check the API address.` };
     const err = e as { name?: string; message?: string; cause?: { code?: string } };
     const why = err?.name === 'TimeoutError' ? 'no answer in 15 seconds' : err?.cause?.code ?? err?.message ?? 'no answer';
     return { ok: false, message: `Test search failed: couldn't reach ${host(url)} (${why}). Check the API address.` };

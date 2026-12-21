@@ -43,3 +43,20 @@ for (const [what, segment] of [
     }
   });
 }
+
+test('two postings of one segment number keep two message-ids, whole or trimmed', () => {
+  const twice = Array.from({ length: 8 }, (_, i) => [
+    `<segment bytes="10" number="${i + 1}">first-${i + 1}@news</segment>`,
+    `<segment bytes="11" number="${i + 1}">second-${i + 1}@news</segment>`,
+  ]).flat();
+  for (const flags of [['--whole'], []]) {
+    const { status, out } = scrub(twice, ...flags);
+    assert.equal(status, 0);
+    const ids = [...(out ?? '').matchAll(/number="(\d+)">([^<]+)</g)].map(m => [m[1], m[2]]);
+    const numbers = new Set(ids.map(([n]) => n));
+    assert.equal(ids.length, numbers.size * 2, 'each kept number keeps both postings');
+    assert.equal(new Set(ids.map(([, id]) => id)).size, ids.length, 'and each posting its own message-id');
+    assert.equal(numbers.size, flags.length ? 8 : 5);
+    assert.doesNotMatch(out ?? '', /@news/);
+  }
+});

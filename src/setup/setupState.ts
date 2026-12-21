@@ -7,7 +7,7 @@
  * everything saved and no `setupFinished` counts as set up.
  */
 
-import { configData, saveConfigFile, appProvider } from '../config/index.js';
+import { config, configData, saveConfigFile, appProvider } from '../config/index.js';
 
 export type SetupPart = 'login' | 'provider' | 'tmdb' | 'indexer' | 'tvdb';
 /** The parts Install waits for, in the order Connect asks for them. */
@@ -27,6 +27,17 @@ export interface SetupState {
 /** Codename: Kaiju has its one Usenet provider (`appProvider`; the built-in AltMount gets the same one). */
 export function hasMainProvider(): boolean {
   return !!appProvider(configData.healthChecks?.providers ?? []);
+}
+
+/**
+ * Whether the settings of a copy that was set up are gone: there is a login, config.json holds nothing of the viewer's, and
+ * it lacks the mark a new copy's setup makes with the login (markSetupStarted). A missing config.json is made anew
+ * at start (scripts/docker-entrypoint.sh), so this is how a lost one looks.
+ */
+export function settingsEmptied(hasLogin: boolean): boolean {
+  const { tmdbApiKey, tvdbApiKey } = config.searchConfig ?? {};
+  return hasLogin && configData.setupFinished === undefined && config.indexers.length === 0
+    && !configData.healthChecks?.providers?.length && !tmdbApiKey && !tvdbApiKey;
 }
 
 export function getSetupState(hasLogin: boolean): SetupState {

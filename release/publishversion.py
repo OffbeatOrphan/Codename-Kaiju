@@ -165,13 +165,17 @@ def version_compose(dev, number, codename_kaiju):
     """(the Version's compose file, AltMount's image by fingerprint), made from the development compose file `dev`:
     project `codename-kaiju` (the everyday Codename: Kaiju), no build line, its own image and AltMount's by
     fingerprint (AltMount's pin copied: the AltMount the development copy runs), its development header and its development-only
-    comment lines (`# dev: ...`) left out, and the rest as it is."""
+    comment lines (`# dev: ...`) and its blocks (`# dev-block: begin` to `# dev-block: end`) left out, and the rest as it is."""
     name = _one(r'^name: codename-kaiju-dev$', dev, 'lines `name: codename-kaiju-dev`')
     header = dev[:name.start()].splitlines(keepends=True)
     cut = next((i for i, line in enumerate(header) if line.startswith('# This is the development copy')), len(header))
     head = (f"# Codename: Kaiju {number}'s compose file, made by the publishing workflow from the development one:\n"
             "# Codename: Kaiju's and AltMount's images named by fingerprint, exactly the ones this Version's check ran on.\n")
     body = 'name: codename-kaiju' + re.sub(r'(?m)^[ \t]*# dev:.*\n', '', dev[name.end():])
+    # what only the development copy runs, between `# dev-block: begin` and `# dev-block: end` (whole lines): never in a Version's
+    if len(re.findall(r'(?m)^# dev-block: begin$', body)) != len(re.findall(r'(?m)^# dev-block: end$', body)):
+        raise Failed(f'the development compose file ({COMPOSE_FILE}) has a `# dev-block: begin` without its end, or the other way')
+    body = re.sub(r'(?ms)^# dev-block: begin\n.*?^# dev-block: end\n', '', body)
     build = _one(r'^[ \t]+build:.*\n', body, 'build lines')
     body = body[:build.start()] + body[build.end():]
     image = _one(r'^([ \t]+image: )codename-kaiju:dev$', body, 'lines `image: codename-kaiju:dev`')

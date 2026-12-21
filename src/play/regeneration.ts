@@ -11,6 +11,7 @@ import type { RegenerationCandidate, RegenerationGroup } from './types.js';
 import type { PlayContext } from './playContext.js';
 import { SEARCH_CACHE_TTL_SECONDS } from '../config/fixedValues.js';
 import { mergeLate } from './lateSources.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,7 +68,10 @@ function saveRegenerationGroupsToDisk(): void {
       data.push({ version: REGENERATION_GROUPS_SCHEMA_VERSION, id, ...group });
     }
   }
-  try { fs.writeFileSync(REGENERATION_GROUPS_FILE, JSON.stringify(data, null, 2)); } catch {}
+  try {
+    fs.mkdirSync(path.dirname(REGENERATION_GROUPS_FILE), { recursive: true });
+    replaceFile(REGENERATION_GROUPS_FILE, JSON.stringify(data, null, 2), 0o600);
+  } catch {}
 }
 
 loadRegenerationGroupsFromDisk();

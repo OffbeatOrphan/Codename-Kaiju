@@ -37,7 +37,7 @@ async function start(t: { mock: typeof import('node:test').mock }, ...lines: str
     // Its log lines stay off stdout, or Node's test runner can fail to read this file's results.
     await captureLogs(async () => {
       void startStartupCheck({
-        configDir, version: '0.1.2', altmount: async () => ({ ok: true, message: '' }),
+        configDir, version: '0.1.2', settingsLost: () => null, altmount: async () => ({ ok: true, message: '' }),
         providerLogin: () => ({ host: 'news.example', port: 563, useTLS: true, username: 'made-up', password: 'made-up' }),
         testLogin: async () => { sent.push(Date.now() / 1000); return answers[Math.min(sent.length, answers.length) - 1]; },
       }).then(() => { over = true; });

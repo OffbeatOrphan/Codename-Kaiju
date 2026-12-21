@@ -3,9 +3,12 @@
 package e2e
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/http"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -113,7 +116,18 @@ func TestConfigChangeWhilePlaying(t *testing.T) {
 // A provider that is down at the start kills no copy, and is used as soon as it is there.
 func TestProviderDownAtTheStart(t *testing.T) {
 	ctx := deadline(t)
-	addr := freeAddr(t)
+	for range 10 {
+		if providerComesUp(t, ctx, freeAddr(t)) {
+			return
+		}
+	}
+	t.Fatal("the provider's port was taken every time")
+}
+
+// providerComesUp plays it with the provider at addr. It returns false when another program took that port while the
+// provider was down: the config names it, so only a new start can use another.
+func providerComesUp(t *testing.T, ctx context.Context, addr string) bool {
+	t.Helper()
 	host, port, _ := net.SplitHostPort(addr)
 	number, _ := strconv.Atoi(port)
 	p := startProgram(t, ctx)
@@ -128,7 +142,19 @@ func TestProviderDownAtTheStart(t *testing.T) {
 		t.Errorf("a piece was answered %d with the provider down, want 436", code)
 	}
 
-	startProvider(t, fakeprovider.Options{Listen: addr}, f)
+	ln, err := net.Listen("tcp", addr)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := fakeprovider.Serve(ln, fakeprovider.Options{Username: providerLogin.Username, Password: providerLogin.Password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	f.addTo(srv)
 	for {
 		types, last := p.check(copyOf(f, 0)).ends()
 		if types == "send gate" {
@@ -139,6 +165,7 @@ func TestProviderDownAtTheStart(t *testing.T) {
 		}
 	}
 	p.readAll(f)
+	return true
 }
 
 // A provider that refuses the login kills no copy either, and says so in the health; a login test tells the right one.

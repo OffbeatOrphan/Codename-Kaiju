@@ -1,5 +1,5 @@
-// Newly created secret-bearing config files (users.json, config.json) must be owner-only (0600),
-// matching streamLinks.ts and recovery.ts. Existing files keep their mode on overwrite.
+// Config and login files (users.json, config.json) must be owner-only (0600),
+// both when newly created and when overwriting a looser existing file.
 // Writes to config/users.json and config/config.json are redirected to a temp dir so parallel unit
 // tests never race on the repo's shared config folder, while still hitting real fs permissions.
 import assert from 'node:assert/strict';
@@ -57,12 +57,12 @@ test('newly created users.json gets mode 0o600', async () => {
   assert.equal(real.statSync(usersPath).mode & 0o777, 0o600);
 });
 
-test('newly created config.json gets mode 0o600, and overwrite preserves existing mode', async () => {
+test('newly created config.json gets mode 0o600, and overwrite tightens looser existing mode to 0o600', async () => {
   const configPath = path.join(tmpDir, 'config.json');
   const { configData, saveConfigFile } = await import('../../src/config/schema.ts');
   assert.equal(real.statSync(configPath).mode & 0o777, 0o600);
 
-  fs.chmodSync(configPath, 0o640);
+  fs.chmodSync(configPath, 0o644);
   saveConfigFile(configData);
-  assert.equal(real.statSync(configPath).mode & 0o777, 0o640);
+  assert.equal(real.statSync(configPath).mode & 0o777, 0o600);
 });

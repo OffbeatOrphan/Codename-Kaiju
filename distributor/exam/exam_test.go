@@ -81,12 +81,12 @@ func TestExam(t *testing.T) {
 	}
 	t.Logf("pinned AltMount image: %s", image)
 
-	// Positive control: prove what AltMount v0.4.0 actually logs when hit by a 502 before checking the exam's logs.
-	dropMsgs, err := ProbeDropLog(ctx, image)
+	// Positive control: what the last step looks for is what AltMount v0.4.0 logs when a 502 makes it drop its server.
+	dropped, err := ProbeDropLog(ctx, image)
 	if err != nil {
 		t.Fatalf("AltMount 502 log positive control failed: %v", err)
 	}
-	t.Logf("502 positive control observed drop msgs: %v", dropMsgs)
+	t.Logf("502 positive control: %d log lines tell of the drop, the first: %s", len(dropped), dropped[0])
 
 	am, err := StartAltMount(ctx, image)
 	if err != nil {
@@ -586,7 +586,7 @@ func TestExam(t *testing.T) {
 		provStats.PeakConnections, health.Pool.Peak, examPlan, provStats.TotalStats, provStats.TotalBodies)
 
 	// 9. Final invariant: AltMount is never seen to drop its server in its log.
-	if err := am.AssertNeverDroppedServer(ctx, dropMsgs); err != nil {
+	if err := am.AssertNeverDroppedServer(ctx); err != nil {
 		t.Fatalf("%v", err)
 	}
 

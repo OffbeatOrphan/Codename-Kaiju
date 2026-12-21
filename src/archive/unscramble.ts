@@ -30,6 +30,7 @@ import type * as net from 'net';
 import type * as tls from 'tls';
 import type { UsenetProvider } from '../types.js';
 import { extractFilename } from '../health/fileClassifier.js';
+import { applyEdits, fileTags, segmentTags } from './nzbText.js';
 import { NntpConnectionPool, DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../health/nntpConnection.js';
 import { downloadSegment, ArticleAnswerError } from './nntpSegmentDownloader.js';
 import { readRar5VolumeNumber, parseRAR5 } from './rar5Parser.js';
@@ -276,12 +277,9 @@ async function unscrambleSet(set: ScrambledSet, reader: FirstArticleReader): Pro
 /** Number-named files of the NZB text grouped by base name (a 7z set's parts left out); groups of at least two parts. */
 function findScrambledSets(nzb: string): ScrambledSet[] {
   const files: Part[] = [];
-  const fileRe = /<file\b[^>]*?\bsubject\s*=\s*"([^"]*)"[^>]*>([\s\S]*?)<\/file>/dg;
-  for (const m of nzb.matchAll(fileRe)) {
-    const rawSubject = m[1];
-    const first = firstSegment(m[2]);
+  for (const { subjectStart, subjectEnd, rawSubject, end, bodyEnd } of fileTags(nzb, true)) {
+    const first = firstSegment(nzb.slice(end, bodyEnd));
     if (!first) continue;
-    const [subjectStart, subjectEnd] = m.indices![1];
     files.push({ subjectStart, subjectEnd, rawSubject, name: extractFilename(xmlUnescape(rawSubject)).trim(), firstArticleId: first });
   }
   return numberNamedSets(files);
@@ -294,7 +292,8 @@ function numberNamedSets<P extends NamedFirst>(files: P[]): ScrambledSet<P>[] {
   for (const file of files) {
     const numbered = NUMBER_NAMED.exec(file.name);
     if (!numbered || SEVEN_ZIP_BASE.test(numbered[1])) continue;
-    groups.set(numbered[1], [...(groups.get(numbered[1]) ?? []), file]);
+    const group = groups.get(numbered[1]);
+    if (group) group.push(file); else groups.set(numbered[1], [file]);
   }
   return [...groups].filter(([, list]) => list.length >= 2).map(([base, parts]) => ({ base, parts }));
 }
@@ -346,9 +345,9 @@ export function noteFirstArticle(messageId: string, data: Buffer): void {
 /** Message id of the lowest-numbered segment in a <file> body. */
 function firstSegment(fileBody: string): string | null {
   let best: { n: number; id: string } | null = null;
-  for (const s of fileBody.matchAll(/<segment\b([^>]*)>([^<]*)<\/segment>/g)) {
-    const n = parseInt(/\bnumber\s*=\s*"(\d+)"/.exec(s[1])?.[1] ?? '', 10);
-    const id = xmlUnescape(s[2].trim()).replace(/^<|>$/g, '');
+  for (const s of segmentTags(fileBody)) {
+    const n = parseInt(/\bnumber\s*=\s*"(\d+)"/.exec(s.attributes)?.[1] ?? '', 10);
+    const id = xmlUnescape(s.id.trim()).replace(/^<|>$/g, '');
     if (!id || !Number.isFinite(n)) continue;
     if (!best || n < best.n) best = { n, id };
   }
@@ -357,17 +356,14 @@ function firstSegment(fileBody: string): string | null {
 
 /** Swap each part's file name inside its subject; nothing else in the text moves. */
 function applyRenames(nzb: string, renames: Map<Part, string>): string {
-  const edits = [...renames].sort(([a], [b]) => b.subjectStart - a.subjectStart);
-  let out = nzb;
-  for (const [part, newName] of edits) {
+  return applyEdits(nzb, [...renames].map(([part, newName]) => {
     const oldEscaped = xmlEscape(part.name);
     const at = part.rawSubject.indexOf(oldEscaped);
     const subject = at >= 0
       ? part.rawSubject.slice(0, at) + xmlEscape(newName) + part.rawSubject.slice(at + oldEscaped.length)
       : xmlEscape(xmlUnescape(part.rawSubject).replace(part.name, newName));
-    out = out.slice(0, part.subjectStart) + subject + out.slice(part.subjectEnd);
-  }
-  return out;
+    return { start: part.subjectStart, end: part.subjectEnd, replacement: subject };
+  }));
 }
 
 /** A first article's bytes, or why its provider says it is missing (ask). */

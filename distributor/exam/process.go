@@ -77,12 +77,13 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-func freeTCPAddr(host string) (string, int, error) {
+// freeTCPAddr is an address nobody listens on. It is let go again, so another program can still take it before ours
+// listens there: who uses it must pick another then.
+func freeTCPAddr(host string) (*net.TCPAddr, error) {
 	ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	if err != nil {
-		return "", 0, err
+		return nil, err
 	}
 	defer ln.Close()
-	addr := ln.Addr().(*net.TCPAddr)
-	return net.JoinHostPort(host, fmt.Sprintf("%d", addr.Port)), addr.Port, nil
+	return ln.Addr().(*net.TCPAddr), nil
 }

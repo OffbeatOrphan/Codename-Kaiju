@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALIVE_FILE, NEW_HELPER, isNewer, isVersion, readJson } from './newestVersion.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const NEWEST_FILE = 'newest-version.json';
 /** When a helper was last fetched, or tried to be: { at, left, tag? }. */
@@ -92,7 +93,7 @@ export class HelperRepair {
     fs.rmSync(part, { recursive: true, force: true });
     try {
       fs.mkdirSync(part);
-      for (const [name, most] of Object.entries(FILES)) fs.writeFileSync(path.join(part, name), await download(urls[name], most));
+      for (const [name, most] of Object.entries(FILES)) fs.writeFileSync(path.join(part, name), await download(urls[name], most), { mode: 0o600 });
       fs.rmSync(this.file(NEW_HELPER), { recursive: true, force: true });
       fs.renameSync(part, this.file(NEW_HELPER));
     } finally {
@@ -145,7 +146,7 @@ export class HelperRepair {
     } finally {
       this.looking = false;
     }
-    fs.writeFileSync(this.file(STATE_FILE), JSON.stringify(this.tried) + '\n');
+    replaceFile(this.file(STATE_FILE), JSON.stringify(this.tried) + '\n', 0o600);
   }
 
   private async newest(): Promise<{ tag: string; urls: Record<string, string> }> {

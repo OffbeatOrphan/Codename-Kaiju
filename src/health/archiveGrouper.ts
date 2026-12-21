@@ -114,15 +114,17 @@ export function archiveSets(archiveFiles: NzbFile[]): ArchiveSet[] {
   const parts = archivePartsOf(archiveFiles);
   for (const [i, file] of archiveFiles.entries()) {
     const set = parts[i]?.set ?? extractFilename(file.subject).toLowerCase();
-    named.set(set, [...(named.get(set) ?? []), file]);
+    const files = named.get(set);
+    if (files) files.push(file); else named.set(set, [file]);
   }
   const main = [...named].filter(([name]) => !SIDE_SET.test(name));
-  const side = [...named].filter(s => !main.some(m => m[0] === s[0]));
+  const side = [...named].filter(([name]) => SIDE_SET.test(name));
   const size = (sets: [string, NzbFile[]][]) => bytesOf(sets.flatMap(([, files]) => files));
   const sets = size(side) < size(main) * SIDE_PART ? main : [...named];
   const lone = sets.filter(([name, files]) => files.length === 1 && RANDOM_NAME.test(name));
   if (lone.length < 2) return sets.map(([, files]) => ({ files }));
-  return [...sets.filter(s => !lone.includes(s)).map(([, files]) => ({ files })), { files: lone.flatMap(([, files]) => files), random: true }];
+  const alone = new Set(lone);
+  return [...sets.filter(s => !alone.has(s)).map(([, files]) => ({ files })), { files: lone.flatMap(([, files]) => files), random: true }];
 }
 
 /**

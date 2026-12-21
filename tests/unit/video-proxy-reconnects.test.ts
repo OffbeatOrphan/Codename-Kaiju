@@ -231,3 +231,21 @@ test('a viewer pausing far longer than the upstream timeout, over a healthy AltM
     altmount.close();
   }
 });
+
+test('a file path that climbs out of its folder is refused and never reaches AltMount', async () => {
+  const altmount = await fakeAltmount(film(1024 * 1024));
+  useAltmount(altmount.url);
+  const kaiju = await codenameKaiju();
+  try {
+    for (const bad of ['../../etc/passwd', '/movies/../../x.mkv', 'movies\\..\\x.mkv']) {
+      const status = await new Promise<number>((resolve, reject) => {
+        http.get(`${kaiju.url}/play/v?path=${encodeURIComponent(bad)}`, res => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)); }).on('error', reject);
+      });
+      assert.equal(status, 400, bad);
+    }
+    assert.equal(altmount.asked.length, 0, 'AltMount was asked for nothing');
+  } finally {
+    kaiju.close();
+    altmount.close();
+  }
+});

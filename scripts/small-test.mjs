@@ -17,7 +17,7 @@ const KNOWN_ROOT = new Set([
 const knownPath = path => KNOWN_DIR.test(path) || KNOWN_ROOT.has(path) || /^[^/]+\.md$/.test(path);
 
 // Files outside their own folders that app or release tests read directly.
-const APP_READS = new Set(['DEVELOPING.md', 'docs/upstream/icons/pwa-512x512.png']);
+const APP_READS = new Set(['DEVELOPING.md', 'INSTALLATION.md', 'docs/upstream/icons/pwa-512x512.png']);
 const RELEASE_READS = new Set(['docker-compose.yml', 'scripts/docker-entrypoint.sh', 'scripts/small-test.mjs']);
 
 const APP_SKIP_DIR = /^(docs|release|installer)\//;

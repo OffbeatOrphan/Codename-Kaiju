@@ -25,6 +25,8 @@ export const STEP_NAMES = [
   'stream_reconnect', 'stream_end',
   // The Distributor's gate: when a copy reached send, and when its gate opened or ended.
   'gate_send', 'gate_open',
+  // A hole its check ahead found in a copy that plays (`ms` 0): `result` is `hole` or `big_hole`.
+  'check_ahead_hole',
 ] as const;
 export type StepName = (typeof STEP_NAMES)[number];
 

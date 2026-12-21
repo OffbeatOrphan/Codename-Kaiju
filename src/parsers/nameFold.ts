@@ -108,8 +108,30 @@ function latin(name: string): boolean {
 
 const once = (names: string[]) => [...new Set(names)];
 
+/** A letter whose script is not Latin, Common or Inherited (as the name lookup reads other scripts). */
+const OTHER_SCRIPT = /(?![\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}])\p{L}/u;
+
 /** The name with its mis-decoded text repaired twice, so a name mis-decoded twice comes back too. */
 const repaired = (name: string) => repair(repair(String(name ?? '')));
+
+/** Whether the repaired name holds a letter of another script than Latin, after NFKD (so ordinals, fullwidth Latin,
+ *  and Common/Inherited modifier letters like `ː` and `ʼ` are not other scripts). */
+export function hasOtherScript(name: string): boolean {
+  return OTHER_SCRIPT.test(repaired(name).normalize('NFKD'));
+}
+
+/** A repaired name as NFKC lower-case words, keeping letters of every script, marks and digits. */
+function wholeWords(text: string): string {
+  return repaired(text).normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)?.join(' ') ?? '';
+}
+
+/** Whether `name` holds another script's letters whose full form (NFKC lower-case words) does not appear in
+ *  `release`: then its plain spelling holds only the stripped Latin or digit leftover, which must not make a release sure. */
+export function isLeftoverOnly(name: string, release: string): boolean {
+  if (!hasOtherScript(name)) return false;
+  const whole = wholeWords(name);
+  return !whole || !` ${wholeWords(release)} `.includes(` ${whole} `);
+}
 
 /** A name's first spelling (`spellings(name)[0]`), the one a release name is read by, without working out the others. */
 export function plain(name: string): string {

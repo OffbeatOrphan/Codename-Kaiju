@@ -16,10 +16,10 @@
 {"name": "ＡＢＣ", "spellings": ["abc"], "plain": ["abc"]},
 {"name": "Kelvin", "spellings": ["kelvin"], "plain": ["kelvin"]},
 {"name": "Ångström", "spellings": ["angstrom", "angstroem"], "plain": ["angstrom", "angstroem"]},
-{"name": "שטיסל", "spellings": [""], "plain": [""]},
-{"name": "قلب", "spellings": [""], "plain": [""]},
-{"name": "Ёлки 2 (Yolki 2)", "spellings": [" 2 (yolki 2)"], "plain": [" 2 (yolki 2)"]},
-{"name": "東京物語", "spellings": [""], "plain": [""]},
+{"name": "שטיסל", "spellings": [""], "plain": [""], "otherScript": true},
+{"name": "قلب", "spellings": [""], "plain": [""], "otherScript": true},
+{"name": "Ёлки 2 (Yolki 2)", "spellings": [" 2 (yolki 2)"], "plain": [" 2 (yolki 2)"], "otherScript": true},
+{"name": "東京物語", "spellings": [""], "plain": [""], "otherScript": true},
 {"name": "Room № 9", "spellings": ["room no 9", "room a 9"], "plain": ["room no 9"]},
 {"name": "Hoří, má panenko", "spellings": ["hori, ma panenko", "hoatma, ma panenko", "hoaa, ma panenko"], "plain": ["hori, ma panenko"]},
 {"name": "L’été", "spellings": ["lete", "latmata", "laata"], "plain": ["lete"]},
@@ -31,5 +31,10 @@
 {"name": "Amélie Poulain", "spellings": ["amelie poulain", "amaliea poulain"], "plain": ["amelie poulain"]},
 {"name": "Ève", "spellings": ["eve", "ave"], "plain": ["eve"]},
 {"name": "Kurulu\ud800", "spellings": ["kurulu", "kurului12"], "plain": ["kurulu"]},
-{"name": "KuruluÃ…Å¸ Osman", "spellings": ["kurulus osman", "kuruluay osman", "kurulua osman"], "plain": ["kurulus osman"]}
+{"name": "KuruluÃ…Å¸ Osman", "spellings": ["kurulus osman", "kuruluay osman", "kurulua osman"], "plain": ["kurulus osman"]},
+{"name": "제로 A.D.: 새로운 시대", "spellings": [" a.d.:  "], "plain": [" a.d.:  "], "otherScript": true},
+{"name": "카3: 새로운 도전", "spellings": ["3:  "], "plain": ["3:  "], "otherScript": true},
+{"name": "Aquaman: Το Χαμένο Βασίλειο", "spellings": ["aquaman:   "], "plain": ["aquaman:   "], "otherScript": true},
+{"name": "Titleː Subtitle", "spellings": ["title subtitle"], "plain": ["title subtitle"]},
+{"name": "Oʼzbek", "spellings": ["ozbek"], "plain": ["ozbek"]}
 ]

@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { spellings, plainSpellings, plain, CP1252 } from '../../src/parsers/nameFold.ts';
+import { spellings, plainSpellings, plain, CP1252, hasOtherScript, isLeftoverOnly } from '../../src/parsers/nameFold.ts';
 import { strictMatch, type FlowTitle } from '../../src/parsers/searchFlow.ts';
 
 const [head, ...lines] = fs.readFileSync(new URL('../fixtures/name-spellings/table.tsv', import.meta.url), 'utf8').trimEnd().split('\n');
@@ -30,11 +30,24 @@ test('the strict rule gives every row of the shared name-spellings table its ans
 test('every name of the shared list has its spellings, as the checks\' copy gives them', () => {
   // tests/fixtures/name-spellings/spellings.json: the checks' copy is held to the same list, so the two give one answer
   const list = JSON.parse(fs.readFileSync(new URL('../fixtures/name-spellings/spellings.json', import.meta.url), 'utf8')) as
-    { name: string; spellings: string[]; plain: string[] }[];
-  const answer = (name: string) => JSON.stringify([spellings(name), plainSpellings(name), plain(name)]);
-  const wrong = list.filter(n => answer(n.name) !== JSON.stringify([n.spellings, n.plain, n.spellings[0]]))
+    { name: string; spellings: string[]; plain: string[]; otherScript?: boolean }[];
+  const answer = (name: string) => JSON.stringify([spellings(name), plainSpellings(name), plain(name), hasOtherScript(name)]);
+  const wrong = list.filter(n => answer(n.name) !== JSON.stringify([n.spellings, n.plain, n.spellings[0], Boolean(n.otherScript)]))
     .map(n => `${JSON.stringify(n.name)}: ${answer(n.name)}`);
   assert.deepEqual(wrong, []);
+});
+
+test('a mixed-script name is leftover-only unless the full name appears in the release', () => {
+  assert.equal(isLeftoverOnly('제로 A.D.: 새로운 시대', 'A.D.2026.1080p.VOSTFR.CAM.x264-FS'), true);
+  assert.equal(isLeftoverOnly('제로 A.D.: 새로운 시대', '제로.A.D.새로운.시대.2026.1080p.WEB-DL.H264-GRP'), false);
+  assert.equal(isLeftoverOnly('카3: 새로운 도전', '3.2017.HDRip.XviD.AC3-EVO'), true);
+  assert.equal(isLeftoverOnly('카3: 새로운 도전', '카3.새로운.도전.2017.1080p.BluRay.x264-GRP'), false);
+  assert.equal(isLeftoverOnly('Aquaman: Το Χαμένο Βασίλειο', 'Aquaman.2023.1080p.WEB-DL.H264-GRP'), true);
+  assert.equal(isLeftoverOnly('Aquaman: Το Χαμένο Βασίλειο', 'Aquaman.Το.Χαμένο.Βασίλειο.2023.1080p.WEB-DL.H264-GRP'), false);
+  // Pure-Latin and Common-modifier names are never leftover-only
+  assert.equal(isLeftoverOnly('Kuruluş Osman', 'KuruluAY.Osman.S06E30.1080p.WEB-DL'), false);
+  assert.equal(isLeftoverOnly('Titleː Subtitle', 'Title.Subtitle.2024.1080p.WEB-DL'), false);
+  assert.equal(isLeftoverOnly('Oʼzbek', 'Ozbek.2024.1080p.WEB-DL'), false);
 });
 
 test('a release that holds a title\'s spelt-out name but is a sequel is read by that spelling, and is still another title', () => {

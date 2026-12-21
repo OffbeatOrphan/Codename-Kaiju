@@ -8,7 +8,9 @@
  */
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { PLAYING_FILE } from '../config/index.js';
+import { replaceFile } from '../utils/replaceFile.js';
 import { streamOpened } from './gate.js';
 
 const RENEW_MS = 30_000;
@@ -21,7 +23,8 @@ let warned = false;
 
 function renew(): void {
   try {
-    fs.writeFileSync(PLAYING_FILE, new Date().toISOString() + '\n');
+    fs.mkdirSync(path.dirname(PLAYING_FILE), { recursive: true });
+    replaceFile(PLAYING_FILE, new Date().toISOString() + '\n', 0o600);
   } catch (e) {
     if (!warned) console.warn(`⚠️ Could not write ${PLAYING_FILE}, which keeps an installed computer awake while a video plays: ${(e as Error).message}`);
     warned = true;

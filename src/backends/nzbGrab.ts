@@ -11,6 +11,7 @@ import { proxyFetch, verifyProxyCircuit } from '../proxy.js';
 import { getCachedNzbContent, cacheNzbContent } from '../health/nzbContentCache.js';
 import { trackGrab } from '../statsTracker.js';
 import { sourceFailure, isSourceFailure } from './types.js';
+import { BodyTooLargeError, limits } from '../limits.js';
 
 /**
  * The indexer took the link down: a 404 or other 4xx, or an error payload with code 300 (no such item). A Source
@@ -81,11 +82,14 @@ export async function grabNzb(
       const nzbResponse = await proxyFetch(nzbUrl, {
         headers: { 'User-Agent': downloadUserAgent },
         signal: controller.signal,
+        maxBytes: limits.nzbBytes,
       }, indexerName);
       if (nzbResponse.ok) body = await nzbResponse.text();
       else status = { code: nzbResponse.status, text: `${nzbResponse.status} ${nzbResponse.statusText}`.trim() };
     } catch (err) {
       if (stop?.aborted) throw stopped();
+      // An NZB past the limit is not read on: this Source is skipped, the viewer goes on to the next.
+      if (err instanceof BodyTooLargeError) throw sourceFailure(`NZB from ${indexerForLog} is larger than the limit (${limits.nzbBytes} bytes), skipped`);
       // The indexer, not the Source, failed: no dead mark.
       if (controller.signal.aborted) {
         throw new Error(`NZB download timed out after ${Math.round(downloadTimeoutMs / 1000)}s for ${indexerForLog}`);

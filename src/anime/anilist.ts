@@ -17,6 +17,7 @@ import { fileURLToPath } from 'url';
 import { userAgent } from '../userAgent.js';
 import { timeTitleRequest } from '../utils/stepTiming.js';
 import { aboutTitle, named } from '../utils/appLog.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STORE_FILE = path.join(__dirname, '..', '..', 'config', 'anime-db', 'anilist-seasons.json');
@@ -60,7 +61,7 @@ function keep(key: string, value: number | AnilistEntry | null): void {
   store()[key] = { value, at: Date.now() };
   try {
     fs.mkdirSync(path.dirname(STORE_FILE), { recursive: true });
-    fs.writeFileSync(STORE_FILE, JSON.stringify(kept));
+    replaceFile(STORE_FILE, JSON.stringify(kept), 0o600);
   } catch (err) {
     console.warn(`⚠️  AniList: could not keep its matches: ${(err as Error).message}`);
   }

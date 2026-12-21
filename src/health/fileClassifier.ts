@@ -13,6 +13,17 @@ export function quotedFilename(subject: string): string | undefined {
   return quoted?.trim() ? quoted : undefined;
 }
 
+// A subject comes from whoever posted the file and is read as the stream list opens, so each pattern below reads it once:
+// one that starts anywhere would read a long run of "[" or spaces again from each of its characters.
+
+/** A bracket's content that ends in a known file extension: from the first "[" after the "]" before it. */
+const BRACKETED_FILE = /(?:^|\])[^[\]]*\[([^\]]+\.(?:mkv|mp4|avi|m4v|ts|m2ts|wmv|webm|mov|mpg|mpeg|rar|r\d{2,}|zip|7z))\]/i;
+/** The same for a RAR set's part past .r99, before its count and empty quotes. */
+const BRACKETED_SNN = /(?:^|\])[^[\]]*\[([^\]]+\.s\d{2})\]\s*-\s*\[\d+\/\d+\]\s*-\s*""/i;
+/** The ends of a subject, from the first of the spaces before them. */
+const YENC_COUNT_AT_END = /(?<!\s)\s+yEnc\s*\(\d+\/\d+\)$/i;
+const COUNT_AT_END = /(?<!\s)\s*\(\d+\/\d+\)$/;
+
 /**
  * Extract filename from NZB subject line
  * Handles formats like:
@@ -26,13 +37,13 @@ export function extractFilename(subject: string): string {
 
   // Try to extract a filename with a known extension from square brackets
   // Handles patterns like: [Group]-[Filename.mkv]-[1/15] - "" yEnc
-  const bracketMatch = subject.match(/\[([^\]]+\.(mkv|mp4|avi|m4v|ts|m2ts|wmv|webm|mov|mpg|mpeg|rar|r\d{2,}|zip|7z))\]/i);
+  const bracketMatch = subject.match(BRACKETED_FILE);
   if (bracketMatch) {
     return bracketMatch[1];
   }
   // A RAR set's part past .r99 (.s00, .s01 ...), only where nothing else names the file, [name.s00]-[6/13] - "":
   // a bracket can also hold the release's season ([Show.S01]).
-  const sNN = subject.match(/\[([^\]]+\.s\d{2})\]\s*-\s*\[\d+\/\d+\]\s*-\s*""/i);
+  const sNN = subject.match(BRACKETED_SNN);
   if (sNN) {
     return sNN[1];
   }
@@ -41,8 +52,8 @@ export function extractFilename(subject: string): string {
   // Remove leading brackets like [01/47] and trailing segment info like (1/96)
   let cleaned = subject
     .replace(/^\s*\[\d+\/\d+\]\s*-?\s*/i, '')  // Remove [01/47] - prefix
-    .replace(/\s+yEnc\s*\(\d+\/\d+\)$/i, '')   // Remove yEnc (1/96) suffix
-    .replace(/\s*\(\d+\/\d+\)$/i, '')          // Remove (1/96) suffix
+    .replace(YENC_COUNT_AT_END, '')            // Remove yEnc (1/96) suffix
+    .replace(COUNT_AT_END, '')                 // Remove (1/96) suffix
     .trim();
 
   return cleaned;
@@ -101,13 +112,13 @@ export function videoFilesOf<T extends { subject: string; segments: Array<{ byte
   const videos = files.filter(f => hasVideoExtension(nameOf(f)));
   const plain = videos.filter(f => !namesSample(nameOf(f)));
   if (plain.length === videos.length) return videos;
-  const marks = plain.map(f => episodeMark(nameOf(f)));
-  const ownEpisode = (name: string) => marks.some(Boolean) && !!episodeMark(name) && !marks.includes(episodeMark(name));
-  const titled = videos.filter(f => !plain.includes(f) && (namesSample(releaseName) ? ownTitle(nameOf(f), releaseName) : ownEpisode(nameOf(f))));
+  const marks = new Set(plain.map(f => episodeMark(nameOf(f))).filter(Boolean));
+  const ownEpisode = (name: string) => marks.size > 0 && !!episodeMark(name) && !marks.has(episodeMark(name));
+  const titled = videos.filter(f => namesSample(nameOf(f)) && (namesSample(releaseName) ? ownTitle(nameOf(f), releaseName) : ownEpisode(nameOf(f))));
   if (titled.length === 0) return plain;
-  const largest = Math.max(postedBytes(files.filter(f => isCompressedArchive(f.subject))), ...files.map(f => postedBytes([f])));
-  const kept = titled.filter(f => postedBytes([f]) * CLIP_PART >= largest && altMountKeeps(nameOf(f), postedBytes([f]) / POSTED));
-  return videos.filter(f => plain.includes(f) || kept.includes(f));
+  const largest = files.reduce((most, f) => Math.max(most, postedBytes([f])), postedBytes(files.filter(f => isCompressedArchive(f.subject))));
+  const kept = new Set(titled.filter(f => postedBytes([f]) * CLIP_PART >= largest && altMountKeeps(nameOf(f), postedBytes([f]) / POSTED)));
+  return videos.filter(f => !namesSample(nameOf(f)) || kept.has(f));
 }
 
 /** The files' bytes by the NZB's count. */

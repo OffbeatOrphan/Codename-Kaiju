@@ -7,7 +7,8 @@
 # never taken for the everyday Codename: Kaiju (project codename-kaiju), whose compose file comes with a Version.
 # A Version's compose file is made from this one, and its folder's .env (CODENAME_KAIJU_PORT, CODENAME_KAIJU_UID,
 # CODENAME_KAIJU_GID, written by the Installer) sets what this file leaves at today's values: port 1337, Codename:
-# Kaiju's user root, AltMount's user 1000.
+# Kaiju's user 1000, AltMount's user 1000. Codename: Kaiju never runs as root (but for the development copy's one-off step below); AltMount's own start-up does, then hands
+# each program to its user, so it keeps the few powers that takes (below). Each container keeps only the powers it uses.
 name: codename-kaiju-dev
 
 x-logging: &logging
@@ -18,8 +19,12 @@ services:
   codename-kaiju:
     build: .
     image: codename-kaiju:dev
-    # Codename: Kaiju's files belong to the folder's user too: an installed folder's .env sets them, root without one
-    user: "${CODENAME_KAIJU_UID:-0}:${CODENAME_KAIJU_GID:-0}"
+    # Codename: Kaiju's files belong to the folder's user too: an installed folder's .env sets them, 1000 without one.
+    # It listens on 1337 (above 1023), keeps its settings in ./config and runs the Distributor as its own child, so it
+    # needs no power of root at all: every one is dropped, and nothing it starts can gain one.
+    user: "${CODENAME_KAIJU_UID:-1000}:${CODENAME_KAIJU_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports: ["${CODENAME_KAIJU_PORT:-1337}:1337"]
     volumes: ["./config:/app/config"]
     environment:
@@ -28,14 +33,48 @@ services:
       ALTMOUNT_URL: http://altmount:8080
     depends_on:
       altmount: { condition: service_healthy }
+# dev-block: begin
+      config-owner: { condition: service_completed_successfully }
+# dev-block: end
     restart: unless-stopped
     logging: *logging
 
+# dev-block: begin
+  # The development copy's ./config was made by root until now (and Docker makes a missing one as root): this one-off
+  # container gives it, and what is in it, to the user Codename: Kaiju runs as, for you alone, and ends. It is the only
+  # container here that runs as root, with only the three powers that takes, and never listens on anything.
+  config-owner:
+    build: .
+    image: codename-kaiju:dev
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        chmod -R go-rwx /app/config;
+        chown -R -h "$${CODENAME_KAIJU_UID}:$${CODENAME_KAIJU_GID}" /app/config
+    environment:
+      CODENAME_KAIJU_UID: "${CODENAME_KAIJU_UID:-1000}"
+      CODENAME_KAIJU_GID: "${CODENAME_KAIJU_GID:-1000}"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["./config:/app/config"]
+    restart: "no"
+    logging: *logging
+
+# dev-block: end
   # AltMount's official image, pinned by tag and fingerprint to the one Codename: Kaiju is tested with.
   # dev: moving it is Codename: Kaiju's job: the same AltMount as the tests', and a Version's compose file copies it
   # dev:. A line starting "# dev:" is left out of a Version's compose file.
   altmount:
     image: ghcr.io/kipsilabs/altmount:v0.4.0@sha256:2cf1660dcd19a453608a5111edb9dcbe3f7071c4f2d8b018bc3c685f9e89bcf3
+    # AltMount's start-up runs as root, makes its folder the user's (PUID, PGID) and hands each program to that user, so it
+    # keeps the powers that takes: change owners, read or write any file, set the user, send signals. It listens on 8080,
+    # makes no devices, changes no file powers, uses no raw network sockets, no chroot and no login auditing, and needs
+    # no mount (nothing here gives it /dev/fuse), so the other six default powers are dropped.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID, SETUID, SETPCAP]
     # AltMount refuses to start without JWT_SECRET: one is made on first start and kept in ./altmount.
     entrypoint:
       - /bin/sh

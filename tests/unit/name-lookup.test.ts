@@ -9,7 +9,7 @@ import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { configData } from '../../src/config/index.ts';
 import { listRuleForTitle } from '../../src/addon/listRule.ts';
 import { serviceNameLookup, type NameQuery } from '../../src/lookups/nameLookup.ts';
-import type { FlowTitle } from '../../src/parsers/searchFlow.ts';
+import { sureFirst, type FlowTitle } from '../../src/parsers/searchFlow.ts';
 import { captureLogs } from './capture-logs.ts';
 
 /** A reply: its status and body, and how long the service takes to give it (ms), when it is slow. */
@@ -85,8 +85,8 @@ test('the list path drops Casualty 1900s under Casualty: TMDB and TVDB both know
   assert.ok(!asked.some(k => k.includes('cinemeta')), 'Cinemeta is not asked when a key is set');
 });
 
-/** Frozen II (tt4520988) and the odd name "Ii" (2019): TVDB holds a film called "II" from 2019; TMDB gives "II" as a
- *  name of Frozen II (the trial's `Ii.2019.1080p.AMZN.WEB-DL…`). */
+/** Frozen II (tt4520988) and the odd name "Ii" (2019): TVDB holds a film called "II" from 2019; TMDB is made to give
+ *  "II" as a name of Frozen II here (the trial's `Ii.2019.1080p.AMZN.WEB-DL…`; its real names are in a test below). */
 const FROZEN: Record<string, Reply> = {
   ...TVDB_LOGIN,
   'api.themoviedb.org/3/search/movie?include_adult=false&query=Ii': [200, { page: 1, results: [], total_results: 0 }],
@@ -136,6 +136,82 @@ test("a name in another script is the asked title's only when it is one of its n
   let kept: any[] = [];
   await captureLogs(async () => { await rule.lookUp([other]); kept = rule.keeps([other]); });
   assert.deepEqual(kept.map(r => [r.flow, r.nameCheck]), [['maybe', 'unsure']], kept.map(r => r.flowWhy).join());
+});
+
+/** Zero A.D.: The Birth of Christ (tt34491649) and the odd name "A D" (2026), from a live check. TMDB's names of it here
+ *  are some of those its public page lists, the Korean one among them; the replies to the searches for "A D" were not captured. */
+const ZERO_AD: Record<string, Reply> = {
+  ...TVDB_LOGIN,
+  'api.themoviedb.org/3/search/movie?include_adult=false&query=A+D': [200, { page: 1, results: [], total_results: 0 }],
+  'api.themoviedb.org/3/find/tt34491649?external_source=imdb_id': [200, { movie_results: [{ id: 1408207, title: 'Zero A.D.: The Birth of Christ' }], tv_results: [] }],
+  'api.themoviedb.org/3/movie/1408207?append_to_response=alternative_titles%2Ctranslations': [200, {
+    id: 1408207, title: 'Zero A.D.: The Birth of Christ', original_title: 'Zero A.D.: The Birth of Christ',
+    alternative_titles: { titles: [{ title: 'Bethlehem' }, { title: 'Zero A.D.' }, { title: 'Zero D.C.' }] },
+    translations: { translations: [{ data: { title: '제로 A.D.: 새로운 시대' } }, { data: { title: '西元0年' } }, { data: { title: 'Année Zéro' } }] } }],
+  'api4.thetvdb.com/v4/search?query=A+D&type=movie': [200, { status: 'success', data: [] }],
+  'api4.thetvdb.com/v4/search/remoteid/tt34491649': [200, { status: 'success', data: [] }],
+};
+
+const zeroAD: FlowTitle = { type: 'movie', name: 'Zero A.D.: The Birth of Christ', year: '2026' };
+const onlyAD = { title: 'A.D.2026.1080p.VOSTFR.CAM.x264-FS', size: 6356759268, link: 'https://indexer.test/getnzb/ad',
+  indexerName: 'NinjaCentral', foundBy: ['id:imdb'] };
+const wholeName = { title: 'zero.a.d.the.birth.of.christ.2026.1080p.cam.x264-fs', size: 4299953000, link: 'https://indexer.test/getnzb/zero',
+  indexerName: 'NZBGeek', foundBy: ['id:imdb', 'name:main'] };
+
+test('the Latin letters left of a name in another script are not that name: "A.D." is no name of Zero A.D.', async () => {
+  withKeys({ tmdb: true, tvdb: true });
+  replies = ZERO_AD;
+  const { rule } = listRuleForTitle({ manifestKey: 'unit-test', type: 'movie', imdbId: 'tt34491649' }, { flow: zeroAD });
+  let kept: any[] = [];
+  await captureLogs(async () => { await rule.lookUp([onlyAD, wholeName]); kept = rule.keeps([onlyAD, wholeName]); });
+  const ad = kept.find(r => r.title === onlyAD.title);
+  assert.deepEqual([ad.flow, ad.nameCheck], ['maybe', 'unsure'], ad.flowWhy);
+  // So the Source that is sure by its name and year is played first, though the odd one is bigger
+  assert.deepEqual(sureFirst(kept).map(r => r.title), [wholeName.title, onlyAD.title]);
+});
+
+test("another title's name in another script does not drop a Source that only has its Latin letters", async () => {
+  withKeys({ tmdb: true, tvdb: true });
+  // An invented other film: no real one is recorded
+  replies = { ...ZERO_AD, 'api.themoviedb.org/3/search/movie?include_adult=false&query=A+D': [200, { page: 1, results: [
+    { id: 1, title: '서기 A.D.', original_title: '서기 A.D.', release_date: '2026-01-01' }], total_results: 1 }],
+  'api.themoviedb.org/3/movie/1408207?append_to_response=alternative_titles%2Ctranslations': [200, { id: 1408207, title: 'Zero A.D.: The Birth of Christ' }] };
+  const { rule } = listRuleForTitle({ manifestKey: 'unit-test', type: 'movie', imdbId: 'tt34491649' }, { flow: zeroAD }, { names: serviceNameLookup() });
+  let kept: any[] = [];
+  await captureLogs(async () => { await rule.lookUp([onlyAD]); kept = rule.keeps([onlyAD]); });
+  assert.deepEqual(kept.map(r => [r.flow, r.nameCheck]), [['maybe', 'unsure']]);
+});
+
+/** Frozen II again, with the names the trial recorded: no service gives "II" alone, only names in another script that end in it. */
+test("a name that is only the Latin letters left of the asked title's name is neither sure nor dropped as another title's", async () => {
+  withKeys({ tmdb: true, tvdb: true });
+  replies = { ...FROZEN, 'api.themoviedb.org/3/movie/330457?append_to_response=alternative_titles%2Ctranslations': [200, {
+    id: 330457, title: 'Frozen II', original_title: 'Frozen II', alternative_titles: { titles: [{ title: 'Frozen 2' }] },
+    translations: { translations: [{ data: { title: '겨울왕국 II' } }, { data: { title: 'Замръзналото кралство II' } }] } }] };
+  const { rule } = listRuleForTitle({ manifestKey: 'unit-test', type: 'movie', imdbId: 'tt4520988' }, { flow: frozenII }, { names: serviceNameLookup() });
+  let kept: any[] = [];
+  await captureLogs(async () => { await rule.lookUp([ii]); kept = rule.keeps([ii]); });
+  assert.deepEqual(kept.map(r => [r.flow, r.nameCheck]), [['maybe', 'unsure']]);
+});
+
+// Invented names: no release with a name in two scripts is recorded among the odd names. The second film has the
+// release's very name; the first one's differs only in a sound mark, which the comparison leaves out.
+test("a release named in two scripts is not dropped while its Latin letters are the asked title's name", async () => {
+  withKeys({ tmdb: true, tvdb: true });
+  const query = new URLSearchParams({ query: 'Elsa ガス' });
+  for (const other of ['Elsa カス', 'Elsa ガス']) {
+    replies = { ...FROZEN,
+      [`api.themoviedb.org/3/search/movie?include_adult=false&${query}`]: [200, { page: 1, results: [
+        { id: 2, title: other, original_title: other, release_date: '2019-01-01' }], total_results: 1 }],
+      'api.themoviedb.org/3/movie/330457?append_to_response=alternative_titles%2Ctranslations': [200, {
+        id: 330457, title: 'Frozen II', original_title: 'Frozen II', alternative_titles: { titles: [{ title: 'Elsa' }] } }],
+      [`api4.thetvdb.com/v4/search?${query}&type=movie`]: [200, { status: 'success', data: [] }] };
+    const { rule } = listRuleForTitle({ manifestKey: 'unit-test', type: 'movie', imdbId: 'tt4520988' }, { flow: frozenII }, { names: serviceNameLookup() });
+    const twoScripts = { ...ii, title: 'Elsa.ガス.2019.1080p.WEB.H264-GRP' };
+    let kept: any[] = [];
+    await captureLogs(async () => { await rule.lookUp([twoScripts]); kept = rule.keeps([twoScripts]); });
+    assert.deepEqual(kept.map(r => [r.flow, r.nameCheck]), [['maybe', 'unsure']], other);
+  }
 });
 
 test("a name's answer is remembered: the title's next list asks no service again", async () => {

@@ -27,6 +27,9 @@ export function VersionBlock() {
           </div>
         )}
         <GoBack running={running} />
+        <p className="m-0 text-text-muted">
+          A copy or backup of Codename: Kaiju's folder, the ones the updates make too, holds all the logins. Keep it as private as the folder itself.
+        </p>
         {last && (
           <div className="flex flex-col gap-1 text-text-muted [overflow-wrap:anywhere]">
             <p className="m-0">

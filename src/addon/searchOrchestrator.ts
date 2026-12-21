@@ -123,9 +123,11 @@ export interface IndexerSearchOptions {
   holdsSure: (sources: any[]) => boolean;
   /** Told once whether the backups were asked, as soon as it is known. */
   onBackup?: (asked: BackupAsked) => void;
+  /** Told once every search request has finished whether every indexer answered without error or timeout. */
+  onAnswered?: (allAnswered: boolean) => void;
   /** Told, when the backups were not needed, how to ask them later: the backup half run then, its finds merged
    *  after the others' whole answer, the step line saying why (ASKED_LATE). */
-  onLater?: (askBackups: () => Promise<any[]>) => void;
+  onLater?: (askBackups: () => Promise<{ found: any[]; allAnswered: boolean }>) => void;
 }
 
 /**
@@ -149,14 +151,16 @@ export function indexerSearch(ctx: SearchContext, opts: IndexerSearchOptions): P
     const backups = enabled.filter(i => i.backup), others = enabled.filter(i => !i.backup);
     let backup: BackupAsked | undefined;
     const decide = (b: BackupAsked) => { if (!backup) { backup = b; opts.onBackup?.(b); } };
+    let caught = false;
+    const noteError = () => { caught = true; };
     // Kaiju Search's backup half: the backups asked the ways the others were, their finds after the others'.
-    const backupHalf = async (first: any[], into: AskedIndexer[], onAnswer?: OnAnswer) => {
-      const more = await askIndexers(ctx, idOf, backups, into, onAnswer && ((soFar, waitingFor, now) => onAnswer([...first, ...soFar], waitingFor, () => [...first, ...now()])));
+    const backupHalf = async (first: any[], into: AskedIndexer[], onAnswer?: OnAnswer, onError?: () => void) => {
+      const more = await askIndexers(ctx, idOf, backups, into, onAnswer && ((soFar, waitingFor, now) => onAnswer([...first, ...soFar], waitingFor, () => [...first, ...now()])), undefined, onError);
       return mergeFound([...first, ...more]);
     };
     let results: any[];
     if (backups.length === 0 || others.length === 0) {
-      results = await askIndexers(ctx, idOf, enabled, asked, opts.onAnswer);
+      results = await askIndexers(ctx, idOf, enabled, asked, opts.onAnswer, undefined, noteError);
     } else {
       const { holdsSure } = opts;
       const heard = new Set<string>();
@@ -165,25 +169,29 @@ export function indexerSearch(ctx: SearchContext, opts: IndexerSearchOptions): P
         const out = opts.onAnswer!(soFar, waitingFor, now);
         if (out) decide({ backup: 'not needed' });
         return out;
-      }), heard);
+      }), heard, noteError);
       if (backup || holdsSure(first)) {
         decide({ backup: 'not needed' });
         results = first;
+        const firstAnswered = memory.answered() && !caught;
         // Asked later by the hunt, when every sure Source of it failed: the same half, in the title's search.
-        opts.onLater?.(() => inSearch(async () => {
+        opts.onLater?.(() => inSearch(async lateMemory => {
           const late: AskedIndexer[] = [];
-          const found = await backupHalf(first, late);
+          let lateCaught = false;
+          const found = await backupHalf(first, late, undefined, () => { lateCaught = true; });
           if (devSwitchOn()) logPassLines(ctx, ASKED_LATE, backups, late, markSources(found, title));
-          return found;
+          return { found, allAnswered: firstAnswered && lateMemory.answered() && !lateCaught };
         }, devSwitchOn()));
       } else {
         decide({ backup: 'asked', why: first.length > 0 ? 'no sure Source' : heard.size > 0 ? 'nothing found' : 'no answer' });
-        results = await backupHalf(first, asked, opts.onAnswer);
+        results = await backupHalf(first, asked, opts.onAnswer, noteError);
       }
     }
+    const allAnswered = memory.answered() && !caught;
+    opts.onAnswered?.(allAnswered);
     // One miss forgets it: the remembered way was asked, answered, and found nothing. A search an indexer did not
     // answer (a timeout, an error) is no miss.
-    if (ctx.remembered && memory.asked() && memory.answered() && !results.some(r => (r.foundBy ?? []).some(isMemoryWay))) {
+    if (ctx.remembered && memory.asked() && allAnswered && !results.some(r => (r.foundBy ?? []).some(isMemoryWay))) {
       forgetSearchWay(ctx.remembered.show, 'it found nothing');
     }
     if (dev) {
@@ -214,7 +222,7 @@ export type OnAnswer = (sources: any[], waitingFor: string[], now: () => any[]) 
  *  the backups were not needed: asks them, for the hunt whose every sure Source failed, and answers every
  *  indexer's Releases, the backups' among them. Each call asks again: its one caller, the showing's offer
  *  (`offerBackups`), calls it once. */
-export interface KaijuAnswer { indexer: any[]; backup?: BackupAsked; askBackups?: () => Promise<KaijuAnswer> }
+export interface KaijuAnswer { indexer: any[]; allAnswered: boolean; backup?: BackupAsked; askBackups?: () => Promise<KaijuAnswer> }
 
 /** Kaiju Search's answer for the list. `late`: every indexer's answer, when the list goes out before every search is
  *  in (`notWaitedFor`: the indexers it holds nothing of, by name); the Releases already listed come first in it, in their order.
@@ -245,12 +253,14 @@ export async function kaijuSearch(ctx: SearchContext, rule: Pick<ListRule, 'hold
   let goOut!: (out: Early) => void;
   const early = new Promise<Early>(resolve => { goOut = resolve; });
   let gone = false;
+  let allAnswered = true;
   let backup: BackupAsked | undefined;
-  let backupsLater: (() => Promise<any[]>) | undefined;
+  let backupsLater: (() => Promise<{ found: any[]; allAnswered: boolean }>) | undefined;
   const holdsSure = (soFar: any[]) => rule.holdsSure(mergeReleases(mergeFound(soFar)));
   const sources = indexerSearch(ctx, {
     holdsSure,
     onBackup: b => { backup = b; },
+    onAnswered: a => { allAnswered = a; },
     onLater: ask => { backupsLater = ask; },
     onAnswer: (soFar, waitingFor, now) => {
       if (waitingFor.length === 0 || gone) return false;
@@ -266,12 +276,12 @@ export async function kaijuSearch(ctx: SearchContext, rule: Pick<ListRule, 'hold
   // The backups' later ask, after every other indexer has answered. Asked once per showing by its one caller, the
   // showing's offer (`backupsOf` in src/play/backupAsk.ts keeps the answer).
   const askBackups = (): Promise<KaijuAnswer> => all.then(() => (backupsLater ? backupsLater() : Promise.reject(new Error('Kaiju Search kept no later ask of the backups'))))
-    .then(found => ({ indexer: mergeReleases(found), backup: ASKED_LATE }));
+    .then(({ found, allAnswered: backupsAnswered }) => ({ indexer: mergeReleases(found), allAnswered: backupsAnswered, backup: ASKED_LATE }));
   const backupOf = () => (backup ? { backup, ...(backup.backup === 'not needed' ? { askBackups } : {}) } : {});
   const all: Promise<KaijuAnswer> = sources.then(found => {
     const indexer = mergeReleases(found);
     if (devSwitchOn()) logStrictAlone(searchLog(ctx), markSources(indexer, title));
-    return { indexer, ...backupOf() };
+    return { indexer, allAnswered, ...backupOf() };
   });
   all.catch(() => {});
   const first = await Promise.race([early.then(out => ({ out })), all.then(answer => ({ answer }))]);
@@ -282,7 +292,7 @@ export async function kaijuSearch(ctx: SearchContext, rule: Pick<ListRule, 'hold
   const looks = LATE_LOOKS_MS.map(ms => new Promise<any[] | undefined>(resolve => {
     setTimeout(() => resolve(whole ? undefined : mergeReleases(mergeFound(now()))), ms);
   }));
-  return { indexer: mergeReleases(mergeFound(first.out.soFar)), late: all, looks, ...(first.out.notWaitedFor.length > 0 ? { notWaitedFor: first.out.notWaitedFor } : {}), ...backupOf() };
+  return { indexer: mergeReleases(mergeFound(first.out.soFar)), allAnswered: false, late: all, looks, ...(first.out.notWaitedFor.length > 0 ? { notWaitedFor: first.out.notWaitedFor } : {}), ...backupOf() };
 }
 
 /** A dev `search` step line for this title (names and numbers only). */
@@ -330,7 +340,7 @@ const ALT_SEARCHES = 1000;
 
 /** Kaiju Search over these Newznab indexers, inside the title's Search Flow (`withFlowTitle`), by the IDs `idOf` gives. `asked` gets
  *  every indexer asked and the IDs it was asked by; `heard`, each indexer a request of which was answered. */
-async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: UsenetIndexer[], asked: AskedIndexer[], onAnswer?: OnAnswer, heard?: Set<string>): Promise<any[]> {
+async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: UsenetIndexer[], asked: AskedIndexer[], onAnswer?: OnAnswer, heard?: Set<string>, onError?: () => void): Promise<any[]> {
   const kind = ctx.type === 'movie' ? 'movie' as const : 'tv' as const;
   const { type, imdbId, title, year, country, season, episode, episodesInSeason, isAnime, titleYear, episodeAired } = ctx;
   const additionalTitles = namesAsked(ctx.otherNames, 'asked'), searchAliases = namesAsked(ctx.otherNames, 'short');
@@ -481,6 +491,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
 
           return allMethodResults.map(r => ({ ...r, indexerName: indexer.name }));
         } catch (error) {
+          onError?.();
           if (searcher.timedOut) timedOutIndexers.add(indexer.name);
           const responseTime = Date.now() - startTime;
           trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
@@ -522,6 +533,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
             trackPass(indexer.name, searcher, responseTime, altResults.length);
             return altResults.map(r => ({ ...r, indexerName: indexer.name }));
           } catch (error) {
+            onError?.();
             if (searcher.timedOut) timedOutIndexers.add(indexer.name);
             const responseTime = Date.now() - startTime;
             trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
@@ -593,6 +605,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
                 trackPass(indexer.name, searcher, responseTime, fbResults.length);
                 return fbResults.map(r => ({ ...r, indexerName: indexer.name }));
               } catch (error) {
+                onError?.();
                 if (searcher.timedOut) timedOutIndexers.add(indexer.name);
                 const responseTime = Date.now() - startTime;
                 trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
@@ -665,6 +678,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
                 trackPass(indexer.name, searcher, responseTime, fbResults.length);
                 return fbResults.map(result => ({ ...result, indexerName: indexer.name }));
               } catch (error) {
+                onError?.();
                 if (searcher.timedOut) timedOutIndexers.add(indexer.name);
                 const responseTime = Date.now() - startTime;
                 trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
@@ -711,6 +725,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
               trackPass(indexer.name, searcher, responseTime, r.length);
               return r.map(result => ({ ...result, indexerName: indexer.name }));
             } catch (error) {
+              onError?.();
               if (searcher.timedOut) timedOutIndexers.add(indexer.name);
               const responseTime = Date.now() - startTime;
               trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
@@ -758,6 +773,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
                   trackPass(indexer.name, searcher, responseTime, fbResults.length);
                   return fbResults.map(result => ({ ...result, indexerName: indexer.name }));
                 } catch (error) {
+                  onError?.();
                   if (searcher.timedOut) timedOutIndexers.add(indexer.name);
                   const responseTime = Date.now() - startTime;
                   trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
@@ -797,6 +813,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
           trackPass(indexer.name, searcher, Date.now() - startTime, r.length);
           return foundByName(r, title).map(result => ({ ...result, indexerName: indexer.name }));
         } catch (error) {
+          onError?.();
           if (searcher.timedOut) timedOutIndexers.add(indexer.name);
           trackQuery(indexer.name, false, Date.now() - startTime, 0, error instanceof Error ? error.message : 'Unknown error');
           slog(`❌ Error in yearless film search for ${indexer.name}: ${error instanceof Error ? error.message : 'Unknown error'}`);

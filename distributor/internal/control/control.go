@@ -101,6 +101,7 @@ func New(d Deps) http.Handler {
 
 	h.mux.HandleFunc("PUT /v1/config", h.handleConfig)
 	h.mux.HandleFunc("GET /v1/health", h.handleHealth)
+	h.mux.HandleFunc("GET /v1/live", h.handleLive)
 	h.mux.HandleFunc("POST /v1/login-test", h.handleLoginTest)
 	h.mux.HandleFunc("POST /v1/copies", h.handleCopies)
 	h.mux.HandleFunc("POST /v1/copies/{id}/refuse", h.handleRefuse)
@@ -203,6 +204,29 @@ func (h *handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Pool:       h.Pool.Status(),
 		Playing:    playing,
 		Copies:     copyCount,
+	})
+}
+
+func (h *handler) handleLive(w http.ResponseWriter, r *http.Request) {
+	st := h.Pool.Status()
+	byCopy := map[string]int{}
+	other := 0
+	if lc, ok := h.Pool.(interface{ LiveConns() (map[string]int, int) }); ok {
+		byCopy, other = lc.LiveConns()
+	}
+	liveCopies := make([]api.LiveCopy, 0)
+	for _, name := range h.backendNames {
+		if reg := h.Copies[name]; reg != nil {
+			liveCopies = append(liveCopies, reg.LiveCopies(name, 160)...)
+		}
+	}
+	writeJSON(w, http.StatusOK, api.LiveSnapshot{
+		Plan:   st.Plan,
+		Open:   st.Open,
+		Busy:   st.Busy,
+		ByCopy: byCopy,
+		Other:  other,
+		Copies: liveCopies,
 	})
 }
 

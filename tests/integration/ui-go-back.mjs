@@ -71,12 +71,12 @@ try {
     assert.equal(helper.request(), null);
   });
 
-  await check('the Account page offers the Version before, and says that settings changed since are lost; not without a login', async () => {
+  await check('the Account page offers the Version before, and says that settings changed since are lost and that install links go back too; not without a login', async () => {
     helper.put('helper.json', { address: '192.168.1.20', port: 1337, before: '0.1.1' });
     await visit();
     await button.waitFor();
     assert.equal(await button.evaluate((b) => document.getElementById(b.getAttribute('aria-describedby')).textContent),
-      'Going back to 0.1.1 brings back the settings from before the update to 0.1.2. Settings changed since then are lost.');
+      'Going back to 0.1.1 brings back the settings from before the update to 0.1.2. Settings changed since then are lost. Install links go back too: one replaced since then works again, and its new link stops. Versions before 0.5.0 did not require a login: going back can reopen your settings with no sign-in.');
     assert.equal((await goBack({ version: '0.1.1' }, {})).status, 401);
     assert.equal((await goBack({ version: '0.1.0' })).status, 400);
     assert.equal(helper.request(), null);
@@ -87,7 +87,7 @@ try {
     helper.renew('playing');
     await button.click();
     const asks = page.getByRole('dialog', { name: 'Go back to Codename: Kaiju 0.1.1' });
-    await asks.getByText('A video is playing; it will stop for about a minute. Settings changed since the update to 0.1.2 are lost. Go back anyway?', { exact: true }).waitFor();
+    await asks.getByText('A video is playing; it will stop for about a minute. Settings changed since the update to 0.1.2 are lost. Install links go back too: one replaced since then works again, and its new link stops. Versions before 0.5.0 did not require a login: going back can reopen your settings with no sign-in. Go back anyway?', { exact: true }).waitFor();
     assert.equal(helper.request(), null);
     await asks.getByRole('button', { name: 'Go back anyway' }).click();
     await says(WORKING);
@@ -246,6 +246,30 @@ try {
     } finally {
       for (const s of [proxy, website]) { s.closeAllConnections(); s.close(); }
     }
+  });
+
+  await check('going back to 0.5.0 or newer does not show the pre-0.5.0 no-login warning', async () => {
+    env.CODENAME_KAIJU_VERSION = '0.5.1';
+    helper.put('helper.json', { address: '192.168.1.20', port: 1337, before: '0.5.0' });
+    helper.renew('playing');
+    await world.restart();
+    await visit();
+    await part.getByText('Codename: Kaiju runs 0.5.1', { exact: true }).waitFor();
+    const goBack050 = part.getByRole('button', { name: 'Go back to 0.5.0', exact: true });
+    await goBack050.waitFor();
+    assert.equal(
+      await goBack050.evaluate((b) => document.getElementById(b.getAttribute('aria-describedby')).textContent),
+      'Going back to 0.5.0 brings back the settings from before the update to 0.5.1. Settings changed since then are lost. Install links go back too: one replaced since then works again, and its new link stops.',
+    );
+    await goBack050.click();
+    const asks = page.getByRole('dialog', { name: 'Go back to Codename: Kaiju 0.5.0' });
+    await asks.getByText(
+      'A video is playing; it will stop for about a minute. Settings changed since the update to 0.5.1 are lost. Install links go back too: one replaced since then works again, and its new link stops. Go back anyway?',
+      { exact: true },
+    ).waitFor();
+    await asks.getByRole('button', { name: 'Cancel' }).click();
+    helper.remove('playing');
+    assert.equal(helper.request(), null);
   });
   report.status = report.results.every((r) => r.status === 'pass') ? 'pass' : 'fail';
 } catch (e) {

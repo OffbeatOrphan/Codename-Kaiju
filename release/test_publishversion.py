@@ -60,7 +60,18 @@ services:
     ports: ["${{CODENAME_KAIJU_PORT:-1337}}:1337"]
     volumes: ["./config:/app/config"]
     restart: unless-stopped
+    depends_on:
+      altmount: {{ condition: service_healthy }}
+# dev-block: begin
+      config-owner: {{ condition: service_completed_successfully }}
+# dev-block: end
 
+# dev-block: begin
+  config-owner:
+    build: .
+    image: codename-kaiju:dev
+    user: "0:0"
+# dev-block: end
   # AltMount's official image, pinned by tag and fingerprint
   altmount:
     image: ghcr.io/kipsilabs/altmount:v0.4.0@{AM.split('@')[1]}
@@ -425,6 +436,12 @@ class DraftTest(PublishCase):
         self.assertIn('    volumes: ["./config:/app/config"]', lines)  # the rest kept as it is
         self.assertIn('Codename: Kaiju 0.1.0', lines[0])
 
+    def test_what_only_the_development_copy_runs_is_left_out_of_a_versions_compose_file(self):
+        """The one-off container that gives the development copy's folder to its user never reaches an installed copy."""
+        compose = self.draft('v0.1.0')[0]['assets']['docker-compose.yml']
+        self.assertNotRegex(compose, r'config-owner|dev-block|user: "0:0"')
+        self.assertIn('      altmount: { condition: service_healthy }', compose)  # the line beside the cut ones stays
+
     def test_the_repos_own_compose_file_makes_one_with_its_altmount(self):
         """The real docker-compose.yml: a change the script cannot follow fails here, not when a Version is
         made. Its AltMount is the one the development copy runs."""
@@ -439,7 +456,9 @@ class DraftTest(PublishCase):
         self.assertEqual(re.findall(r'(?m)^\s+image: (\S+)$', compose), [f'{IMAGE}@{DIGEST}', pin[0][len('image: '):]])
         self.assertEqual(json.loads(made['assets']['codename-kaiju-version.json'])['altmount'], f'{pin[1]}@{pin[2]}')
         # no development comment reaches a user: the dev line's marker, test files, issue numbers
-        self.assertNotRegex(compose, r'# dev:|tests?/|\.test\.|#\d{3}')
+        self.assertNotRegex(compose, r'# dev:|dev-block|config-owner|tests?/|\.test\.|#\d{3}')
+        self.assertNotRegex(compose, r'(?m)^\s+user: "?0')  # no installed container runs as root by this file
+        self.assertEqual(compose.count('cap_drop: [ALL]'), 2)  # both keep only the powers they list
         self.assertIn("# AltMount's official image", compose)  # the user's comments stay
 
     def test_the_notes_are_the_written_text_and_nothing_of_the_commits(self):

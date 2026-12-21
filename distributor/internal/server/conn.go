@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"kaiju/distributor/internal/copies"
 	"kaiju/distributor/internal/nntp"
 	"kaiju/distributor/internal/settings"
 )
@@ -171,6 +172,9 @@ func (d *doorState) ask(ctx context.Context, sl *slot) {
 	case sl.verb == nntp.BODY && p.Held != nil:
 		sl.rep = reply{status: statusLine(nntp.BODY, sl.msgid), body: p.Held}
 	case p.State.Playing:
+		if sl.verb == nntp.BODY && d.door.Copies != nil {
+			d.door.Copies.MarkPiece(p.CopyID, sl.msgid, copies.PieceRead)
+		}
 		sl.ask = d.join(sl.verb, sl.msgid, nntp.Playback, sl.readAt)
 	default:
 		sl.ask = d.join(sl.verb, sl.msgid, nntp.Prepare, sl.readAt)

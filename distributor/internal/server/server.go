@@ -384,11 +384,16 @@ func (d *doorState) join(verb nntp.Verb, msgid string, prio nntp.Priority, readA
 
 func (d *doorState) submitLocked(a *ask) {
 	ctx, cancel := context.WithCancel(d.srv.ctx)
+	copyID := ""
+	if d.door.Copies != nil {
+		copyID = d.door.Copies.Piece(a.key.msgid).CopyID
+	}
 	p := d.srv.up.Submit(ctx, nntp.Request{
 		Verb:     a.key.verb,
 		MsgID:    a.key.msgid,
 		Priority: a.prio,
 		Side:     d.door.Side,
+		CopyID:   copyID,
 	})
 	a.pending, a.cancel = p, cancel
 	d.srv.wg.Go(func() { d.follow(a, p) })

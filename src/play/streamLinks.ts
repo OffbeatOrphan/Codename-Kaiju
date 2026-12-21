@@ -68,12 +68,14 @@ const lineOf = (ref: string, { source, at }: Kept): string => JSON.stringify({ r
 function save(added: string[]): void {
   if (!added.length && !writeWhole) return;
   try {
+    fs.mkdirSync(path.dirname(STREAM_LINKS_FILE), { recursive: true });
     if (writeWhole || lines + added.length > 2 * STREAM_LINKS_MAX) {
       replaceFile(STREAM_LINKS_FILE, [...kept].map(([ref, entry]) => lineOf(ref, entry)).join(''), 0o600);
       lines = kept.size;
       writeWhole = false;
     } else {
       fs.appendFileSync(STREAM_LINKS_FILE, added.join(''), { mode: 0o600 });
+      fs.chmodSync(STREAM_LINKS_FILE, 0o600);
       lines += added.length;
     }
   } catch (err) {

@@ -1,7 +1,7 @@
 // The Status page through a real browser: the real Codename: Kaiju server serves the built UI
 // with its fakes on loopback (ui-world/world.mjs), plus one more indexer of this suite's own that refuses every request
 // as a wrong API key does. Headless Chromium, signed in, reads the verdict and its one action, the connections, real
-// plays made through the play route (one that plays, one that does not), Today, and Clear cache.
+// plays made through the play route (one that plays, one that does not), Today, Clear cache and Clear history.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -117,6 +117,9 @@ try {
   offer('status-good', GOOD);
   offer('status-dead', DEAD, { dead: true });
   offer('status-tv', TV_GOOD);
+  // Three whose video is still to come when the history is cleared: one that then plays, one that then fails, one pressed again.
+  const COMING = ['plays', 'fails', 'again'].map((how) => ({ tag: `status-${how}`, title: `Codename.Kaiju.Status.Coming.${how}.2026.1080p.WEB-DL.H264-GRP` }));
+  for (const { tag, title } of COMING) offer(tag, title);
   await world.restart(); // the server reads the links' Sources when it starts
 
   await check('recent plays show a play that played in N s and a failed play with its reason; Today counts them', async () => {
@@ -227,6 +230,127 @@ try {
     await page.locator('main h1').filter({ hasText: 'Status' }).waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-search-target') === 'clear-cache');
     assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Clear cache');
+    await ctx.close();
+  });
+
+  // Last of the checks that need plays: the history is gone after it.
+  await check('Clear history asks first, then empties the saved plays; a film under way and its link play on', async () => {
+    const onDisk = () => fs.readFileSync(root + '/config/plays.json', 'utf8');
+    const watching = await fetch(`${base}/${user.manifestKey}/play/stream/${encodeURIComponent(GOOD)}?t=${links['status-good']}`);
+    assert.equal(watching.status, 200);
+    const film = watching.body.getReader();
+    let got = (await film.read()).value.length;
+    const { ctx, page } = await open();
+    await page.goto(base + '/status');
+    const recent = page.getByRole('region', { name: 'Recent plays' });
+    const clear = recent.getByRole('button', { name: 'Clear history' });
+    const dialog = page.getByRole('dialog', { name: 'Clear the play history?' });
+    await recent.getByText(DEAD).waitFor({ timeout: 30_000 });
+
+    await clear.click();
+    await dialog.getByText(/Every saved play goes/).waitFor();
+    assert.deepEqual((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), []);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await clear.evaluate((e) => e === document.activeElement), true, 'focus is back on Clear history');
+    assert.ok(onDisk().includes(DEAD), 'Cancel clears nothing');
+
+    // A folder that can't be written to: it says so, and the plays stay, on the page and on the disk.
+    fs.chmodSync(root + '/config', 0o555);
+    try {
+      await clear.click();
+      await dialog.getByRole('button', { name: 'Clear history' }).click();
+      await dialog.getByRole('alert').filter({ hasText: /^Not cleared\. .*settings folder/ }).waitFor();
+    } finally {
+      fs.chmodSync(root + '/config', 0o755);
+    }
+    assert.ok(onDisk().includes(DEAD));
+    assert.equal((await (await api('/api/status')).json()).plays.length, 3);
+
+    await dialog.getByRole('button', { name: 'Clear history' }).click();
+    await recent.getByText('History cleared').waitFor();
+    await recent.getByText(/^Nothing played yet/).waitFor();
+    assert.equal(await recent.getByRole('listitem').count(), 0);
+    assert.match(await page.getByRole('region', { name: 'Today' }).innerText(), /Plays[\s\S]*\b0\b[\s\S]*Did not play[\s\S]*\b0\b/);
+    for (const title of [GOOD, DEAD, TV_GOOD]) assert.ok(!onDisk().includes(title), `${title} is off the disk`);
+
+    // The film goes on to its end, and a seek in it is no new play.
+    for (let r; !(r = await film.read()).done;) got += r.value.length;
+    assert.equal(got, 64 * 1024);
+    const seek = await fetch(watching.url, { headers: { Range: 'bytes=1000-1999' } });
+    assert.equal(seek.status, 206);
+    assert.equal((await seek.arrayBuffer()).byteLength, 1000);
+    await press('status-good', GOOD);
+    const now = await (await api('/api/status')).json();
+    assert.deepEqual([now.plays, now.today], [[], { plays: 0, failed: 0, medianSeconds: null }]);
+
+    // Still empty after a restart, and the Player's saved link still plays: a new play, the only one in the history.
+    await world.restart();
+    assert.deepEqual((await (await api('/api/status')).json()).plays, []);
+    await press('status-good', GOOD);
+    assert.deepEqual((await (await api('/api/status')).json()).plays.map((p) => p.title), [GOOD]);
+    await ctx.close();
+  });
+
+  await check('a press from before Clear history stays out of it, whether its video comes or not; a press after it is recorded', async () => {
+    const history = async () => (await (await api('/api/status')).json()).plays.map((p) => [p.title, p.result]);
+    const clear = async () => assert.equal((await api('/api/status/clear-history', { method: 'POST' })).status, 200);
+    const [plays, fails, again] = COMING;
+    for (const { tag } of COMING) world.backend.slowImports(tag, 60_000);
+    /** Press an entry and wait until its import is under way: `video` is the bytes the Player gets, still to come. */
+    const pressed = async ({ tag, title }, signal) => {
+      const video = fetch(`${base}/${user.manifestKey}/play/stream/${encodeURIComponent(title)}?t=${links[tag]}`, { signal })
+        .then(async (r) => { assert.equal(r.status, 200); return (await r.arrayBuffer()).byteLength; });
+      video.catch(() => {});
+      for (const until = Date.now() + 20_000; world.backend.queued(tag) !== 'processing';) {
+        assert.ok(Date.now() < until, `${tag}'s import under way within 20 s`);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return { video };
+    };
+
+    // Its video comes after the clearing: it plays, and neither it nor a seek in it is written into the history.
+    const film = await pressed(plays);
+    await clear();
+    world.backend.finishImport(plays.tag);
+    assert.equal(await film.video, 64 * 1024, 'the film itself is not touched');
+    assert.deepEqual(await history(), [], 'it was pressed before the clearing');
+    await press(plays.tag, plays.title);
+    assert.deepEqual(await history(), [], 'a seek in it is no new play');
+    assert.ok(!fs.readFileSync(root + '/config/plays.json', 'utf8').includes(plays.title), 'nor is it on the disk');
+
+    // Its video never comes: no failed play is written either. Pressed again after that, it is a play of its own.
+    const lost = await pressed(fails);
+    await clear();
+    world.backend.giveUp(fails.tag);
+    assert.notEqual(await lost.video, 64 * 1024, 'the failure video');
+    assert.deepEqual(await history(), [], 'its failure is not written');
+    await press(fails.tag, fails.title);
+    assert.deepEqual(await history(), [[fails.title, 'failed']], 'pressed after the clearing: recorded');
+
+    // Pressed, left, cleared and pressed again at once, its video still to come: the second press is recorded, once.
+    const left = new AbortController();
+    await pressed(again, left.signal);
+    await clear();
+    left.abort();
+    const second = await pressed(again);
+    world.backend.finishImport(again.tag);
+    assert.equal(await second.video, 64 * 1024);
+    assert.deepEqual(await history(), [[again.title, 'played']]);
+    for (const { tag } of COMING) world.backend.slowImports(tag, 0);
+  });
+
+  await check('the search box finds Clear history and Enter puts focus on its button, which asks', async () => {
+    const { ctx, page } = await open();
+    await page.goto(base + '/indexers');
+    await page.locator('main h1').filter({ hasText: 'Indexers' }).waitFor();
+    await page.keyboard.press('/');
+    await page.keyboard.type('clear history');
+    await page.getByRole('option', { name: /Clear history/ }).waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-search-target') === 'clear-history');
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: 'Clear the play history?' }).waitFor();
     await ctx.close();
   });
 

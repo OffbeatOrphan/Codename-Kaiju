@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -423,8 +424,46 @@ func (am *AltMount) writeProvider(ctx context.Context, prov map[string]any) erro
 	return nil
 }
 
+const uploadRaceRetryDelay = 100 * time.Millisecond
+
+// isUploadRace500 matches pinned AltMount v0.4.0's AddToQueue/ensurePersistentNzb race response:
+// HTTP 500 with error.message == "NZB processing failed" (distinct from genuine import errors
+// whose error.message carries the specific reason, such as truncated RAR archives).
+func isUploadRace500(status int, raw string) bool {
+	if status != http.StatusInternalServerError {
+		return false
+	}
+	var env struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	return json.Unmarshal([]byte(raw), &env) == nil && env.Error.Message == "NZB processing failed"
+}
+
 // SubmitNZB uploads an NZB via POST /api/nzb/streams and returns the resolved video path.
+// On AltMount v0.4.0's AddToQueue/ensurePersistentNzb race (HTTP 500 "NZB processing failed"),
+// it pauses briefly and retries the upload once.
 func (am *AltMount) SubmitNZB(ctx context.Context, nzb []byte, uploadName string, timeoutSec, season, episode int) (SubmitResult, error) {
+	start := time.Now()
+	res, err := am.submitNZBOnce(ctx, nzb, uploadName, timeoutSec, season, episode)
+	if err != nil || !isUploadRace500(res.StatusCode, res.RawBody) {
+		return res, err
+	}
+	timer := time.NewTimer(uploadRaceRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		res.Elapsed = time.Since(start)
+		return res, ctx.Err()
+	case <-timer.C:
+	}
+	res, err = am.submitNZBOnce(ctx, nzb, uploadName, timeoutSec, season, episode)
+	res.Elapsed = time.Since(start)
+	return res, err
+}
+
+func (am *AltMount) submitNZBOnce(ctx context.Context, nzb []byte, uploadName string, timeoutSec, season, episode int) (SubmitResult, error) {
 	if !strings.HasSuffix(uploadName, ".nzb") {
 		uploadName += ".nzb"
 	}
@@ -636,8 +675,9 @@ func parseSlogLine(ln string) (slogEntry, bool) {
 	}, true
 }
 
-// own502 finds 502 as a number of its own, not as the end of a longer one such as a duration (0.001120502).
-var own502 = regexp.MustCompile(`(^|[^0-9.])502[ :]`)
+// own502 finds 502 as a number of its own (in lower-cased text), not as the end of a longer one such as a duration
+// (0.001120502) or of a release's tag (kj-d8dea502). A line break written out (\n) may stand before it.
+var own502 = regexp.MustCompile(`(^|[^0-9a-z.]|\\[nrt])502[ :]`)
 
 func mentions502(s string) bool {
 	lower := strings.ToLower(s)
@@ -662,8 +702,40 @@ func isProviderDropMsg(msg string) bool {
 	return hasProv && hasDrop
 }
 
-// ProbeDropLog runs a positive control against real pinned AltMount pointed at a 502-answering NNTP stub,
-// returning the exact provider-drop slog msg strings AltMount writes when hit by a 502.
+// providerGone finds what AltMount v0.4.0 says once its only server is dropped: "no main providers" to every request until
+// it takes the server back 30 s later, and a bare "all providers exhausted" to one that was under way at the drop. With a
+// reason after it ("all providers exhausted: ...") a request failed, which is no drop by itself.
+// The bare one can also mean, very rarely, a request given up at the very moment its answer came, with the server still
+// there: what to think of if the exam's last step fails on such a line with no "no main providers" near it.
+var providerGone = regexp.MustCompile(`no main providers|all providers exhausted($|[^:])`)
+
+func saysProviderGone(s string) bool {
+	return providerGone.MatchString(strings.ToLower(s))
+}
+
+// dropLines are the lines that say AltMount dropped its server or was answered 502. The exam's last step and its positive
+// control both read the log with it. The control passes only on a line of saysProviderGone, so it proves that a real drop is
+// noticed by that one. It does not prove the other two, isProviderDropMsg and mentions502, which only make the last step
+// stricter.
+func dropLines(lines []string) []string {
+	var hits []string
+	for _, ln := range lines {
+		ev, ok := parseSlogLine(ln)
+		if !ok {
+			ev = slogEntry{err: ln}
+		}
+		if isProviderDropMsg(ev.msg) || mentions502(ev.msg) || mentions502(ev.err) ||
+			saysProviderGone(ev.msg) || saysProviderGone(ev.err) {
+			hits = append(hits, ln)
+		}
+	}
+	return hits
+}
+
+// ProbeDropLog is the positive control: it points the real pinned AltMount at a stub that answers 502, and returns the
+// log lines that tell of the drop. AltMount asks for the film's piece twice at once (STAT and BODY) and drops the server at
+// the first 502, so the log holds the 502 itself only when it takes the STAT's first. That the server is gone it says every
+// time, and that is what must be found.
 func ProbeDropLog(ctx context.Context, image string) ([]string, error) {
 	probeAM, err := StartAltMount(ctx, image)
 	if err != nil {
@@ -696,6 +768,9 @@ func ProbeDropLog(ctx context.Context, image string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read probe logs before 502: %w", err)
 	}
+	if hits := dropLines(before); len(hits) > 0 {
+		return nil, fmt.Errorf("AltMount's log says its server was dropped before any 502:\n%s", strings.Join(hits, "\n"))
+	}
 
 	rel, err := films.Build(films.Spec{
 		Kind: films.KindPlainMKV, Name: "Probe.Drop.2026.1080p",
@@ -710,46 +785,19 @@ func ProbeDropLog(ctx context.Context, image string) ([]string, error) {
 		return nil, fmt.Errorf("502 positive control never received a STAT/BODY request from AltMount")
 	}
 
-	seen := make(map[string]bool)
-	var dropMsgs []string
-	var newLines []string
-	saw502Log := false
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		after, err := probeAM.Logs(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("read probe logs after 502: %w", err)
 		}
-		beforeSet := make(map[string]int, len(before))
-		for _, ln := range before {
-			beforeSet[ln]++
+		hits := dropLines(after)
+		if slices.ContainsFunc(hits, saysProviderGone) {
+			return hits, nil
 		}
-		newLines = newLines[:0]
-		for _, ln := range after {
-			if beforeSet[ln] > 0 {
-				beforeSet[ln]--
-				continue
-			}
-			newLines = append(newLines, ln)
-		}
-		for _, ln := range newLines {
-			ev, ok := parseSlogLine(ln)
-			if !ok {
-				if mentions502(ln) {
-					saw502Log = true
-				}
-				continue
-			}
-			if mentions502(ev.msg) || mentions502(ev.err) {
-				saw502Log = true
-			}
-			if isProviderDropMsg(ev.msg) && !seen[ev.msg] {
-				seen[ev.msg] = true
-				dropMsgs = append(dropMsgs, ev.msg)
-			}
-		}
-		if len(dropMsgs) > 0 || saw502Log || time.Now().After(deadline) {
-			break
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("502 positive control saw %d 502 replies, but AltMount's log never said its server is gone (%d lines of a drop or a 502):\n%s",
+				sent502.Load(), len(hits), strings.Join(after, "\n"))
 		}
 		select {
 		case <-ctx.Done():
@@ -757,11 +805,6 @@ func ProbeDropLog(ctx context.Context, image string) ([]string, error) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	if len(dropMsgs) == 0 && !saw502Log {
-		return nil, fmt.Errorf("502 positive control saw %d 502 replies but matched 0 drop/502 log entries (new lines: %d):\n%s",
-			sent502.Load(), len(newLines), strings.Join(newLines, "\n"))
-	}
-	return dropMsgs, nil
 }
 
 func serve502Stub(conn net.Conn, sent502 *atomic.Int64) {
@@ -801,9 +844,9 @@ func serve502Stub(conn net.Conn, sent502 *atomic.Int64) {
 	}
 }
 
-// AssertNeverDroppedServer checks AltMount's logs against both exact drop messages from ProbeDropLog and 502 errors,
-// failing if the log cannot be read or has fewer than 20 lines.
-func (am *AltMount) AssertNeverDroppedServer(ctx context.Context, dropMsgs []string) error {
+// AssertNeverDroppedServer fails if AltMount's log says that it dropped its server or was answered 502, or if the log
+// cannot be read or has fewer than 20 lines.
+func (am *AltMount) AssertNeverDroppedServer(ctx context.Context) error {
 	lines, err := am.Logs(ctx)
 	if err != nil {
 		return err
@@ -818,25 +861,7 @@ func (am *AltMount) AssertNeverDroppedServer(ctx context.Context, dropMsgs []str
 		return fmt.Errorf("GET /api/system/pool/metrics failed (%d, %v): %s", st, err, string(body))
 	}
 
-	dropSet := make(map[string]bool, len(dropMsgs))
-	for _, m := range dropMsgs {
-		dropSet[m] = true
-	}
-
-	var hits []string
-	for _, ln := range lines {
-		ev, ok := parseSlogLine(ln)
-		if !ok {
-			if mentions502(ln) {
-				hits = append(hits, ln)
-			}
-			continue
-		}
-		if dropSet[ev.msg] || isProviderDropMsg(ev.msg) || mentions502(ev.msg) || mentions502(ev.err) {
-			hits = append(hits, ln)
-		}
-	}
-	if len(hits) > 0 {
+	if hits := dropLines(lines); len(hits) > 0 {
 		limit := min(len(hits), 10)
 		return fmt.Errorf("altmount log indicates server drop or 502 (%d matches):\n%s",
 			len(hits), strings.Join(hits[:limit], "\n"))

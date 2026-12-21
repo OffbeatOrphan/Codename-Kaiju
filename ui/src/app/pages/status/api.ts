@@ -67,6 +67,8 @@ export const getStatus = (fresh = false) => call<StatusData>(`/api/status${fresh
 
 export const clearCache = () => call<{ message: string }>('/api/status/clear-cache', 'POST');
 
+export const clearHistory = () => call<{ message: string }>('/api/status/clear-history', 'POST');
+
 type ConfigBody = { detailedLog?: boolean; error?: string; message?: string };
 
 /** Whether the log names titles, release names and usernames (Codename: Kaiju's settings, /api/config). */

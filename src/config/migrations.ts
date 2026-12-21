@@ -15,7 +15,7 @@
 
 import 'dotenv/config';
 import crypto from 'crypto';
-import { configData, saveConfigFile } from './schema.js';
+import { configData, configUnreadable, saveConfigFile } from './schema.js';
 import { migrateLegacyCaps } from './capsMigration.js';
 import { dropDeletedSettings, dropRemovedServices, DELETED_ENV, FIXED_ENV } from './deletedSettingsMigration.js';
 import { foldResultsSettings } from './resultsSettings.js';
@@ -29,8 +29,9 @@ import { migrateToHeadStart } from './headStartMigration.js';
   if (dropped.length > 0) console.log(`🧹 Dropped the settings of search services Codename: Kaiju no longer has: ${dropped.join(', ')}`);
 }
 
-// Migrate from .env if config is empty and .env has indexers
-if (configData.indexers.length === 0) {
+// Migrate from .env if config is empty and .env has indexers. A config.json that can't be read is not empty: nothing is
+// migrated in its place.
+if (!configUnreadable() && configData.indexers.length === 0) {
   const indexerUrls = process.env.INDEXER_URL?.split(',').map(s => s.trim()).filter(Boolean) || [];
   const indexerKeys = process.env.INDEXER_API_KEY?.split(',').map(s => s.trim()).filter(Boolean) || [];
 
@@ -183,7 +184,7 @@ if ((configData as any).gluetunUrl !== undefined || configData.proxyMode === 'gl
 }
 
 // The Ambush: a config that saved the old default, the Play entry on a press, gets the new one once.
-{
+if (!configUnreadable()) {
   if (migrateToHeadStart(configData as unknown as Record<string, unknown>)) {
     saveConfigFile(configData);
     console.log('✅ The Play entry begins when the list is asked for (the Ambush)');

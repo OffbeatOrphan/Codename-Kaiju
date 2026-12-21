@@ -265,6 +265,7 @@ func (c *check) ask(pieces, firsts []string, slow <-chan time.Time) bool {
 				c.yes++
 			}
 			c.g.markChecked(c.reg, c.id, r.msgid)
+			c.reg.MarkPiece(c.id, r.msgid, copies.PieceChecked)
 		}
 	}
 
@@ -284,7 +285,7 @@ func (c *check) ask(pieces, firsts []string, slow <-chan time.Time) bool {
 			out++
 			msgid := (*from)[0]
 			*from = (*from)[1:]
-			wait := c.g.stat(ctx, msgid, nntp.Check, c.set.RetryLate.D())
+			wait := c.g.stat(ctx, c.id, msgid, nntp.Check, c.set.RetryLate.D())
 			wg.Go(func() { results <- result{msgid: msgid, first: first, ans: wait()} })
 		}
 		if out == 0 {
@@ -344,10 +345,10 @@ func (c *check) bad(reason string) {
 
 // stat asks for a piece now; the function it gives waits for the answer. Once the ask has been on the wire for late, the
 // piece is asked again on another connection: the first yes or 430 wins, any other answer waits for the other ask.
-func (g *Gate) stat(ctx context.Context, msgid string, prio nntp.Priority, late time.Duration) func() nntp.Answer {
+func (g *Gate) stat(ctx context.Context, copyID, msgid string, prio nntp.Priority, late time.Duration) func() nntp.Answer {
 	ctx, giveUp := context.WithCancel(ctx)
 	submit := func(notOn int64) *nntp.Pending {
-		return g.up.Submit(ctx, nntp.Request{Verb: nntp.STAT, MsgID: msgid, Priority: prio, Side: nntp.KaijuSide, NotOn: notOn})
+		return g.up.Submit(ctx, nntp.Request{Verb: nntp.STAT, MsgID: msgid, Priority: prio, Side: nntp.KaijuSide, CopyID: copyID, NotOn: notOn})
 	}
 	one := submit(0)
 	return func() nntp.Answer {

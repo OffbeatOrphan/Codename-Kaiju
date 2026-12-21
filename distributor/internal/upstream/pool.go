@@ -504,6 +504,32 @@ func (p *Pool) Status() nntp.PoolStatus {
 	return st
 }
 
+// LiveConns returns per-copy active connection counts (plus unattributed busy count).
+// A pipelined connection is attributed to its highest-priority in-flight request's CopyID.
+func (p *Pool) LiveConns() (map[string]int, int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	byCopy := make(map[string]int)
+	other := 0
+	for _, c := range p.conns {
+		if len(c.inflight) == 0 {
+			continue
+		}
+		best := c.inflight[0]
+		for _, r := range c.inflight[1:] {
+			if r.Priority < best.Priority || (r.Priority == best.Priority && best.CopyID == "" && r.CopyID != "") {
+				best = r
+			}
+		}
+		if best.CopyID != "" {
+			byCopy[best.CopyID]++
+		} else {
+			other++
+		}
+	}
+	return byCopy, other
+}
+
 // Close ends every request with Reason "closed" and returns when nothing of the pool runs any more.
 func (p *Pool) Close() {
 	p.mu.Lock()

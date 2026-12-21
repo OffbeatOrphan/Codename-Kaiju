@@ -156,8 +156,8 @@ try {
   // Two Device profiles' links, the second's player still at an old address.
   const twoProfiles = { url: 'http://192.168.1.20:1337/stremio/synthetic-default-key/manifest.json', address: 'http://192.168.1.20:1337', from: 'helper',
     profiles: [
-      { name: 'King of the Kaiju', default: true, url: 'http://192.168.1.20:1337/stremio/synthetic-default-key/manifest.json' },
-      { name: "Mom's TV", default: false, url: 'http://192.168.1.20:1337/stremio/synthetic-tv-key/manifest.json', tvAddress: 'http://192.168.1.31:1337' },
+      { key: 'synthetic-default-key', name: 'King of the Kaiju', default: true, url: 'http://192.168.1.20:1337/stremio/synthetic-default-key/manifest.json' },
+      { key: 'synthetic-tv-key', name: "Mom's TV", default: false, url: 'http://192.168.1.20:1337/stremio/synthetic-tv-key/manifest.json', tvAddress: 'http://192.168.1.31:1337' },
     ] };
   const states = {
     // The name check switched off: its save answered here, so the server keeps the default for the next shot.
@@ -196,6 +196,18 @@ try {
         });
         await page.reload();
         await page.getByText('A Synthetic Show, S01E02').waitFor();
+      },
+      // Clear history asking first, over the page with plays.
+      'clear-history': async (page) => {
+        await signIn(page);
+        await page.route('**/api/status', async (r) => {
+          const json = await (await r.fetch()).json();
+          json.plays = [{ at: new Date(Date.now() - 5 * 60_000).toISOString(), title: 'A Synthetic Film (2026)', result: 'played', seconds: 4.2, release: 'A.Synthetic.Film.2026.1080p.WEB-DL', indexer: 'Fake indexer', failedSources: 0 }];
+          await r.fulfill({ json });
+        });
+        await page.reload();
+        await page.getByRole('button', { name: 'Clear history' }).click();
+        await page.getByRole('dialog', { name: 'Clear the play history?' }).waitFor();
       } },
     '/setup/connect': { 'new-version': newVersion },
     // The login: the recovery key after a change, "Forgot your login?" signed out, and the login an older copy still needs.
@@ -304,6 +316,38 @@ try {
         await page.route('**/api/install/link', (r) => r.fulfill({ json: twoProfiles }));
         await page.reload();
         await page.getByText("the Mom's TV link no longer reaches", { exact: false }).waitFor();
+      },
+      // "New link" on the second profile: the warning that comes first, naming it; then the new link shown at once.
+      'new-link-asks': async (page) => {
+        await page.route('**/api/install/link', (r) => r.fulfill({ json: twoProfiles }));
+        await page.reload();
+        await page.getByRole('button', { name: "New link for Mom's TV" }).click();
+        await page.getByRole('dialog').waitFor();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=dialog]')).opacity === '1'); // its fade-in
+      },
+      // The same, with Codename: Kaiju stopped meanwhile: what the dialog says when there is no answer.
+      'new-link-no-answer': async (page) => {
+        await page.unrouteAll();
+        await page.route('**/api/install/link', (r) => r.fulfill({ json: twoProfiles }));
+        await page.route('**/api/profiles/*/new-link', (r) => r.abort());
+        await page.reload();
+        await page.getByRole('button', { name: "New link for Mom's TV" }).click();
+        await page.getByRole('button', { name: "Make a new link for Mom's TV" }).click();
+        await page.getByText("Codename: Kaiju didn't answer.", { exact: false }).waitFor();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=dialog]')).opacity === '1');
+      },
+      'new-link-made': async (page) => {
+        const renewed = { ...twoProfiles, profiles: twoProfiles.profiles.map((p) => p.key === 'synthetic-tv-key'
+          ? { key: 'synthetic-new-key', name: p.name, default: false, url: 'http://192.168.1.20:1337/stremio/synthetic-new-key/manifest.json' } : p) };
+        await page.unrouteAll();
+        let done = false;
+        await page.route('**/api/install/link', (r) => r.fulfill({ json: done ? renewed : twoProfiles }));
+        await page.route('**/api/profiles/synthetic-tv-key/new-link', (r) => { done = true; return r.fulfill({ json: { key: 'synthetic-new-key', name: "Mom's TV" } }); });
+        await page.reload();
+        await page.getByRole('button', { name: "New link for Mom's TV" }).click();
+        await page.getByRole('button', { name: "Make a new link for Mom's TV" }).click();
+        await page.getByText('New link made.').waitFor();
+        await page.waitForLoadState('networkidle');
       },
       'address-box': async (page) => {
         await page.route('**/api/install/link', (r) => r.fulfill({ json: { url: null, askAddress: true,

@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"net"
 	"testing"
 	"time"
 
@@ -128,4 +129,44 @@ func TestQuietZone(t *testing.T) {
 	} else if err := f.check(2, body); err != nil {
 		t.Errorf("a split piece in the quiet zone came out wrong: %v", err)
 	}
+}
+
+// A port that another program took makes the tests pick another, not fail: a door's, and that of a provider still down.
+func TestTakenPortPicksAnother(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	taken := ln.Addr().String()
+	for i, door := range []string{"altmount", "kaiju"} {
+		t.Run(door, func(t *testing.T) {
+			picks := 0
+			p := startProgramAt(t, deadline(t), func() string {
+				picks++
+				if picks == i+1 {
+					return taken
+				}
+				return freeAddr(t)
+			})
+			if picks < 4 || p.altmount == taken || p.kaiju == taken {
+				t.Errorf("%d addresses picked, the doors at %s and %s; want both picked again, and none at %s", picks, p.altmount, p.kaiju, taken)
+			}
+			p.health()
+		})
+	}
+	t.Run("provider", func(t *testing.T) {
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				c.Close()
+			}
+		}()
+		if providerComesUp(t, deadline(t), taken) {
+			t.Errorf("a provider came up at %s, which is taken", taken)
+		}
+	})
 }

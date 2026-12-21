@@ -25,7 +25,7 @@
 
 import { Router, type Response } from 'express';
 import type { User } from '../types.js';
-import { isShort, LOGIN_NEEDED, LoginExists, MIN_PASSWORD_LENGTH, type LoginChange } from '../auth/auth.js';
+import { isShort, isTooLong, LOGIN_NEEDED, LoginExists, MIN_PASSWORD_LENGTH, PASSWORD_TOO_LONG, type LoginChange } from '../auth/auth.js';
 import type { Proof, Recovery } from '../auth/recovery.js';
 import { leaveMark, keepMark } from '../auth/mark.js';
 import { createGuesses, stillWaiting, type Guesses } from '../auth/guesses.js';
@@ -60,11 +60,15 @@ function readLogin(body: any, passwordField = 'password'): { username: string; p
   const password = typeof body?.[passwordField] === 'string' ? body[passwordField] : '';
   if (!username) return { field: 'username', error: 'Choose a username.' };
   if (password.length < MIN_PASSWORD_LENGTH) return { field: passwordField, error: `Use at least ${MIN_PASSWORD_LENGTH} characters.` };
+  if (isTooLong(password)) return { field: passwordField, error: PASSWORD_TOO_LONG };
   return { username, password };
 }
 
 const couldNotSave = (res: Response) =>
   res.status(500).json({ error: 'Not changed: Codename: Kaiju could not save the login. Check its config folder can be written, then try again.' });
+
+/** The install keys a user's profiles have now. A key that was replaced stays in the file, never in an answer. */
+const shown = (manifests: User['manifests']) => manifests.map(({ formerKeys: _kept, ...profile }) => profile);
 
 export function createAuthRoutes(deps: AuthDeps): Router {
   const router = Router();
@@ -99,7 +103,7 @@ export function createAuthRoutes(deps: AuthDeps): Router {
     const { shortPassword } = payload;
     const renewed = shortPassword === undefined ? {} : { token: generateToken(user, shortPassword), shortPassword };
     keepMark(req, res);
-    res.json({ status: 'authenticated', username: user.username, manifests: user.manifests, ...renewed });
+    res.json({ status: 'authenticated', username: user.username, manifests: shown(user.manifests), ...renewed });
   });
 
   router.post('/auth/setup', async (req, res) => {
@@ -115,7 +119,7 @@ export function createAuthRoutes(deps: AuthDeps): Router {
       if (fresh) deps.onFirstUserCreated?.(); // an older copy's setup stays as far as it was
       const token = generateToken(made.user);
       leaveMark(req, res);
-      res.json({ token, username: made.user.username, manifests: made.user.manifests, recoveryKey: made.recoveryKey });
+      res.json({ token, username: made.user.username, manifests: shown(made.user.manifests), recoveryKey: made.recoveryKey });
     } catch (error) {
       if (error instanceof LoginExists) return exists();
       couldNotSave(res);
@@ -125,7 +129,7 @@ export function createAuthRoutes(deps: AuthDeps): Router {
   router.post('/auth/login', async (req, res) => {
     if (L?.loginNeeded()) return res.status(409).json({ error: LOGIN_NEEDED });
     const { username, password } = req.body ?? {};
-    if (!username || !password) {
+    if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
       return res.status(400).json({ error: 'Username and password are required' });
     }
     const guess = guesses.begin(req);
@@ -139,7 +143,7 @@ export function createAuthRoutes(deps: AuthDeps): Router {
       guess.right();
       const shortPassword = isShort(password);
       leaveMark(req, res);
-      res.json({ token: generateToken(user, shortPassword), username: user.username, manifests: user.manifests, shortPassword });
+      res.json({ token: generateToken(user, shortPassword), username: user.username, manifests: shown(user.manifests), shortPassword });
     } catch (error) {
       guess.none();
       res.status(500).json({ error: 'Login failed' });
@@ -211,6 +215,9 @@ export function createAccountRoutes(deps: AccountDeps): Router {
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
     if (newPassword && newPassword.length < MIN_PASSWORD_LENGTH) {
       return res.status(400).json({ field: 'newPassword', error: `Use at least ${MIN_PASSWORD_LENGTH} characters.` });
+    }
+    if (newPassword && isTooLong(newPassword)) {
+      return res.status(400).json({ field: 'newPassword', error: PASSWORD_TOO_LONG });
     }
     const guess = deps.guesses.begin(req);
     if (guess.wait) return stillWaiting(res, guess.wait, 'currentPassword');

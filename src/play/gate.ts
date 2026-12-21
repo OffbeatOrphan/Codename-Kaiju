@@ -12,8 +12,8 @@
  * with the last of them; and an upload is not begun anew until AltMount gave up the one let go before it.
  *
  * A copy that is ready stays registered, the last MAX_READY of them, and plays again at once with no new check. One no
- * longer registered plays at once too: the Distributor passes the pieces of no copy straight through. A `big_hole` found
- * while a copy plays marks it dead once its showing is over.
+ * longer registered plays at once too: the Distributor passes the pieces of no copy straight through. Every hole found
+ * while a copy plays is logged; a `big_hole` also marks it dead once its showing is over.
  */
 
 import { configData } from '../config/index.js';
@@ -470,16 +470,32 @@ function drop(videoPath: string): void {
   void release(ready.registration);
 }
 
+/** Log each hole check ahead finds in the copy, once: the Distributor tells the last big hole again when its notices are
+ *  asked for again, and every hole when a showing goes on. Only a big one marks the copy dead. Returns its end. */
+function listenForHoles(r: Registration, source: RememberedSource): () => void {
+  const logged = new Set<string>();
+  return distributor.onNotice(n => {
+    if (n.copy !== r.id) return;
+    const hole = `${n.type}/${n.at}`;
+    if (n.of > 0 && !logged.has(hole)) {
+      logged.add(hole);
+      logStep({
+        step: 'check_ahead_hole', source: source.indexerName, title: source.title, ms: 0, ok: n.type !== 'big_hole',
+        result: n.type, missing: n.missing, at: n.at, of: n.of,
+      });
+    }
+    if (n.type !== 'big_hole') return;
+    r.bigHole = n;
+    if (r.open === 0 && !r.showing) markDead(r, n);
+  });
+}
+
 /** The copy is the ready video's from now on, no longer its showing's. */
 function keepReady(videoPath: string, copy: GateCopy, about: { source: RememberedSource; play?: PlayContext }): void {
   const r = copy.registration!;
   copy.over = Promise.resolve();
   r.ready = true;
-  r.unlisten ??= distributor.onNotice(n => {
-    if (n.type !== 'big_hole' || n.copy !== r.id) return;
-    r.bigHole = n;
-    if (r.open === 0 && !r.showing) markDead(r, n);
-  });
+  r.unlisten ??= listenForHoles(r, about.source);
   drop(videoPath);
   holed.delete(videoPath);
   readyVideos.set(videoPath, { registration: r, source: about.source, play: about.play, episodeOnly: copy.episodeOnly });

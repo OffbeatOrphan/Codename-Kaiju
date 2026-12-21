@@ -1,11 +1,11 @@
 /**
  * NZB cleanup before AltMount receives it, plus the piece lists the Distributor needs.
  *
- * Pure and synchronous (no network, no clock): strips noise files, rewrites obfuscated
- * single-video subjects, renames SSEE episode packs via `episodeRename`, lists past-end
- * segments in `extras`, flags unpadded scrambled parts as dead, computes a content-based
- * `nameTag`, and lists the film's `pieces` and AltMount v0.4.0's prepare `firstPieces`.
- * Untouched parts of the NZB stay byte for byte.
+ * Pure and synchronous (no network, no clock): strips noise files, removes repeated positive
+ * segment numbers per file, rewrites obfuscated single-video subjects, renames SSEE episode
+ * packs via `episodeRename`, lists past-end segments in `extras`, flags unpadded scrambled
+ * parts as dead, computes a content-based `nameTag`, and lists the film's `pieces` and
+ * AltMount v0.4.0's prepare `firstPieces`. Untouched parts of the NZB stay byte for byte.
  */
 
 import { createHash } from 'node:crypto';
@@ -14,6 +14,7 @@ import { archivePartOf, archiveSets } from '../health/archiveGrouper.js';
 import { altMountEpisodeNames, altMountReadsEpisode, whyAltMountCannotFindEpisode } from '../health/altmountPassRule.js';
 import { xmlEscape, xmlUnescape } from '../archive/unscramble.js';
 import { renameEpisodeFiles } from '../archive/episodeRename.js';
+import { applyEdits, NextOf, type TextEdit } from '../archive/nzbText.js';
 
 export interface CleanedNzb {
   nzb: string;
@@ -45,14 +46,10 @@ interface ScannedFile {
   msgIds: string[];
   segBytes: number[];
   segNumbers: number[];
+  /** Flat stride-2 `[start, end, ...]` byte-offset pairs of duplicate positive `<segment>` tags to remove. */
+  dupSpans: number[];
   totalBytes: number;
   role: FileRole;
-}
-
-interface TextEdit {
-  start: number;
-  end: number;
-  replacement: string;
 }
 
 const NOISE_EXTENSIONS = [
@@ -70,7 +67,8 @@ const UNPADDED_EXCLUDED_STEM = /\.(?:7z|zip|rar|tar)$/i;
 const OLD_RAR_TAIL_RE = /^(.+)\.([s-z])(\d{2})$/;
 const SIDE_ARCHIVE_RE = /(?:^|[ ._-])(?:subs?|vobsubs?|subtitles?|proof|sample)(?:\.(?:7z|zip|rar))?$/i;
 const EXTENSIONLESS_SUBJ_RE = /^([^\s"\[]+?)\s+\[\d+\/\d+\]\s+"([^"]+)"(.*)$/;
-const SUBJECT_YENC_COUNT_RE = /\byEnc\b[^()]*\((\d+)\/(\d+)\)/i;
+const COUNT_RE = /\((\d+)\/(\d+)\)/g;
+const YENC_WORD_RE = /\byEnc\b/i;
 
 /** A video named "sample" that is at least half the size of the film (or median episode) is the title itself, not a clip. */
 const SAMPLE_TITLE_RATIO = 0.5;
@@ -85,6 +83,31 @@ const UNIFORM_MAX_RATIO = 1.15;
 const MAX_EXTRA_SEGMENTS = 10;
 /** Shared set key for unnamed/hash-named archive volumes (e.g., multi-part RAR5 sets). */
 const UNNAMED_VOLUME_SET = '\0unnamed';
+
+/** What the scan of a file's articles looks for past the tag it is at. */
+interface SegmentMarks { open: NextOf; close: NextOf; commentEnd: NextOf; cdataEnd: NextOf }
+
+/**
+ * Remove repeated positive `<segment number="...">` entries per `<file>` (keeping the first
+ * occurrence of each `number > 0` in XML document order; leaving missing or `<= 0` numbers
+ * untouched). Returns the original string byte-for-byte when no duplicate segments exist.
+ */
+export function stripDuplicateSegments(nzb: string): { nzb: string; removed: number } {
+  const files = scanNzbFiles(nzb);
+  const edits: TextEdit[] = [];
+  pushDupSegmentEdits(nzb, files, edits);
+  return { nzb: applyEdits(nzb, edits), removed: edits.length };
+}
+
+function pushDupSegmentEdits(nzb: string, files: ScannedFile[], edits: TextEdit[]): void {
+  for (const f of files) {
+    const spans = f.dupSpans;
+    for (let i = 0; i < spans.length; i += 2) {
+      const [start, end] = expandOwnLine(nzb, spans[i], spans[i + 1]);
+      edits.push({ start, end, replacement: '' });
+    }
+  }
+}
 
 export function cleanNzb(nzb: string, about: CleanNzbAbout): CleanedNzb {
   const files = scanNzbFiles(nzb);
@@ -120,6 +143,9 @@ export function cleanNzb(nzb: string, about: CleanNzbAbout): CleanedNzb {
   } else {
     keptFiles.push(...files);
   }
+
+  // Drop repeated positive <segment number="..."> tags only inside kept <file> blocks so edits never overlap stripped noise files.
+  pushDupSegmentEdits(nzb, keptFiles, edits);
 
   const { filmFiles, isLoosePack } = selectFilmFiles(keptFiles);
 
@@ -248,6 +274,13 @@ function scanNzbFiles(nzb: string): ScannedFile[] {
   let nextComment = hasComments ? nzb.indexOf('<!--') : -1;
   let nextCdata = hasCdata ? nzb.indexOf('<![CDATA[') : -1;
   let nextAmp = nzb.indexOf('&');
+  const fileClose = new NextOf(nzb, '</file>');
+  const marks: SegmentMarks = {
+    open: new NextOf(nzb, '<segment'),
+    close: new NextOf(nzb, '</segment>'),
+    commentEnd: new NextOf(nzb, '-->'),
+    cdataEnd: new NextOf(nzb, ']]>'),
+  };
   let pos = 0;
 
   while (pos < len) {
@@ -287,16 +320,14 @@ function scanNzbFiles(nzb: string): ScannedFile[] {
       let msgIds: string[] = [];
       let segBytes: number[] = [];
       let segNumbers: number[] = [];
+      let dupSpans: number[] = [];
       let totalBytes = 0;
 
       if (!selfClosing) {
         if (nextComment >= 0 && nextComment < bodyStart) nextComment = nzb.indexOf('<!--', bodyStart);
         if (nextCdata >= 0 && nextCdata < bodyStart) nextCdata = nzb.indexOf('<![CDATA[', bodyStart);
-        const closeTag = findClosingFileTag(nzb, bodyStart, nextComment, nextCdata);
-        if (closeTag.start < 0) {
-          pos = openEnd + 1;
-          continue;
-        }
+        const closeTag = findClosingFileTag(nzb, bodyStart, fileClose.from(bodyStart), nextComment, nextCdata);
+        if (closeTag.start < 0) break; // broken XML: what follows is inside this file
         bodyEnd = closeTag.start;
         blockEnd = closeTag.end;
         bodyHasSkip =
@@ -304,10 +335,11 @@ function scanNzbFiles(nzb: string): ScannedFile[] {
           (nextCdata >= 0 && nextCdata < bodyEnd);
         if (nextAmp >= 0 && nextAmp < bodyStart) nextAmp = nzb.indexOf('&', bodyStart);
         const bodyHasAmp = nextAmp >= 0 && nextAmp < bodyEnd;
-        const scanned = scanSegments(nzb, bodyStart, bodyEnd, bodyHasSkip, bodyHasAmp, hasUpperSeg);
+        const scanned = scanSegments(nzb, bodyStart, bodyEnd, bodyHasSkip, bodyHasAmp, hasUpperSeg, marks);
         msgIds = scanned.msgIds;
         segBytes = scanned.segBytes;
         segNumbers = scanned.segNumbers;
+        dupSpans = scanned.dupSpans;
         totalBytes = scanned.totalBytes;
         if (bodyHasAmp) nextAmp = nzb.indexOf('&', blockEnd);
       }
@@ -323,6 +355,7 @@ function scanNzbFiles(nzb: string): ScannedFile[] {
         msgIds,
         segBytes,
         segNumbers,
+        dupSpans,
         totalBytes,
         role: classifySingleFile(filename),
       });
@@ -384,6 +417,10 @@ function readAttribute(
       i++;
     }
     const nameLen = i - nameStart;
+    if (nameLen === 0 && xml.charCodeAt(i) !== 61) {
+      i++; // a "/" or ">" where a name would start: passed over
+      continue;
+    }
     let matches = nameLen === targetLen;
     if (matches) {
       for (let k = 0; k < targetLen; k++) {
@@ -418,14 +455,14 @@ function isXmlSpace(ch: number): boolean {
   return ch === 32 || ch === 9 || ch === 10 || ch === 13;
 }
 
-/** Find matching `</file>` tag starting from `bodyStart`, skipping XML comments and CDATA if present. */
+/** Find matching `</file>` tag starting from `bodyStart` (`fastClose`: the next one written so), skipping XML comments and CDATA if present. */
 function findClosingFileTag(
   xml: string,
   bodyStart: number,
+  fastClose: number,
   nextComment: number,
   nextCdata: number,
 ): { start: number; end: number } {
-  const fastClose = xml.indexOf('</file>', bodyStart);
   if (fastClose >= 0) {
     if ((nextComment < 0 || nextComment > fastClose) && (nextCdata < 0 || nextCdata > fastClose)) {
       return { start: fastClose, end: fastClose + 7 };
@@ -469,10 +506,13 @@ function scanSegments(
   hasSkipBlocks: boolean,
   hasAmp: boolean,
   hasUpperSeg: boolean,
-): { msgIds: string[]; segBytes: number[]; segNumbers: number[]; totalBytes: number } {
+  marks: SegmentMarks,
+): { msgIds: string[]; segBytes: number[]; segNumbers: number[]; dupSpans: number[]; totalBytes: number } {
   const msgIds: string[] = [];
   const segBytes: number[] = [];
   const segNumbers: number[] = [];
+  const dupSpans: number[] = [];
+  const seenNumbers = new Set<number>();
   let totalBytes = 0;
   let prevNum = -Infinity;
   let outOfOrder = false;
@@ -482,7 +522,7 @@ function scanSegments(
   while (pos < bodyEnd) {
     let lt: number;
     if (fastTagSearch) {
-      lt = nzb.indexOf('<segment', pos);
+      lt = marks.open.from(pos);
       if (lt < 0 || lt >= bodyEnd) break;
       const after = nzb.charCodeAt(lt + 8);
       if (!isXmlSpace(after) && after !== 62 && after !== 47) {
@@ -495,12 +535,12 @@ function scanSegments(
       const c1 = nzb.charCodeAt(lt + 1);
       if (hasSkipBlocks && c1 === 33) {
         if (nzb.startsWith('<!--', lt)) {
-          const end = nzb.indexOf('-->', lt + 4);
+          const end = marks.commentEnd.from(lt + 4);
           pos = end < 0 ? bodyEnd : end + 3;
           continue;
         }
         if (nzb.startsWith('<![CDATA[', lt)) {
-          const end = nzb.indexOf(']]>', lt + 9);
+          const end = marks.cdataEnd.from(lt + 9);
           pos = end < 0 ? bodyEnd : end + 3;
           continue;
         }
@@ -518,7 +558,7 @@ function scanSegments(
       continue;
     }
 
-    let closeStart = nzb.indexOf('</segment>', parsed.openEnd + 1);
+    let closeStart = marks.close.from(parsed.openEnd + 1);
     let closeEnd = closeStart + 10;
     if (closeStart < 0 || closeStart >= bodyEnd) {
       const found = findClosingSegmentTag(nzb, parsed.openEnd + 1, bodyEnd);
@@ -528,14 +568,26 @@ function scanSegments(
     }
 
     const messageId = extractMessageId(nzb, parsed.openEnd + 1, closeStart, hasAmp);
-    if (messageId.length > 0) {
-      if (parsed.number < prevNum) outOfOrder = true;
-      prevNum = parsed.number;
-      totalBytes += parsed.bytes;
-      msgIds.push(messageId);
-      segBytes.push(parsed.bytes);
-      segNumbers.push(parsed.number);
+    if (messageId.length === 0) {
+      pos = closeEnd;
+      continue;
     }
+
+    if (parsed.number > 0) {
+      if (seenNumbers.has(parsed.number)) {
+        dupSpans.push(lt, closeEnd);
+        pos = closeEnd;
+        continue;
+      }
+      seenNumbers.add(parsed.number);
+    }
+
+    if (parsed.number < prevNum) outOfOrder = true;
+    prevNum = parsed.number;
+    totalBytes += parsed.bytes;
+    msgIds.push(messageId);
+    segBytes.push(parsed.bytes);
+    segNumbers.push(parsed.number);
     pos = closeEnd;
   }
 
@@ -551,10 +603,10 @@ function scanSegments(
       sortedBytes[k] = segBytes[j];
       sortedNums[k] = segNumbers[j];
     }
-    return { msgIds: sortedIds, segBytes: sortedBytes, segNumbers: sortedNums, totalBytes };
+    return { msgIds: sortedIds, segBytes: sortedBytes, segNumbers: sortedNums, dupSpans, totalBytes };
   }
 
-  return { msgIds, segBytes, segNumbers, totalBytes };
+  return { msgIds, segBytes, segNumbers, dupSpans, totalBytes };
 }
 
 /** Parse `<segment ...>` attributes (`bytes`, `number`) and locate its closing `>` in one pass. */
@@ -595,7 +647,7 @@ function parseSegmentOpenTag(
     if (nameLen === 5 && matchesLower(xml, nameStart, 'bytes')) {
       bytes = parseNonNegInt(xml, valStart, valEnd);
     } else if (nameLen === 6 && matchesLower(xml, nameStart, 'number')) {
-      number = parseNonNegInt(xml, valStart, valEnd);
+      number = parseSegNumber(xml, valStart, valEnd);
     }
     i = valEnd + 1;
   }
@@ -660,6 +712,29 @@ function parseNonNegInt(s: string, start: number, end: number): number {
   return val;
 }
 
+function parseSegNumber(s: string, start: number, end: number): number {
+  let i = start;
+  while (i < end && isXmlSpace(s.charCodeAt(i))) i++;
+  if (i >= end) return 0;
+  let sign = 1;
+  const first = s.charCodeAt(i);
+  if (first === 45 /* - */) {
+    sign = -1;
+    i++;
+  } else if (first === 43 /* + */) {
+    i++;
+  }
+  let val = 0;
+  let sawDigit = false;
+  for (; i < end; i++) {
+    const d = s.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) break;
+    sawDigit = true;
+    val = val * 10 + d;
+  }
+  return sawDigit && val !== 0 ? sign * val : 0;
+}
+
 /**
  * Extract the filename from a decoded NZB subject, extending `fileClassifier.extractFilename` for
  * multiple quoted tokens (`"Release" [1/5] - "film.mkv"`), nested brackets with empty quotes
@@ -689,10 +764,11 @@ function extractSubjectFilename(subject: string): string {
     }
   }
 
-  const beforeYenc = subject.trim().replace(/\s+yEnc\b.*$/is, '').trim();
+  // Only from the first of the spaces before yEnc: tried from each, a long run of them is read again and again.
+  const beforeYenc = subject.trim().replace(/(?<!\s)\s+yEnc\b.*$/is, '').trim();
   const afterCounter = beforeYenc.replace(/^(?:[\[(]\d+\/\d+[\])]\s*(?:-\s+)?)+/, '').trim();
-  const tagCounter = afterCounter.match(/^\[[^\]]+\]\s*-\s*\[\d+\/\d+\]\s*-\s*(.+)$/);
-  if (tagCounter && tagCounter[1].trim()) {
+  const tagCounter = afterCounter.match(/^\[[^\]]+\]\s*-\s*\[\d+\/\d+\]\s*-\s*(\S.*)$/);
+  if (tagCounter) {
     return tagCounter[1].trim();
   }
   return afterCounter || extractFilename(subject);
@@ -785,6 +861,9 @@ function promoteOtherFiles(files: ScannedFile[]): void {
   }
 }
 
+const filmBytesOf = (files: ScannedFile[]): number =>
+  files.reduce((sum, f) => (f.role === 'media' || f.role === 'volume' ? sum + f.totalBytes : sum), 0);
+
 /**
  * Detect scrambled number-named part sets where any part is numbered with a single digit (.1 to .9).
  * Requires at least two parts sharing a stem (so a lone name ending in `.1` like `Film.DD5.1` is ignored),
@@ -792,7 +871,7 @@ function promoteOtherFiles(files: ScannedFile[]): void {
  * sitting beside a dominant valid film (`media`/`volume`).
  */
 function findUnpaddedScrambledReason(files: ScannedFile[]): string | undefined {
-  const groups = new Map<string, { nums: string[]; files: Set<ScannedFile>; bytes: number }>();
+  const groups = new Map<string, { nums: string[]; files: ScannedFile[]; bytes: number }>();
   for (const f of files) {
     const m = UNPADDED_PART_RE.exec(f.filename);
     if (!m) continue;
@@ -802,21 +881,16 @@ function findUnpaddedScrambledReason(files: ScannedFile[]): string | undefined {
     const entry = groups.get(key);
     if (entry) {
       entry.nums.push(m[2]);
-      entry.files.add(f);
+      entry.files.push(f);
       entry.bytes += f.totalBytes;
     } else {
-      groups.set(key, { nums: [m[2]], files: new Set([f]), bytes: f.totalBytes });
+      groups.set(key, { nums: [m[2]], files: [f], bytes: f.totalBytes });
     }
   }
+  const filmBytes = filmBytesOf(files);
   for (const group of groups.values()) {
     if (group.nums.length >= 2 && group.nums.some(n => n.length === 1) && group.bytes > 0) {
-      let nonGroupFilmBytes = 0;
-      for (const f of files) {
-        if (!group.files.has(f) && (f.role === 'media' || f.role === 'volume')) {
-          nonGroupFilmBytes += f.totalBytes;
-        }
-      }
-      if (group.bytes >= nonGroupFilmBytes) {
+      if (group.bytes >= filmBytes - filmBytesOf(group.files)) {
         return 'Scrambled archive parts numbered .1 to .9: volume order cannot be determined';
       }
     }
@@ -1032,11 +1106,15 @@ function findPastEndExtraStart(file: ScannedFile): number {
   return start;
 }
 
+/** The N of the first `(1/N)` with the word yEnc between it and the bracket before it, each stretch of the subject read once. */
 function subjectSegmentCount(subject: string): number | null {
-  const m = SUBJECT_YENC_COUNT_RE.exec(subject);
-  if (!m) return null;
-  const total = parseInt(m[2], 10);
-  return Number.isFinite(total) && total > 0 ? total : null;
+  for (const m of subject.matchAll(COUNT_RE)) {
+    const bracketBefore = m.index === 0 ? -1 : Math.max(subject.lastIndexOf('(', m.index - 1), subject.lastIndexOf(')', m.index - 1));
+    if (!YENC_WORD_RE.test(subject.slice(bracketBefore + 1, m.index))) continue;
+    const total = parseInt(m[2], 10);
+    return Number.isFinite(total) && total > 0 ? total : null;
+  }
+  return null;
 }
 
 /**
@@ -1197,20 +1275,4 @@ function escapeAttr(value: string, quote: '"' | "'"): string {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&apos;');
   }
   return xmlEscape(value);
-}
-
-/** Apply non-overlapping text edits in a single linear pass; returns the original string when empty. */
-function applyEdits(text: string, edits: TextEdit[]): string {
-  if (edits.length === 0) return text;
-  edits.sort((a, b) => a.start - b.start);
-  const chunks: string[] = [];
-  let cursor = 0;
-  for (const edit of edits) {
-    if (edit.start < cursor) continue;
-    if (edit.start > cursor) chunks.push(text.slice(cursor, edit.start));
-    if (edit.replacement) chunks.push(edit.replacement);
-    cursor = edit.end;
-  }
-  if (cursor < text.length) chunks.push(text.slice(cursor));
-  return chunks.join('');
 }

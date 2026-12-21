@@ -18,13 +18,6 @@ import { PLAY_WAIT_DEFAULTS } from '../play/timeoutDefaults.js';
 import { DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../health/nntpConnection.js';
 import { tuningEnv, tuningInt, type TuningNumber } from './tuning.js';
 
-/** Parse a 'true'/'false' env var string. Returns undefined if not set. */
-function envBool(name: string): boolean | undefined {
-  const v = process.env[name];
-  if (v === undefined || v === '') return undefined;
-  return v.toLowerCase() === 'true' || v === '1';
-}
-
 /** Return env var value if set (non-empty), otherwise undefined. */
 function envStr(name: string): string | undefined {
   const v = process.env[name];
@@ -97,60 +90,18 @@ export const config: Config = {
     const hc = configData.healthChecks;
 
     if (!hc) {
-      const defaults: HealthCheckConfig = {
+      return {
         providers: [],
         maxTotalConnections: DEFAULT_HEALTH_CHECK_CONNECTION_CAP,
         verifyTlsCertificates: true,
       };
-      // Inject env-based NNTP provider if configured
-      const envHost = envStr('HEALTH_CHECK_NNTP_HOST');
-      if (envHost) {
-        defaults.providers = [{
-          id: 'env-provider',
-          name: 'Primary Provider (env)',
-          host: envHost,
-          port: envInt('HEALTH_CHECK_NNTP_PORT') ?? 563,
-          useTLS: envBool('HEALTH_CHECK_NNTP_TLS') ?? true,
-          username: envStr('HEALTH_CHECK_NNTP_USER') ?? '',
-          password: envStr('HEALTH_CHECK_NNTP_PASS') ?? '',
-          enabled: true,
-          type: 'pool',
-        }];
-      }
-      return defaults;
     }
 
-    // Build the result with defaults
-    const result: HealthCheckConfig = {
+    return {
       ...hc,
       maxTotalConnections: hc.maxTotalConnections ?? DEFAULT_HEALTH_CHECK_CONNECTION_CAP,
       verifyTlsCertificates: hc.verifyTlsCertificates !== false,
     };
-
-    // Inject env-based NNTP provider (prepended so it takes priority)
-    const envHost = envStr('HEALTH_CHECK_NNTP_HOST');
-    if (envHost) {
-      const envProvider = {
-        id: 'env-provider',
-        name: 'Primary Provider (env)',
-        host: envHost,
-        port: envInt('HEALTH_CHECK_NNTP_PORT') ?? 563,
-        useTLS: envBool('HEALTH_CHECK_NNTP_TLS') ?? true,
-        username: envStr('HEALTH_CHECK_NNTP_USER') ?? '',
-        password: envStr('HEALTH_CHECK_NNTP_PASS') ?? '',
-        enabled: true,
-        type: 'pool' as const,
-      };
-      // Replace if already injected, otherwise prepend
-      const existing = result.providers.findIndex(p => p.id === 'env-provider');
-      if (existing >= 0) {
-        result.providers[existing] = envProvider;
-      } else {
-        result.providers = [envProvider, ...result.providers];
-      }
-    }
-
-    return result;
   },
   get entryStyle(): EntryStyle {
     return configData.entryStyle ?? DEFAULT_ENTRY_STYLE;

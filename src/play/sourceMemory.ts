@@ -23,6 +23,7 @@ import { BACKEND_ID } from '../backends/types.js';
 import { READY_MEMORY_TTL_SECONDS, DEAD_MEMORY_MAX_MB } from '../config/fixedValues.js';
 import { episodeOf, type PlayContext } from './playContext.js';
 import { pruneIndexerUnavailableMarks, MULTI_EPISODE_BLOCKED_ERROR } from './utils.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -219,7 +220,10 @@ export function saveCacheToDisk(): void {
   for (const [key, entry] of readyCache.entries()) {
     if (entry.expiresAt > now) readyData[key] = { ...entry, expiresAt: Number.isFinite(entry.expiresAt) ? entry.expiresAt : 0 };
   }
-  try { fs.writeFileSync(READY_CACHE_FILE, JSON.stringify(readyData, null, 2)); } catch {}
+  try {
+    fs.mkdirSync(path.dirname(READY_CACHE_FILE), { recursive: true });
+    replaceFile(READY_CACHE_FILE, JSON.stringify(readyData, null, 2), 0o600);
+  } catch {}
 
   const deadData: Record<string, SerializedDeadEntry> = {};
   for (const [key, entry] of deadMarks.entries()) {
@@ -239,7 +243,10 @@ export function saveCacheToDisk(): void {
       expiresAt: Number.isFinite(entry.expiresAt) ? entry.expiresAt : 0,
     };
   }
-  try { fs.writeFileSync(DEAD_NZB_CACHE_FILE, JSON.stringify(deadData, null, 2)); } catch {}
+  try {
+    fs.mkdirSync(path.dirname(DEAD_NZB_CACHE_FILE), { recursive: true });
+    replaceFile(DEAD_NZB_CACHE_FILE, JSON.stringify(deadData, null, 2), 0o600);
+  } catch {}
 }
 
 // ── remember / recall ─────────────────────────────────────────────────

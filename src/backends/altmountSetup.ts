@@ -17,6 +17,7 @@
  */
 
 import crypto from 'node:crypto';
+import { requireWebAddress } from '../webAddress.js';
 import { config, configData, saveConfigFile, appProvider, type ConfigData } from '../config/index.js';
 import { distributor } from '../distributor/index.js';
 import { healthCheckConnectionCap } from '../health/nntpConnection.js';
@@ -132,7 +133,7 @@ async function request(base: string, method: string, path: string, opts: { body?
   if (opts.cookie) headers.Cookie = `JWT=${opts.cookie}`;
   let res: Response;
   try {
-    res = await fetch(new URL(path, base), { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS) });
+    res = await fetch(new URL(path, requireWebAddress(base)), { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS) });
   } catch (err) {
     throw new Error(`AltMount is not reachable at ${base} (${(err as Error).message})`);
   }

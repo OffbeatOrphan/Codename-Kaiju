@@ -5,18 +5,27 @@
 import { test, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
+import path from 'path';
 import { configData, saveConfigFile, CONFIG_FILE } from '../../src/config/index.ts';
 
 const realStatSync = fs.statSync;
+const CONFIG_DIR = path.dirname(CONFIG_FILE);
 
-/** Fakes the owner of the file at CONFIG_FILE (or its absence); every other path is stat'ed for real. */
-function fakeConfigFileOwner(owner: { uid: number; gid: number } | 'missing'): void {
+/** Fakes the owner of CONFIG_FILE (or its absence) and optionally its parent directory; every other path is stat'ed for real. */
+function fakeConfigFileOwner(
+  owner: { uid: number; gid: number } | 'missing',
+  dirOwner?: { uid: number; gid: number }
+): void {
   mock.method(fs, 'statSync', (p: fs.PathLike, ...rest: unknown[]) => {
-    if (String(p) === CONFIG_FILE) {
+    const s = String(p);
+    if (s === CONFIG_FILE) {
       if (owner === 'missing') {
         throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${CONFIG_FILE}'`), { code: 'ENOENT' });
       }
       return { ...realStatSync(p), uid: owner.uid, gid: owner.gid };
+    }
+    if (dirOwner && s === CONFIG_DIR) {
+      return { ...realStatSync(p), uid: dirOwner.uid, gid: dirOwner.gid };
     }
     return (realStatSync as (...a: unknown[]) => unknown)(p, ...rest);
   });
@@ -56,13 +65,25 @@ test('saving over a config file gives the temp file that file\'s uid and gid bef
   assert.deepEqual(rename, ['rename', chown[1], CONFIG_FILE], 'chown hits the temp file, which is then renamed over');
 });
 
-test('saving with no config file there makes no chown call', () => {
+test('saving with no config file there makes no chown call when the folder has the same owner', () => {
   fakeConfigFileOwner('missing');
   const calls = recordChownAndRename();
 
   saveConfigFile(configData);
 
-  assert.deepEqual(calls.map(c => c[0]), ['rename'], 'a new file is left as the process makes it');
+  assert.deepEqual(calls.map(c => c[0]), ['rename'], 'a new file in a folder owned by this process needs no chown');
+});
+
+test('saving a brand-new file inside a folder owned by another user gives the temp file the folder\'s uid and gid', () => {
+  fakeConfigFileOwner('missing', otherThanMe);
+  const calls = recordChownAndRename();
+
+  saveConfigFile(configData);
+
+  assert.equal(calls.length, 2, JSON.stringify(calls));
+  const [chown, rename] = calls;
+  assert.deepEqual(chown.slice(2), [String(otherThanMe.uid), String(otherThanMe.gid)]);
+  assert.deepEqual(rename, ['rename', chown[1], CONFIG_FILE], 'chown hits the temp file before rename');
 });
 
 test('a chown that throws still saves, and says so', () => {

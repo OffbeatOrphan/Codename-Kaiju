@@ -465,6 +465,24 @@ test('a call that gets no answer fails after 5 s; a check and the notices have n
   assert.deepEqual(await notice, { type: 'hole', copy: 'long', missing: 1, at: 5, of: 10 });
 });
 
+test('a hole at the first or the last piece is passed on, and a notice without its counts in numbers is not', async () => {
+  setProvider();
+  const started = await up();
+  const heard: DistributorNotice[] = [];
+  let last!: () => void;
+  const gotLast = new Promise<void>(r => { last = r; });
+  dist.onNotice(n => { heard.push(n); if (n.copy === 'last') last(); });
+  const first = { type: 'hole', copy: 'c', missing: 1, at: 0, of: 100 };
+  const end = { type: 'big_hole', copy: 'last', missing: 5, at: 99, of: 100 };
+  const invalid = [
+    { ...first, of: undefined }, { ...first, of: null }, { ...first, at: '0' }, { ...first, missing: undefined },
+    { ...first, copy: 7 }, { ...first, type: 'small_hole' },
+  ];
+  started.send({ cmd: 'notice_write', chunk: [first, ...invalid, end].map(n => `${JSON.stringify(n)}\n`).join('') });
+  await gotLast;
+  assert.deepEqual(heard, [first, end]);
+});
+
 test('notices that keep ending are asked for again with a growing wait, and said once', async () => {
   setProvider();
   mock.timers.enable({ apis: ['setTimeout', 'Date'] });

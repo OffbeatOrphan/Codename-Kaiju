@@ -9,6 +9,9 @@
  *   PATCH /api/profiles/:key { name?, note? } — rename a profile (the default too: it stays the default) and/or change
  *                                  its note (blank: no note)
  *   DELETE /api/profiles/:key    — delete a profile; its link stops working (the default: 400, never deleted)
+ *   POST /api/profiles/:key/new-link — replace the profile's install key (the default's too): the old link answers
+ *                                  nothing at once, what it had under way is cut, and the profile keeps its place, name,
+ *                                  note and settings; answers the profile with its new key
  * A refusal says why in words ({ error }): 400 for what can't be saved, 404 for a key that is no profile of this user's.
  */
 
@@ -22,6 +25,8 @@ interface ProfileDeps {
   saveProfileResults: (userId: string, key: string, filters: unknown) => DeviceProfile | null;
   changeProfile: (userId: string, key: string, sent: { name?: unknown; note?: unknown }) => DeviceProfile | null;
   deleteProfile: (userId: string, key: string) => boolean;
+  /** Replace a profile's install key; what its old link had under way ends. Null: no such profile. */
+  renewProfileLink: (userId: string, key: string) => DeviceProfile | null;
 }
 
 const userIdOf = (req: Request): string => (req as any).user?.userId;
@@ -69,6 +74,16 @@ export function createProfileRoutes(deps: ProfileDeps): Router {
     try {
       if (!deps.deleteProfile(userIdOf(req), req.params.key)) return res.status(404).json({ error: 'No such profile.' });
       res.json({ deleted: req.params.key });
+    } catch (e) {
+      res.status(400).json({ error: (e as Error).message });
+    }
+  });
+
+  router.post('/:key/new-link', (req, res) => {
+    try {
+      const renewed = deps.renewProfileLink(userIdOf(req), req.params.key);
+      if (!renewed) return res.status(404).json({ error: 'No such profile.' });
+      res.json(renewed);
     } catch (e) {
       res.status(400).json({ error: (e as Error).message });
     }

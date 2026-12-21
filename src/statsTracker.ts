@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { configData, saveConfigFile } from './config/schema.js';
+import { replaceFile } from './utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,7 +83,8 @@ function loadStatsFile(): StatsData {
 // Save stats to file
 function saveStatsFile(): void {
   try {
-    fs.writeFileSync(STATS_FILE, JSON.stringify(statsData, null, 2), 'utf-8');
+    fs.mkdirSync(path.dirname(STATS_FILE), { recursive: true });
+    replaceFile(STATS_FILE, JSON.stringify(statsData, null, 2), 0o600);
   } catch (error) {
     console.error('Error saving stats file:', error);
   }

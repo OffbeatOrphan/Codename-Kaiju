@@ -267,6 +267,14 @@ try {
     await ctx.close();
   });
 
+  await check('the Version part warns that a copy or backup of the folder holds all the logins', async () => {
+    const { ctx, page } = await open({ token: user.token });
+    const part = page.getByRole('region', { name: 'Version' });
+    await part.getByText(/A copy or backup of Codename: Kaiju's folder.*holds all the logins/).waitFor();
+    assert.deepEqual((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), []);
+    await ctx.close();
+  });
+
   await check('the credits match the terms\' wording and show once, on Account only', async () => {
     const { ctx, page } = await open({ token: user.token });
     assert.equal(await page.getByText(TMDB_NOTICE, { exact: true }).count(), 1, 'TMDB\'s notice, once');

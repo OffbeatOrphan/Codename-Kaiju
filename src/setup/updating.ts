@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALIVE_FILE, NEW_HELPER, isNewer, isVersion, readJson } from './newestVersion.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const REQUEST_FILE = 'update-request';
 const RESULT_FILE = 'update-result.json';
@@ -319,7 +320,8 @@ export class Updating {
   /** Writes the request whole or not at all. The click is kept first, with the request file's time. */
   private ask(words: string, click: Omit<Click, 'asked' | 'askedAt' | 'first'> & { first?: number }): void {
     const part = this.file(`.${REQUEST_FILE}.part`);
-    fs.writeFileSync(part, words + '\n');
+    fs.rmSync(part, { force: true });
+    fs.writeFileSync(part, words + '\n', { mode: 0o600 });
     const asked = fs.statSync(part).mtimeMs;
     const before = this.click;
     this.keep({ ...click, asked, askedAt: Date.now(), first: click.first ?? asked }, this.seen);
@@ -332,9 +334,7 @@ export class Updating {
   }
 
   private keep(click: Click | null, seen: unknown): void {
-    const part = this.file(`.${CLICK_FILE}.part`);
-    fs.writeFileSync(part, JSON.stringify({ click, seen }) + '\n');
-    fs.renameSync(part, this.file(CLICK_FILE));
+    replaceFile(this.file(CLICK_FILE), JSON.stringify({ click, seen }) + '\n', 0o600);
     this.click = click;
     this.seen = seen;
   }

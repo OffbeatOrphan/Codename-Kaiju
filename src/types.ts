@@ -181,6 +181,8 @@ export interface Manifest {
   playerAddress?: string;
   /** A Device profile's free-text note; absent when none. */
   note?: string;
+  /** Install keys this profile had before its link was replaced: they answer nothing, and stay out of the log. */
+  formerKeys?: string[];
 }
 
 // User account for authentication

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { cleanNzb } from '../../src/backends/nzbCleanup.js';
+import { cleanNzb, stripDuplicateSegments } from '../../src/backends/nzbCleanup.js';
 import { altmountUploadName } from '../../src/backends/altmount.js';
 
 interface SpecFile {
@@ -611,4 +612,275 @@ test('20 MB NZB cleans accurately and scales linearly with size', () => {
   // 4x size must stay far below quadratic (16x) and well within a generous CI ceiling.
   assert.ok(bigMs < 5000, `20 MB NZB took ${bigMs.toFixed(1)} ms (5 MB took ${smallMs.toFixed(1)} ms)`);
   assert.ok(bigMs < Math.max(smallMs * 10, 500), `non-linear scaling: 5 MB=${smallMs.toFixed(1)} ms, 20 MB=${bigMs.toFixed(1)} ms`);
+});
+
+// --- Tags that never end, or end far away ---
+
+const MANY = 20_000;
+/** Of the processor's own time, so a busy machine fails nothing: read once, each takes well under half a second. */
+const LIMIT_MS = 1500;
+const BROKEN_TAGS: [what: string, nzb: string][] = [
+  ['files that never close', '<file subject="a.mkv">'.repeat(MANY)],
+  ['files that never close, a comment in each', '<file subject="a.mkv"><!-- c -->'.repeat(MANY)],
+  ['files and articles closed in upper case', '<file subject="a.mkv"><segment number="1">x</SEGMENT></FILE>'.repeat(MANY)],
+  ['one file, its articles closed in upper case', `<file subject="a.mkv">${'<segment number="1">x</SEGMENT>'.repeat(MANY)}</file>`],
+  ['files with no article', '<file subject="a.mkv"><groups></groups></file>'.repeat(MANY)],
+  ['files whose article never closes', '<file subject="a.mkv"><segment number="1">x</file>'.repeat(MANY)],
+  ['files whose article tag never ends', '<file subject="a.mkv"><segment number="1</file>'.repeat(MANY)],
+  ['files with CDATA that never ends, behind a comment opened in a quote', '<file subject="a.mkv"><segment a="<!--">x</segment><![CDATA[ --></file>'.repeat(3 * MANY)],
+  ['small numbered sets beside a film', `<file subject="&quot;film.mkv&quot;"><segment bytes="9999999" number="1">f</segment></file>${
+    Array.from({ length: MANY }, (_, i) => `<file subject="&quot;s${i >> 1}.${(i % 2) + 1}&quot;"><segment bytes="1" number="1">s${i}</segment></file>`).join('')}`],
+];
+// The NZB is cleaned as the stream list opens, so its tags are read once, however they are written.
+for (const [what, files] of BROKEN_TAGS) {
+  test(`the cleanup reads an NZB of thousands of tags at once: ${what}`, () => {
+    const start = process.cpuUsage();
+    cleanNzb(`<nzb>${files}</nzb>`, { title: 'Film' });
+    const ms = process.cpuUsage(start).user / 1000;
+    assert.ok(ms < LIMIT_MS, `it took ${Math.round(ms)} ms, over ${LIMIT_MS}`);
+  });
+}
+
+test('tags in upper case, with no article or cut off are read as before', () => {
+  const pieces = (files: string) => cleanNzb(`<nzb>${files}</nzb>`, { title: 'Film' }).pieces;
+  const good = '<file subject="b.mkv"><segment bytes="9" number="1">b1</segment></file>';
+  assert.deepEqual(pieces(`<FILE subject="a.mkv"><SEGMENT number="2">a2</SEGMENT><segment number="1">a1</segment ></FILE>`), ['a1', 'a2']);
+  assert.deepEqual(pieces(`<file subject="a.mkv"></file>${good}`), ['b1']);
+  assert.deepEqual(pieces(`<file subject="a.mkv"><segment number="1">a1</file>${good}`), ['b1']);
+  assert.deepEqual(pieces(`<file subject="a.mkv"><!-- </file> --><segment number="1">a1</segment></file>${good}`), ['a1', 'b1']);
+  assert.deepEqual(pieces(`${good}<file subject="a.mkv"><segment number="1">a1</segment>`), ['b1'], 'a file that never closes is none');
+});
+
+test('a slash or a > in odd places of a file tag is passed over, and its subject still read', () => {
+  for (const tag of ['<file / subject="b.mkv">', '<file poster=a/b subject="b.mkv">', '<file a">" subject="b.mkv">', '<file //a=/ subject="b.mkv">']) {
+    const { pieces, firstPieces } = cleanNzb(`<nzb>${tag}<segment bytes="9" number="1">b1</segment></file></nzb>`, { title: 'Film' });
+    assert.deepEqual([pieces, firstPieces], [['b1'], ['b1']], tag);
+  }
+});
+
+// --- Duplicate <segment number="..."> deduplication ---
+
+test('scrubbed X-Men fixture: cleanNzb and stripDuplicateSegments drop repeated positive segment numbers', () => {
+  const xmen = readFileSync(
+    new URL('../fixtures/nzbs/segments-listed-twice-framestor.nzb', import.meta.url),
+    'utf8',
+  );
+  const singlePosting = xmen
+    .split('\n')
+    .filter(line => !line.includes('.2@fixture'))
+    .join('\n');
+
+  const out = cleanNzb(xmen, { title: 'X-Men.Days.of.Future.Past.2014.UHD.BluRay.2160p.DTS-HD.MA.7.1.HEVC.REMUX-FraMeSToR' });
+  const singleOut = cleanNzb(singlePosting, { title: 'X-Men.Days.of.Future.Past.2014.UHD.BluRay.2160p.DTS-HD.MA.7.1.HEVC.REMUX-FraMeSToR' });
+
+  // Both .par2 files (including file 1, which also had duplicate segments) are stripped cleanly.
+  assert.equal(out.nzb.includes('.par2'), false);
+  // No second-posting duplicate segments remain in the cleaned XML, and no blank lines were introduced.
+  assert.equal(out.nzb.includes('.2@fixture'), false);
+  assert.equal(out.nzb.includes('\n\n  <segment'), false);
+  assert.ok(out.nzb.includes('<!-- generated by newznab 0.2.3p -->'));
+  assert.equal(out.nzb, singleOut.nzb);
+
+  // Pieces, firstPieces, extras, and nameTag all match the single-posting copy.
+  assert.equal(out.pieces.length, 15);
+  assert.ok(out.pieces.every(id => !id.includes('.2@fixture')));
+  assert.deepEqual(out.pieces, singleOut.pieces);
+  assert.deepEqual(out.firstPieces, [
+    'f2-1@fixture',
+    'f2-2@fixture',
+    'f3-1@fixture',
+    'f4-1@fixture',
+    'f4-261@fixture',
+  ]);
+  assert.deepEqual(out.extras, []);
+  assert.equal(out.nameTag, singleOut.nameTag);
+
+  // Pure helper removes all 11 duplicate segments (1 in .par2 + 5 in part001 + 5 in part002) while leaving .par2 files intact.
+  const deduped = stripDuplicateSegments(xmen);
+  assert.equal(deduped.removed, 11);
+  assert.equal(deduped.nzb, singlePosting);
+  assert.ok(deduped.nzb.includes('.par2'));
+});
+
+test('deduplication handles interleaved, non-interleaved, out-of-order, one-line, and stripped noise files with duplicates', () => {
+  // Interleaved (1a, 1b, 2a, 2b) + stripped noise (.par2, .nfo, sample) that also contain duplicate segments.
+  const interleaved = buildNzb([
+    {
+      subject: '&quot;Noise.par2&quot; yEnc (1/2)',
+      segments: [
+        { id: 'par-1a@x', bytes: 1000, number: 1 },
+        { id: 'par-1b@x', bytes: 1000, number: 1 },
+      ],
+    },
+    {
+      subject: '&quot;Noise.nfo&quot; yEnc (1/1)',
+      segments: [
+        { id: 'nfo-1a@x', bytes: 500, number: 1 },
+        { id: 'nfo-1b@x', bytes: 500, number: 1 },
+      ],
+    },
+    {
+      // Repeated segment 1 many times must not inflate sample totalBytes to look like the main film.
+      subject: '&quot;Movie-sample.mkv&quot; yEnc (1/1)',
+      segments: Array.from({ length: 10 }, (_, i) => ({ id: `smp-1-${i}@x`, bytes: 700000, number: 1 })),
+    },
+    {
+      subject: '&quot;Movie.2026.mkv&quot; yEnc (1/3)',
+      segments: [
+        { id: 'm-1a@x', bytes: 700000, number: 1 },
+        { id: 'm-1b@x', bytes: 700001, number: 1 },
+        { id: 'm-2a@x', bytes: 700000, number: 2 },
+        { id: 'm-2b@x', bytes: 700001, number: 2 },
+        { id: 'm-3a@x', bytes: 300000, number: 3 },
+        { id: 'm-3b@x', bytes: 300001, number: 3 },
+      ],
+    },
+  ]);
+
+  const outInter = cleanNzb(interleaved, { title: 'Movie.2026' });
+  assert.equal(outInter.nzb.includes('Noise.par2'), false);
+  assert.equal(outInter.nzb.includes('Noise.nfo'), false);
+  assert.equal(outInter.nzb.includes('Movie-sample.mkv'), false);
+  assert.equal(outInter.nzb.includes('m-1b@x'), false);
+  assert.equal(outInter.nzb.includes('m-2b@x'), false);
+  assert.equal(outInter.nzb.includes('m-3b@x'), false);
+  assert.deepEqual(outInter.pieces, ['m-1a@x', 'm-2a@x', 'm-3a@x']);
+  assert.deepEqual(outInter.firstPieces, ['m-1a@x', 'm-2a@x', 'm-3a@x']);
+  assert.deepEqual(outInter.extras, []);
+
+  // Non-interleaved (1a, 2a, 3a, 1b, 2b, 3b) on a single line.
+  const nonInterleaved = buildNzb([
+    {
+      subject: '&quot;Movie.2026.mkv&quot; yEnc (1/3)',
+      segments: [
+        { id: 'm-1a@x', bytes: 700000, number: 1 },
+        { id: 'm-2a@x', bytes: 700000, number: 2 },
+        { id: 'm-3a@x', bytes: 300000, number: 3 },
+        { id: 'm-1b@x', bytes: 700001, number: 1 },
+        { id: 'm-2b@x', bytes: 700001, number: 2 },
+        { id: 'm-3b@x', bytes: 300001, number: 3 },
+      ],
+    },
+  ], { oneLine: true });
+
+  const outNonInter = cleanNzb(nonInterleaved, { title: 'Movie.2026' });
+  assert.deepEqual(outNonInter.pieces, ['m-1a@x', 'm-2a@x', 'm-3a@x']);
+  assert.equal(outNonInter.nzb.includes('m-1b@x'), false);
+  assert.equal(outNonInter.nzb.includes('m-2b@x'), false);
+  assert.equal(outNonInter.nzb.includes('m-3b@x'), false);
+  assert.ok(outNonInter.nzb.includes('<segment bytes="300000" number="3">m-3a@x</segment></segments>'));
+
+  // Out-of-order XML with run 1 missing segment 2, filled by run 2: keeps first occurrence per number in document order.
+  const partialRun1 = buildNzb([
+    {
+      subject: '&quot;Movie.2026.mkv&quot; yEnc (1/3)',
+      segments: [
+        { id: 'm-3a@x', bytes: 300000, number: 3 },
+        { id: 'm-1a@x', bytes: 700000, number: 1 },
+        { id: 'm-3b@x', bytes: 300001, number: 3 },
+        { id: 'm-2b@x', bytes: 700001, number: 2 },
+        { id: 'm-1b@x', bytes: 700001, number: 1 },
+      ],
+    },
+  ]);
+
+  const outPartial = cleanNzb(partialRun1, { title: 'Movie.2026' });
+  assert.deepEqual(outPartial.pieces, ['m-1a@x', 'm-2b@x', 'm-3a@x']);
+  assert.equal(outPartial.nzb.includes('m-1b@x'), false);
+  assert.equal(outPartial.nzb.includes('m-3b@x'), false);
+  assert.ok(outPartial.nzb.includes('m-2b@x'));
+});
+
+test('segments with missing, 0, or negative number are left untouched, and clean single-posting NZBs stay byte-for-byte identical', () => {
+  const nonPositiveOnly =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">\n' +
+    '  <file poster="p@x" date="1" subject="&quot;Odd.mkv&quot; yEnc (1/6)">\n' +
+    '    <groups><group>alt.binaries.example</group></groups>\n' +
+    '    <segments>\n' +
+    '      <segment bytes="700000" number="0">z1@x</segment>\n' +
+    '      <segment bytes="700000" number="0">z2@x</segment>\n' +
+    '      <segment bytes="700000">m1@x</segment>\n' +
+    '      <segment bytes="700000">m2@x</segment>\n' +
+    '      <segment bytes="700000" number="-1">n1@x</segment>\n' +
+    '      <segment bytes="700000" number="-1">n2@x</segment>\n' +
+    '    </segments>\n' +
+    '  </file>\n' +
+    '</nzb>\n';
+
+  const outNonPos = cleanNzb(nonPositiveOnly, { title: 'Odd' });
+  assert.equal(outNonPos.nzb, nonPositiveOnly);
+  assert.deepEqual(outNonPos.pieces, ['n1@x', 'n2@x', 'z1@x', 'z2@x', 'm1@x', 'm2@x']);
+
+  const dedupNonPos = stripDuplicateSegments(nonPositiveOnly);
+  assert.equal(dedupNonPos.removed, 0);
+  assert.equal(dedupNonPos.nzb, nonPositiveOnly);
+
+  // Mix of <= 0 / missing numbers and repeated positive numbers: only repeated positive numbers are removed.
+  const mixed =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">\n' +
+    '  <file poster="p@x" date="1" subject="&quot;Mixed.mkv&quot; yEnc (1/4)">\n' +
+    '    <groups><group>alt.binaries.example</group></groups>\n' +
+    '    <segments>\n' +
+    '      <segment bytes="700000" number="0">z1@x</segment>\n' +
+    '      <segment bytes="700000" number="0">z2@x</segment>\n' +
+    '      <segment bytes="700000">m1@x</segment>\n' +
+    '      <segment bytes="700000" number="-2">n1@x</segment>\n' +
+    '      <segment bytes="700000" number="-2">n2@x</segment>\n' +
+    '      <segment bytes="700000" number="1">p1a@x</segment>\n' +
+    '      <segment bytes="700000" number="1">p1b@x</segment>\n' +
+    '    </segments>\n' +
+    '  </file>\n' +
+    '</nzb>\n';
+
+  const outMixed = cleanNzb(mixed, { title: 'Mixed' });
+  assert.ok(outMixed.nzb.includes('z1@x'));
+  assert.ok(outMixed.nzb.includes('z2@x'));
+  assert.ok(outMixed.nzb.includes('m1@x'));
+  assert.ok(outMixed.nzb.includes('n1@x'));
+  assert.ok(outMixed.nzb.includes('n2@x'));
+  assert.ok(outMixed.nzb.includes('p1a@x'));
+  assert.equal(outMixed.nzb.includes('p1b@x'), false);
+  assert.deepEqual(outMixed.pieces, ['n1@x', 'n2@x', 'z1@x', 'z2@x', 'm1@x', 'p1a@x']);
+
+  // Single-posting NZB stays byte-for-byte identical under stripDuplicateSegments.
+  const cleanSingle = buildNzb([
+    { subject: '&quot;Single.mkv&quot; yEnc (1/3)', segments: makeSegs('s', 3) },
+  ]);
+  const dedupSingle = stripDuplicateSegments(cleanSingle);
+  assert.equal(dedupSingle.removed, 0);
+  assert.equal(dedupSingle.nzb, cleanSingle);
+});
+
+test('malformed empty or self-closing segment tags do not shadow a following valid segment of the same number', () => {
+  const xml =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">\n' +
+    '  <file poster="p@x" date="1" subject="&quot;Malformed.mkv&quot; yEnc (1/2)">\n' +
+    '    <groups><group>alt.binaries.example</group></groups>\n' +
+    '    <segments>\n' +
+    '      <segment bytes="700000" number="1"/>\n' +
+    '      <segment bytes="700000" number="1">real-1@x</segment>\n' +
+    '      <segment bytes="700000" number="1">dup-1@x</segment>\n' +
+    '      <segment bytes="700000" number="2"></segment>\n' +
+    '      <segment bytes="700000" number="2">real-2@x</segment>\n' +
+    '      <segment bytes="700000" number="2">dup-2@x</segment>\n' +
+    '    </segments>\n' +
+    '  </file>\n' +
+    '</nzb>\n';
+
+  const out = cleanNzb(xml, { title: 'Malformed' });
+  assert.deepEqual(out.pieces, ['real-1@x', 'real-2@x']);
+  assert.ok(out.nzb.includes('real-1@x'));
+  assert.ok(out.nzb.includes('real-2@x'));
+  assert.equal(out.nzb.includes('dup-1@x'), false);
+  assert.equal(out.nzb.includes('dup-2@x'), false);
+
+  const stripped = stripDuplicateSegments(xml);
+  assert.equal(stripped.removed, 2);
+  assert.ok(stripped.nzb.includes('real-1@x'));
+  assert.ok(stripped.nzb.includes('real-2@x'));
+  assert.equal(stripped.nzb.includes('dup-1@x'), false);
+  assert.equal(stripped.nzb.includes('dup-2@x'), false);
 });

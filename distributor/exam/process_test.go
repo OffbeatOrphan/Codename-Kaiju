@@ -3,6 +3,7 @@ package exam
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,12 +16,59 @@ import (
 	"kaiju/distributor/internal/settings"
 )
 
-func TestTheDistributorRunsUntilStopped(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "kaiju-distributor")
+func builtDistributor(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "kaiju-distributor")
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/kaiju-distributor").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
+	return bin
+}
+
+// Another program can take the door's port before the Distributor listens. Only that makes it pick another.
+func TestATakenPortPicksAnother(t *testing.T) {
+	bin := builtDistributor(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	taken := ln.Addr().(*net.TCPAddr)
+	picks := 0
+	takenFirst := func() (*net.TCPAddr, error) {
+		picks++
+		if picks == 1 {
+			return taken, nil
+		}
+		return freeTCPAddr("127.0.0.1")
+	}
+
+	d, err := startDistributorAt(ctx, bin, filepath.Join(t.TempDir(), "s"), takenFirst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+	if picks != 2 || d.AltMountPort == taken.Port {
+		t.Errorf("%d picks, the door on port %d; want 2, and not the taken %d", picks, d.AltMountPort, taken.Port)
+	}
+
+	// A file in the socket's place ends it as early, with the same exit code.
+	noSocket := filepath.Join(t.TempDir(), "s")
+	if err := os.WriteFile(noSocket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	picks = 1
+	_, err = startDistributorAt(ctx, bin, noSocket, takenFirst)
+	if picks != 2 || err == nil || !strings.Contains(err.Error(), "failed to open control socket") {
+		t.Errorf("%d more picks and %v; want 1, and what the program said", picks-1, err)
+	}
+}
+
+func TestTheDistributorRunsUntilStopped(t *testing.T) {
+	dir := t.TempDir()
+	bin := builtDistributor(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	d, err := StartDistributor(ctx, bin, filepath.Join(dir, "s"), "127.0.0.1")
@@ -61,6 +109,23 @@ func TestAProgramThatExitsEarlyIsSaidAtOnce(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("still waiting for a program that is gone")
 		}
+	}
+}
+
+// Half of the fake provider's line would give half a port.
+func TestTheFakeProvidersLineIsReadWhole(t *testing.T) {
+	fp := &FakeProvider{process: &process{done: make(chan struct{})}}
+	_, _ = fp.output.Write([]byte("listening on 127.0.0.1:41234, stats on 127.0.0.1:4"))
+	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := fp.waitListening(short); err == nil {
+		t.Errorf("took half a line for an address: %s", fp.StatsAddr)
+	}
+	_, _ = fp.output.Write([]byte("5678\n"))
+	whole, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := fp.waitListening(whole); err != nil || fp.Port != 41234 || fp.StatsAddr != "127.0.0.1:45678" {
+		t.Errorf("port %d, stats on %s (%v); want 41234 and 127.0.0.1:45678", fp.Port, fp.StatsAddr, err)
 	}
 }
 

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url';
 import { isMemoryWay, type RememberedWay, type NameFrom, type Numbering } from '../addon/kaijuSearch.js';
 import { namedBy, type FlowTitle } from '../parsers/searchFlow.js';
 import { named } from '../utils/appLog.js';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,7 +34,7 @@ function load(): void {
 function save(): void {
   try {
     fs.mkdirSync(path.dirname(SEARCH_MEMORY_FILE), { recursive: true });
-    fs.writeFileSync(SEARCH_MEMORY_FILE, JSON.stringify(Object.fromEntries(ways), null, 2));
+    replaceFile(SEARCH_MEMORY_FILE, JSON.stringify(Object.fromEntries(ways), null, 2), 0o600);
   } catch (err) {
     console.warn(`⚠️  Search memory not saved: ${(err as Error).message}`);
   }

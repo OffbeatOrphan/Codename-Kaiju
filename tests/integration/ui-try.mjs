@@ -242,7 +242,7 @@ try {
 
   await check('the manifest link uses the address the viewer reached, never localhost', async () => {
     const lan = await getWithHost(base, '/api/install/link', '192.168.1.20:1337', token);
-    assert.deepEqual(lan.json, { url: `http://192.168.1.20:1337/stremio/${manifestKey}/manifest.json`, profiles: [{ name: 'King of the Kaiju', default: true, url: `http://192.168.1.20:1337/stremio/${manifestKey}/manifest.json` }], address: 'http://192.168.1.20:1337', from: 'browser' });
+    assert.deepEqual(lan.json, { url: `http://192.168.1.20:1337/stremio/${manifestKey}/manifest.json`, profiles: [{ key: manifestKey, name: 'King of the Kaiju', default: true, url: `http://192.168.1.20:1337/stremio/${manifestKey}/manifest.json` }], address: 'http://192.168.1.20:1337', from: 'browser' });
     // Opened at localhost on a machine with no network address (this sandbox: loopback only): no link, the reason.
     for (const host of [`127.0.0.1:${port}`, `localhost:${port}`]) {
       const local = await getWithHost(base, '/api/install/link', host, token);
@@ -343,7 +343,7 @@ try {
     assert.equal(u.manifestKey, manifestKey);
     for (const host of ['192.168.1.20:1337', `127.0.0.1:${new URL(baseUrlWorld.base).port}`]) {
       const r = await getWithHost(baseUrlWorld.base, '/api/install/link', host, u.token);
-      assert.deepEqual(r.json, { url: `https://codename-kaiju.example.org/stremio/${u.manifestKey}/manifest.json`, profiles: [{ name: 'King of the Kaiju', default: true, url: `https://codename-kaiju.example.org/stremio/${u.manifestKey}/manifest.json` }], address: 'https://codename-kaiju.example.org', from: 'base-url' });
+      assert.deepEqual(r.json, { url: `https://codename-kaiju.example.org/stremio/${u.manifestKey}/manifest.json`, profiles: [{ key: u.manifestKey, name: 'King of the Kaiju', default: true, url: `https://codename-kaiju.example.org/stremio/${u.manifestKey}/manifest.json` }], address: 'https://codename-kaiju.example.org', from: 'base-url' });
     }
   });
 

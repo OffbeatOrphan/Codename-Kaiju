@@ -277,3 +277,73 @@ test('Search memory\'s number proof under a subtitle name proves nothing; under 
   const [p] = markSources([{ title: '[Group] Aa! Megami-sama! - 18 (DVD 480p)', foundBy: ['memory:manami:absolute "Aa! Megami-sama!"'] }], byPlain);
   assert.deepEqual([p.flow, p.proof], ['sure', 'search memory'], p.flowWhy);
 });
+
+// --------------------------------------------------------------------------- mixed-script leftovers
+
+test('a mixed-script known name does not make a leftover-only release sure, and puts it last as unsure', () => {
+  const cars3: FlowTitle = { type: 'movie', name: 'Cars 3', year: '2017', knownNames: ['카3: 새로운 도전'] };
+  const leftover = { title: '3.2017.HDRip.XviD.AC3-EVO', foundBy: ['id:imdb'] };
+  const plain = { title: 'Cars.3.2017.1080p.BluRay.x264-SPARKS', foundBy: ['id:imdb'] };
+  const full = { title: '카3.새로운.도전.2017.1080p.BluRay.x264-GRP', foundBy: ['id:imdb'] };
+  const marked = markSources([leftover, plain, full], cars3);
+  const byTitle = new Map(marked.map(s => [s.title, s]));
+  assert.deepEqual([byTitle.get(leftover.title)?.flow, byTitle.get(leftover.title)?.proof, byTitle.get(leftover.title)?.nameCheck],
+    ['maybe', undefined, 'unsure']);
+  assert.deepEqual([byTitle.get(plain.title)?.flow, byTitle.get(plain.title)?.proof], ['sure', undefined]);
+  assert.deepEqual([byTitle.get(full.title)?.flow, byTitle.get(full.title)?.proof], ['sure', 'other name']);
+  assert.deepEqual(sureFirst(marked).map(s => s.title), [plain.title, full.title, leftover.title]);
+
+  // Greek mixed-script title: "Aquaman" alone must not make an Aquaman 2 release sure, while the full Greek title does
+  const aquaman2: FlowTitle = { type: 'movie', name: 'Aquaman and the Lost Kingdom', year: '2023', knownNames: ['Aquaman: Το Χαμένο Βασίλειο'] };
+  const [aqLeftover, aqFull] = markSources([
+    { title: 'Aquaman.2023.1080p.WEB-DL.H264-GRP', foundBy: ['id:imdb'] },
+    { title: 'Aquaman.Το.Χαμένο.Βασίλειο.2023.1080p.WEB-DL.H264-GRP', foundBy: ['id:imdb'] },
+  ], aquaman2);
+  assert.deepEqual([aqLeftover.flow, aqLeftover.proof, aqLeftover.nameCheck], ['maybe', undefined, 'unsure']);
+  assert.deepEqual([aqFull.flow, aqFull.proof], ['sure', 'other name']);
+});
+
+test('a mixed-script leftover never causes nameKeeps to drop a text-search release, and stays maybe', () => {
+  const cars3: FlowTitle = { type: 'movie', name: 'Cars 3', year: '2017', knownNames: ['카3: 새로운 도전'] };
+  const leftover = '3.2017.HDRip.XviD.AC3-EVO';
+  assert.equal(withFlowTitle(cars3, () => nameKeeps(cars3.name, leftover, cars3.year)), true);
+  const [m] = markSources([{ title: leftover, foundBy: ['name:main'] }], cars3);
+  assert.deepEqual([m.flow, m.proof], ['maybe', undefined]);
+
+  // Also covers nameKeeps's strictCheck(..., true) branch via s.title.otherNames when isTextSearchMatch returns false
+  const zeroAD: FlowTitle = { type: 'movie', name: 'Zero A.D.: The Birth of Christ', year: '2026', otherNames: ['제로 A.D.: 새로운 시대'] };
+  const adLeftover = 'A.D.2026.1080p.VOSTFR.CAM.x264-FS';
+  assert.equal(withFlowTitle(zeroAD, () => nameKeeps(zeroAD.name, adLeftover, zeroAD.year)), true);
+});
+
+test('a mixed-script name in otherNames or title.name keeps an ID-found leftover unsure even with matching size', () => {
+  const zeroAD: FlowTitle = { type: 'movie', name: 'Zero A.D.: The Birth of Christ', year: '2026', otherNames: ['제로 A.D.: 새로운 시대'] };
+  const sure = { title: 'Zero.A.D.The.Birth.of.Christ.2026.1080p.WEB-DL.x264-GRP', size: 4_000_000_000, foundBy: ['id:imdb'] };
+  const adLeftover = { title: 'A.D.2026.1080p.VOSTFR.CAM.x264-FS', size: 4_000_000_000, foundBy: ['id:imdb'] };
+  const [, markedOther] = markSources([sure, adLeftover], zeroAD);
+  assert.deepEqual([markedOther.flow, markedOther.proof, markedOther.nameCheck], ['maybe', undefined, 'unsure']);
+
+  const nativeMain: FlowTitle = { type: 'movie', name: '제로 A.D.: 새로운 시대', year: '2026' };
+  const [markedMain] = markSources([adLeftover], nativeMain);
+  assert.deepEqual([markedMain.flow, markedMain.proof, markedMain.nameCheck], ['maybe', undefined, 'unsure']);
+});
+
+test('a mixed-script name does not prove an anime episode number or NZB video file by its Latin leftover alone', () => {
+  const show: FlowTitle = {
+    type: 'series', name: 'Pirate King', season: 1, episode: 5,
+    numbers: [{ names: ['ONE PIECE ワンピース'], episode: 5, numbering: 'absolute' }],
+  };
+  const leftoverEp = '[Group] One Piece - 05 (1080p)';
+  const fullEp = '[Group] ONE PIECE ワンピース - 05 (1080p)';
+  assert.equal(withFlowTitle(show, () => nameKeeps(show.name, leftoverEp)), true, 'nameKeeps still keeps a leftover number match');
+  const [l, f] = markSources([{ title: leftoverEp }, { title: fullEp }], show);
+  assert.deepEqual([l.flow, l.proof], ['maybe', undefined]);
+  assert.deepEqual([f.flow, f.proof], ['sure', 'episode number']);
+
+  const zeroAD: FlowTitle = { type: 'movie', name: 'Zero A.D.: The Birth of Christ', year: '2026', otherNames: ['제로 A.D.: 새로운 시대'] };
+  const [maybe] = markSources([{ title: 'A.D.2026.1080p.VOSTFR.CAM.x264-FS', foundBy: ['id:imdb'] }], zeroAD);
+  assert.deepEqual([maybe.flow, maybe.proof, maybe.nameCheck], ['maybe', undefined, 'unsure']);
+  assert.equal(videoProof(maybe, 'A.D.2026.1080p.mkv', zeroAD), undefined);
+  const proved = videoProof(maybe, '제로.A.D.새로운.시대.2026.1080p.mkv', zeroAD);
+  assert.deepEqual(proved && [proved.flow, proved.proof], ['sure', 'nzb video']);
+});

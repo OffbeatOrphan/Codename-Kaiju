@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -179,15 +180,21 @@ type program struct {
 	providerAddr    string // never to be seen in its log
 }
 
-// freeAddr is an address nobody listens on. Its port is below those the kernel gives out by itself, or a connection of
-// this very test could take it before the program does.
+// pickedAddrs holds every address freeAddr gave: a test can count on one long before anything listens there, so it is
+// given to nobody else.
+var pickedAddrs sync.Map
+
+// freeAddr is an address nobody listens on, never the same one twice. Its port is below those the kernel gives out by
+// itself, or a connection of this very test could take it before the program does.
 func freeAddr(t testing.TB) string {
 	t.Helper()
 	for range 100 {
 		addr := fmt.Sprintf("127.0.0.1:%d", 15000+rand.N(15000))
 		if ln, err := net.Listen("tcp", addr); err == nil {
 			_ = ln.Close()
-			return addr
+			if _, again := pickedAddrs.LoadOrStore(addr, true); !again {
+				return addr
+			}
 		}
 	}
 	t.Fatal("no free port")
@@ -196,26 +203,44 @@ func freeAddr(t testing.TB) string {
 
 func startProgram(t testing.TB, ctx context.Context) *program {
 	t.Helper()
+	return startProgramAt(t, ctx, func() string { return freeAddr(t) })
+}
+
+// startProgramAt starts the program with its doors where pick says, AltMount's first. An address can be taken between
+// its pick and the program's start: then it picks two others.
+func startProgramAt(t testing.TB, ctx context.Context, pick func() string) *program {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "kd") // a socket's path must be short
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	p := &program{t: t, ctx: ctx, socket: filepath.Join(dir, "s"), altmount: freeAddr(t), kaiju: freeAddr(t)}
-	p.start()
-	return p
+	var p *program
+	for range 10 {
+		p = &program{t: t, ctx: ctx, socket: filepath.Join(dir, "s"), altmount: pick(), kaiju: pick()}
+		if p.start() {
+			return p
+		}
+	}
+	t.Fatalf("a door's port was taken at every start; the last log:\n%s", p.log)
+	return nil
 }
 
 // startAgain is a new process in the place of one that died: the same socket and doors, and nothing else of it.
 func (p *program) startAgain() *program {
 	p.t.Helper()
 	next := &program{t: p.t, ctx: p.ctx, socket: p.socket, altmount: p.altmount, kaiju: p.kaiju}
-	next.start()
+	if !next.start() {
+		p.t.Fatalf("a door's port was taken before the restart; the log:\n%s", next.log)
+	}
 	return next
 }
 
-// start returns once the program said it is ready.
-func (p *program) start() {
+// portTaken is in the log of a program that ended because another had a door's port.
+var portTaken = regexp.MustCompile(`failed to open \w+ door.*address already in use`)
+
+// start returns true once the program said it is ready, and false when it ended because a door's port was taken.
+func (p *program) start() bool {
 	p.t.Helper()
 	bin, err := build()
 	if err != nil {
@@ -250,15 +275,25 @@ func (p *program) start() {
 			return d.DialContext(ctx, "unix", p.socket)
 		},
 	}}
-	p.t.Cleanup(p.stop)
+	var line string
 	select {
-	case line := <-ready:
-		if line != "ready\n" {
-			p.t.Fatalf("the program said %q, want ready; its log:\n%s", line, p.log)
-		}
+	case line = <-ready:
 	case <-p.ctx.Done():
-		p.t.Fatalf("the program never got ready; its log:\n%s", p.log)
 	}
+	if line == "" { // it closed its output, so it is ending: its log is whole once it has
+		select {
+		case <-p.exited:
+			if p.cmd.ProcessState.ExitCode() == 1 && portTaken.MatchString(p.log.String()) {
+				return false
+			}
+		case <-p.ctx.Done():
+		}
+	}
+	p.t.Cleanup(p.stop) // only now: to stop, an end for a taken port is a failure
+	if line != "ready\n" {
+		p.t.Fatalf("the program said %q, want ready; its log:\n%s", line, p.log)
+	}
+	return true
 }
 
 // stop ends the program as Codename: Kaiju's own end does, by closing its standard input, and reads its log for secrets.

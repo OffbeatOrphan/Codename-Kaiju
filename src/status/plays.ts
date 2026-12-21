@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { replaceFile } from '../utils/replaceFile.js';
 import { onStepLine, type ShowingBy } from '../utils/stepTiming.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,7 +65,7 @@ function load(): PlayRecord[] {
 function save(): void {
   try {
     fs.mkdirSync(path.dirname(PLAYS_FILE), { recursive: true });
-    fs.writeFileSync(PLAYS_FILE, JSON.stringify({ plays }));
+    replaceFile(PLAYS_FILE, JSON.stringify({ plays }), 0o600);
   } catch (err) {
     console.warn(`⚠️  Could not save the plays for Status: ${(err as Error).message}`);
   }
@@ -117,7 +118,8 @@ export interface PressInfo {
   profileKey?: string;
 }
 
-/** A press's end, recorded once: each returns the record it wrote, or undefined when the press had already ended. */
+/** A press's end, recorded once: each returns the press's record (written into the history unless that was cleared since
+ *  the press came), or undefined when the press had already ended. */
 export interface Press {
   played(release: string, indexer?: string): PlayRecord | undefined;
   didNotPlay(): PlayRecord | undefined;
@@ -128,15 +130,18 @@ interface Open {
   startedAt: number;
   lastSeen: number;
   ended?: 'played' | 'failed';
+  /** Clear history came while this press was still open: how it ends is not written into the history. */
+  cleared?: boolean;
 }
 
 const open = new Map<string, Open>();
 
-/** The press a request of the play route belongs to: the open one for its title, or a new one. */
+/** The press a request of the play route belongs to: the open one for its title, or a new one. One still open when the
+ *  history was cleared is joined only by its own self-redirects: a fresh request after the clearing is a new press. */
 export function pressOf(info: PressInfo): Press {
   const now = Date.now();
   let o = open.get(info.key);
-  const continues = o && (!info.fresh || (o.ended === 'played' && now - o.lastSeen < SAME_PLAY_MS) || (!o.ended && now - o.lastSeen < 60_000));
+  const continues = o && (!info.fresh || (o.ended === 'played' && now - o.lastSeen < SAME_PLAY_MS) || (!o.ended && !o.cleared && now - o.lastSeen < 60_000));
   if (!o || !continues) {
     o = { info, startedAt: info.startedAt ?? now, lastSeen: now };
     open.set(info.key, o);
@@ -147,6 +152,7 @@ export function pressOf(info: PressInfo): Press {
     for (const r of info.releases) if (!o.info.releases.includes(r)) o.info.releases.push(r);
   }
   const press = o;
+  const end = (p: PlayRecord) => press.cleared ? p : record(p);
   const failedOf = () => failures.filter((f) => f.at >= press.startedAt - LIST_COUNTS_MS && press.info.releases.includes(f.title));
   return {
     played(release, indexer) {
@@ -159,7 +165,7 @@ export function pressOf(info: PressInfo): Press {
       const ownStart = press.info.startedAt !== undefined;
       const listMs = !ownStart && list && list.startedAt <= press.startedAt && press.startedAt - list.startedAt < LIST_COUNTS_MS ? list.ms : 0;
       const failed = failures.filter((f) => f.at >= press.startedAt && press.info.releases.includes(f.title));
-      return record({
+      return end({
         at: new Date(press.startedAt).toISOString(), title: press.info.title, result: 'played',
         seconds: Math.round((listMs + at - press.startedAt) / 100) / 10, release, indexer, failedSources: failed.length,
         ...(press.info.by ? { by: press.info.by } : {}),
@@ -171,7 +177,7 @@ export function pressOf(info: PressInfo): Press {
       press.ended = 'failed';
       const failed = failedOf();
       const newest = failed.at(-1);
-      return record({
+      return end({
         at: new Date(press.startedAt).toISOString(), title: press.info.title, result: 'failed', failedSources: failed.length,
         reason: newest?.reason || 'No Source in the list could play',
         ...(press.info.by ? { by: press.info.by } : {}),
@@ -179,6 +185,20 @@ export function pressOf(info: PressInfo): Press {
       });
     },
   };
+}
+
+/**
+ * Clear history: empty the saved plays, on the disk first. A folder that cannot be written to throws and leaves the plays
+ * as they were. Returns how many went. A film under way is not touched: its press stays, so a seek in it is no new play,
+ * and one whose video is still to come stays out of the history however it ends.
+ */
+export function clearPlays(): number {
+  const n = plays.length;
+  fs.mkdirSync(path.dirname(PLAYS_FILE), { recursive: true });
+  replaceFile(PLAYS_FILE, JSON.stringify({ plays: [] }), 0o600); // whole or not at all: a failed clear keeps the old plays
+  plays = [];
+  for (const o of open.values()) if (!o.ended) o.cleared = true;
+  return n;
 }
 
 /** The newest plays, newest first. */

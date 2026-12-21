@@ -18,6 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import axios from 'axios';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -140,7 +141,7 @@ function loadFromDisk<T>(filename: string): T | null {
 function saveToDisk(filename: string, data: any): void {
   if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
   try {
-    fs.writeFileSync(path.join(CACHE_DIR, filename), JSON.stringify(data));
+    replaceFile(path.join(CACHE_DIR, filename), JSON.stringify(data), 0o600);
   } catch (err) {
     console.warn(`⚠️  Failed to cache ${filename}: ${(err as Error).message}`);
   }

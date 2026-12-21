@@ -1,5 +1,6 @@
 // Command fakeprovider serves a folder of made films as a Usenet provider, for tests of the Distributor with the real
-// AltMount. It stops on SIGINT or SIGTERM.
+// AltMount. It stops on SIGINT or SIGTERM. Port 0 is a free port of its own choice: with -stats it says both its addresses
+// on standard error once it listens on them.
 package main
 
 import (
@@ -72,6 +73,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	fmt.Fprintf(stderr, "listening on %s, stats on %s\n", ln.Addr(), statsLn.Addr())
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /stats", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

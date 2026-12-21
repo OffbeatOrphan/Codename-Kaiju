@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -41,21 +43,13 @@ func StartFakeProvider(ctx context.Context, bin, filmsDir, user, pass string, fa
 }
 
 func startFakeProviderOn(ctx context.Context, host, bin, filmsDir, user, pass string, faults *ProviderFaults) (*FakeProvider, error) {
-	listenAddr, port, err := freeTCPAddr(host)
-	if err != nil {
-		return nil, fmt.Errorf("pick fakeprovider port: %w", err)
-	}
-	statsAddr, _, err := freeTCPAddr("127.0.0.1")
-	if err != nil {
-		return nil, fmt.Errorf("pick fakeprovider stats port: %w", err)
-	}
-
+	// It picks its own ports and says which: one picked for it could be taken before it listens.
 	args := []string{
-		"-listen", listenAddr,
+		"-listen", net.JoinHostPort(host, "0"),
 		"-films", filmsDir,
 		"-user", user,
 		"-pass", pass,
-		"-stats", statsAddr,
+		"-stats", "127.0.0.1:0",
 	}
 	if faults != nil {
 		raw, err := json.Marshal(faults)
@@ -71,41 +65,40 @@ func startFakeProviderOn(ctx context.Context, host, bin, filmsDir, user, pass st
 	}
 
 	fp := &FakeProvider{
-		Host:      host,
-		Port:      port,
-		StatsAddr: statsAddr,
-		process:   proc,
-		http:      &http.Client{Timeout: 5 * time.Second},
+		Host:    host,
+		process: proc,
+		http:    &http.Client{Timeout: 5 * time.Second},
 	}
 
 	readyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := waitTCPReady(readyCtx, listenAddr, proc); err != nil {
+	if err := fp.waitListening(readyCtx); err != nil {
 		fp.Stop()
-		return nil, fmt.Errorf("fakeprovider NNTP not ready: %w", err)
-	}
-	if err := waitTCPReady(readyCtx, statsAddr, proc); err != nil {
-		fp.Stop()
-		return nil, fmt.Errorf("fakeprovider stats not ready: %w", err)
+		return nil, fmt.Errorf("fakeprovider not ready: %w", err)
 	}
 	return fp, nil
 }
 
-func waitTCPReady(ctx context.Context, addr string, p *process) error {
-	tick := time.NewTicker(25 * time.Millisecond)
+// listening is the line in which cmd/fakeprovider says its addresses once it listens on both, whole: half a line would
+// give half a port.
+var listening = regexp.MustCompile(`(?m)^listening on \S+:(\d+), stats on (\S+)\n`)
+
+// waitListening sets the addresses the program says it listens on.
+func (fp *FakeProvider) waitListening(ctx context.Context) error {
+	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
-	dialer := net.Dialer{Timeout: 200 * time.Millisecond}
 	for {
-		conn, err := dialer.DialContext(ctx, "tcp", addr)
-		if err == nil {
-			_ = conn.Close()
-			return nil
+		if m := listening.FindStringSubmatch(fp.output.String()); m != nil {
+			var err error
+			fp.Port, err = strconv.Atoi(m[1])
+			fp.StatsAddr = m[2]
+			return err
 		}
 		select {
-		case <-p.done:
-			return p.exited()
+		case <-fp.done:
+			return fp.exited()
 		case <-ctx.Done():
-			return fmt.Errorf("%w (last dial: %v; output: %s)", ctx.Err(), err, p.output.String())
+			return fmt.Errorf("%w (output: %s)", ctx.Err(), fp.output.String())
 		case <-tick.C:
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"time"
 
 	"kaiju/distributor/internal/api"
@@ -54,16 +55,33 @@ type DistributorProc struct {
 
 // StartDistributor launches kaiju-distributor with its altmount door bound to altmountHost (the Docker bridge gateway).
 func StartDistributor(ctx context.Context, bin, socketPath, altmountHost string) (*DistributorProc, error) {
-	altAddr, altPort, err := freeTCPAddr(altmountHost)
-	if err != nil {
-		return nil, fmt.Errorf("pick altmount door port on %s: %w", altmountHost, err)
-	}
-	kaijuAddr, _, err := freeTCPAddr("127.0.0.1")
-	if err != nil {
-		return nil, fmt.Errorf("pick kaiju door port: %w", err)
-	}
+	return startDistributorAt(ctx, bin, socketPath, func() (*net.TCPAddr, error) { return freeTCPAddr(altmountHost) })
+}
 
-	proc, err := startProcess(bin, "-socket", socketPath, "-altmount", altAddr, "-kaiju", kaijuAddr)
+// portTaken is what the Distributor says when another program has its altmount door's port.
+var portTaken = regexp.MustCompile(`failed to open altmount door.*address already in use`)
+
+// startDistributorAt starts it with its altmount door where pick says. That port can be taken before it listens: then,
+// and for no other early end, it picks again.
+func startDistributorAt(ctx context.Context, bin, socketPath string, pick func() (*net.TCPAddr, error)) (*DistributorProc, error) {
+	var last error
+	for range 10 {
+		door, err := pick()
+		if err != nil {
+			return nil, fmt.Errorf("pick the altmount door's port: %w", err)
+		}
+		d, err := startDistributorOnce(ctx, bin, socketPath, door)
+		if err == nil || !portTaken.MatchString(err.Error()) {
+			return d, err
+		}
+		last = err
+	}
+	return nil, fmt.Errorf("every port picked was taken: %w", last)
+}
+
+// startDistributorOnce gives the kaiju door any port: nothing in the exam uses that door.
+func startDistributorOnce(ctx context.Context, bin, socketPath string, door *net.TCPAddr) (*DistributorProc, error) {
+	proc, err := startProcess(bin, "-socket", socketPath, "-altmount", door.String(), "-kaiju", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("start kaiju-distributor: %w", err)
 	}
@@ -76,7 +94,7 @@ func StartDistributor(ctx context.Context, bin, socketPath, altmountHost string)
 	}
 
 	d := &DistributorProc{
-		AltMountPort: altPort,
+		AltMountPort: door.Port,
 		process:      proc,
 		client:       &http.Client{Transport: transport},
 	}

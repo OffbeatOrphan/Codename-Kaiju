@@ -354,7 +354,7 @@ def snapshot(folder):
         for d in dirs:
             found[os.path.relpath(os.path.join(root, d), folder) + '/'] = None
         for name in (n for n in files if os.path.isfile(os.path.join(root, n))):
-            with open(os.path.join(root, name)) as f:
+            with open(os.path.join(root, name), errors='surrogateescape') as f:
                 found[os.path.relpath(os.path.join(root, name), folder)] = f.read()
     return found
 
@@ -495,6 +495,15 @@ class Port(Install):
         self.assertIsNone(self.laptop.at_start)
         self.made_nothing()
 
+    def test_another_copy_that_cannot_read_its_settings_stops_the_install_too(self):
+        self.laptop.published = ['0.0.0.0:1337->1337/tcp, [::]:1337->1337/tcp']
+        for status in (b'config_unreadable', b'users_unreadable'):
+            self.laptop.other_copy = {1337: b'{"status":"%s","indexers":0,"animeDbLoaded":true,"version":"0.2.0"}' % status}
+            code, out = self.install()
+            self.assertEqual(code, 1, out)
+            self.assertIn('Another copy of this app is running on this computer, on port 1337', out)
+            self.made_nothing()
+
     def test_another_apps_health_page_on_a_published_port_is_no_copy(self):
         self.laptop.published = ['0.0.0.0:1337->8080/tcp']
         self.laptop.other_copy = {1337: b'{"status":"ok"}'}
@@ -529,18 +538,18 @@ class ComposeReadsTheFolder(Install):
         self.assertIn(f'PGID: "{GID}"', service(text, 'altmount'))
         self.assertIn(f'\n    user: "{UID}:{GID}"\n', service(text, 'codename-kaiju'))  # its files are the user's too
 
-    def test_the_development_compose_file_with_no_such_values_starts_as_before(self):
+    def test_the_development_compose_file_with_no_such_values_starts_as_a_user(self):
         with open(os.path.join(REPO, 'docker-compose.yml')) as f:
             text = interpolate(f.read(), {})
         self.assertIn('ports: ["1337:1337"]', service(text, 'codename-kaiju'))
         self.assertIn('PUID: "1000"', service(text, 'altmount'))
         self.assertIn('PGID: "1000"', service(text, 'altmount'))
-        self.assertIn('\n    user: "0:0"\n', service(text, 'codename-kaiju'))  # root, as its image starts: its config is root's
+        self.assertIn('\n    user: "1000:1000"\n', service(text, 'codename-kaiju'))  # no longer root: a folder with no .env gets 1000, as AltMount does
 
 
 class TheImagesStart(unittest.TestCase):
     """scripts/docker-entrypoint.sh, the image's first step, run on a throwaway settings folder: as the
-    folder's user what Codename: Kaiju writes is readable by that user only; as root (the development copy and the tests'
+    folder's user what Codename: Kaiju writes is readable by that user only; as root (the tests'
     copies) it is as before."""
 
     def start(self, uid):
@@ -557,6 +566,17 @@ class TheImagesStart(unittest.TestCase):
         subprocess.run(['sh', '-c', 'umask 022; . "$0"', '/dev/stdin', 'touch', f'{app}/config/users.json'], check=True,
                        input=script, text=True, capture_output=True, env={'PATH': f'{app}/bin:/usr/bin:/bin'})
         return tuple(os.stat(os.path.join(app, 'config', n)).st_mode & 0o777 for n in ('config.json', 'users.json'))
+
+    def test_a_settings_file_that_could_not_be_written_is_not_left_there_empty(self):
+        """An empty one would be taken for a damaged one at every start after; with none, Codename: Kaiju makes it."""
+        app = tempfile.mkdtemp(prefix='ck-app-')
+        self.addCleanup(shutil.rmtree, app)
+        os.makedirs(os.path.join(app, 'config'))
+        with open(os.path.join(REPO, 'scripts', 'docker-entrypoint.sh')) as f:
+            script = f.read().replace('/app/', app + '/')
+        full = 'ulimit -f 0; trap "" XFSZ; . "$0"'  # no file may hold a byte, as on a full disk
+        subprocess.run(['sh', '-c', full, '/dev/stdin', 'true'], input=script, text=True, capture_output=True)
+        self.assertEqual(os.listdir(os.path.join(app, 'config')), [])
 
     def test_as_the_folders_user_its_files_are_readable_by_that_user_only(self):
         self.assertEqual(self.start(UID), (0o600, 0o600))

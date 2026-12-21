@@ -13,6 +13,7 @@ import { userAgent } from '../userAgent.js';
 import { runTestSearch } from '../parsers/indexerTestSearch.js';
 import { trackQuery } from '../statsTracker.js';
 import { shownAddress } from '../config/savedSecrets.js';
+import { requireWebAddress, webAddressOf } from '../webAddress.js';
 
 /**
  * Validate timeoutEnabled/timeout fields on an indexer payload.
@@ -84,6 +85,9 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
         return res.status(400).json({ error: timeoutErr });
       }
 
+      if (!webAddressOf(rawUrl)) {
+        return res.status(400).json({ error: 'The URL must be a web address starting with http or https' });
+      }
       const url = normalizeNewznabUrl(rawUrl);
 
       const indexer = addIndexer({ name, url, apiKey, website, caps, pagination, maxPages, timeoutEnabled, timeout });
@@ -103,9 +107,7 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
     if (!name) return refuse(400, 'Give the indexer a name.');
     let url: string;
     try {
-      const u = new URL(text(body.url));
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('not http');
-      url = normalizeNewznabUrl(u.href);
+      url = normalizeNewznabUrl(requireWebAddress(text(body.url)).href);
     } catch {
       return refuse(400, 'Enter the API address as a full web address, like https://indexer.example/api.');
     }

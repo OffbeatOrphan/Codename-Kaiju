@@ -111,3 +111,30 @@ type Notice struct {
 type Error struct {
 	Error string `json:"error"`
 }
+
+// LiveSnapshot is the answer of GET /v1/live: connection split and bucketed piece state per copy.
+// It never contains Message-IDs, logins, passwords, or provider hosts.
+type LiveSnapshot struct {
+	Plan   int            `json:"plan"`
+	Open   int            `json:"open"`
+	Busy   int            `json:"busy"`
+	ByCopy map[string]int `json:"by_copy"`
+	Other  int            `json:"other"`
+	Copies []LiveCopy     `json:"copies"`
+}
+
+// LiveCopy is a bucketed summary of one registered copy's pieces.
+// Each character in Buckets is: '0' unchecked, '1' checked by gate, '2' checked ahead, '3' read/playing, '4' missing (430).
+type LiveCopy struct {
+	ID         string `json:"id"`
+	Backend    string `json:"backend,omitempty"`
+	Playing    bool   `json:"playing"`
+	Total      int    `json:"total"`
+	Checked    int    `json:"checked"`
+	Ahead      int    `json:"ahead"`
+	Read       int    `json:"read"`
+	Missing    int    `json:"missing"`
+	PlayBucket int    `json:"play_bucket"`
+	AheadBkt   int    `json:"ahead_bucket"`
+	Buckets    string `json:"buckets"`
+}

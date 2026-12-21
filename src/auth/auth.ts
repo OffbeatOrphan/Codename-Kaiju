@@ -15,31 +15,50 @@ import { v4 as uuidv4 } from 'uuid';
 import type { User, UsersData, Manifest } from '../types.js';
 import { keepOutOfLog, named } from '../utils/appLog.js';
 import { replaceFile } from '../utils/replaceFile.js';
+import { linkEnds } from './endedLinks.js';
+import { wholeJson } from '../utils/wholeJson.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const USERS_FILE = path.join(__dirname, '..', '..', 'config', 'users.json');
 
 let usersData: UsersData = { jwtSecret: '', users: [] };
-keepOutOfLog(() => ({ settings: usersData, installKeys: usersData.users.flatMap(u => (u.manifests ?? []).map(m => m.id)) }));
+keepOutOfLog(() => ({ settings: usersData, installKeys: usersData.users.flatMap(u => (u.manifests ?? []).flatMap(m => [m.id, ...(m.formerKeys ?? [])])) }));
 
 /** A login file that is there but can't be read is no new copy: nothing is written, and the settings and links stay closed. */
 export const USERS_UNREADABLE = 'Codename: Kaiju can\'t read its login file, config/users.json, so its settings and install links stay closed. It has left it as it is: mend or restore the file, then restart Codename: Kaiju.';
 let unreadable = false;
 export const usersUnreadable = (): boolean => unreadable;
 
-function loadUsersFile(): void {
-  if (fs.existsSync(USERS_FILE)) {
-    try {
-      const read = JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8'));
-      if (!read || typeof read !== 'object' || !Array.isArray(read.users)) throw new Error('it is not a login file');
-      usersData = read;
-    } catch (error) {
-      unreadable = true;
-      console.error(`\n❌ ${USERS_UNREADABLE} (${(error as Error).message})\n`);
-      return;
-    }
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A list of records, as `users` and each user's `manifests` are (an older Version's user has no `manifests`). */
+const areRecords = (v: unknown): v is Record<string, unknown>[] => Array.isArray(v) && v.every(isRecord);
+
+/** The login file's users, null when there is no file (a new copy), or why it can't be read, in words of our own. */
+function readUsers(): UsersData | string | null {
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(USERS_FILE);
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    return code === 'ENOENT' ? null : message;
   }
+  const json = wholeJson(bytes);
+  if ('wrong' in json) return json.wrong;
+  const read = json.value;
+  if (!isRecord(read) || !areRecords(read.users)) return 'it is not a login file';
+  if (!read.users.every(u => u.manifests === undefined || u.manifests === null || areRecords(u.manifests))) return 'its install links are not a list';
+  return read as unknown as UsersData;
+}
+
+function loadUsersFile(): void {
+  const read = readUsers();
+  if (typeof read === 'string') {
+    unreadable = true;
+    console.error(`\n❌ ${USERS_UNREADABLE} What is wrong with it: ${read}.\n`);
+    return;
+  }
+  if (read) usersData = read;
 
   if (!usersData.jwtSecret) {
     usersData.jwtSecret = crypto.randomBytes(64).toString('hex');
@@ -92,18 +111,33 @@ function saveUsersFile(): void {
   writeUsersFile(usersData);
 }
 
-// Debounced save for lastUsedAt updates (avoids excessive disk I/O from Stremio polling)
+// Debounced save for lastUsedAt and playerAddress updates (avoids excessive disk I/O from Stremio polling)
 let lastUsedSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function saveDeferredUsersFile(retryNote: string): void {
+  try {
+    saveUsersFile();
+  } catch (error) {
+    // Exact wording asserted by tests/integration/config-write-fails.mjs
+    console.warn(`⚠️  The install links' last use was not saved (${(error as NodeJS.ErrnoException).code ?? 'error'})${retryNote}`);
+  }
+}
+
 function saveUsersFileDebounced(): void {
   if (lastUsedSaveTimer) return; // already scheduled
   lastUsedSaveTimer = setTimeout(() => {
     lastUsedSaveTimer = null;
-    try {
-      saveUsersFile();
-    } catch (error) {
-      console.warn(`⚠️  The install links' last use was not saved (${(error as NodeJS.ErrnoException).code ?? 'error'}): the next visit tries again`);
-    }
+    saveDeferredUsersFile(': the next visit tries again');
   }, 60_000);
+  lastUsedSaveTimer.unref();
+}
+
+/** Flush any pending deferred users.json save (called on graceful shutdown). */
+export function flushPendingUsersSave(): void {
+  if (!lastUsedSaveTimer) return;
+  clearTimeout(lastUsedSaveTimer);
+  lastUsedSaveTimer = null;
+  saveDeferredUsersFile('');
 }
 
 // Load on module init
@@ -119,60 +153,6 @@ export const MIN_PASSWORD_LENGTH = 10;
 /** Whether a password, one from an older Version, is shorter than that: it signs in, and the pages remind of it. */
 export const isShort = (password: string): boolean => password.length < MIN_PASSWORD_LENGTH;
 
-// RESET_PASSWORD (upstream's reset, kept for old setups): RESET_PASSWORD=username:newpassword, or RESET_PASSWORD=newpassword
-// with one user; restart, then remove it. The sign-in page's "Forgot your login?" is the way now (src/auth/recovery.ts).
-async function checkPasswordReset(): Promise<void> {
-  const resetValue = process.env.RESET_PASSWORD;
-  if (!resetValue) return;
-  if (usersData.users.length === 0) return;
-
-  let targetUsername: string;
-  let newPassword: string;
-
-  if (resetValue.includes(':')) {
-    const colonIndex = resetValue.indexOf(':');
-    targetUsername = resetValue.slice(0, colonIndex);
-    newPassword = resetValue.slice(colonIndex + 1);
-  } else {
-    // Single user shorthand — reset the only user
-    if (usersData.users.length > 1) {
-      console.error(`\n❌ Multiple users exist. Specify which user: RESET_PASSWORD=username:newpassword\n`);
-      return;
-    }
-    targetUsername = usersData.users[0].username;
-    newPassword = resetValue;
-  }
-
-  const user = usersData.users.find(
-    u => u.username.toLowerCase() === targetUsername.toLowerCase()
-  );
-  if (!user) {
-    console.error(`\n❌ User "${named(targetUsername)}" not found. Cannot reset password.\n`);
-    return;
-  }
-  if (!hasLogin(user)) {
-    console.error('\n❌ Codename: Kaiju has no login yet. Open its settings to make one, and remove RESET_PASSWORD.\n');
-    return;
-  }
-
-  if (newPassword.length < MIN_PASSWORD_LENGTH) {
-    console.error(`\n❌ RESET_PASSWORD is too short: use at least ${MIN_PASSWORD_LENGTH} characters. The login stays as it was.\n`);
-    return;
-  }
-
-  const passwordHash = await bcrypt.hash(newPassword, 10);
-  commit(d => {
-    const u = d.users.find(x => x.id === user.id)!;
-    u.passwordHash = passwordHash;
-    loginChanged(u); // signs out every browser signed in with the old password
-    d.signIn = true;
-  });
-  console.warn(`\n⚠️  Password for "${named(user.username)}" has been reset via RESET_PASSWORD env var.`);
-  console.warn(`⚠️  REMOVE the RESET_PASSWORD variable now and restart! Next time, "Forgot your login?" on the sign-in page resets it.\n`);
-}
-// Top-level await is supported in ESM — ensures reset completes before server accepts requests
-await checkPasswordReset();
-
 /**
  * Change the users file all or nothing: `change` edits a copy, the copy is written, and only then does it become the
  * one in memory. A write that fails (a read-only or full config folder) throws and changes nothing, so a change the
@@ -183,6 +163,10 @@ function commit(change: (d: UsersData) => void): void {
   change(next);
   writeUsersFile(next);
   usersData = next;
+  if (lastUsedSaveTimer) {
+    clearTimeout(lastUsedSaveTimer);
+    lastUsedSaveTimer = null;
+  }
 }
 
 /** A login change: tokens issued before it stop working (the one returned to the asking page is issued after). */
@@ -226,8 +210,17 @@ export async function createUser(username: string, password: string): Promise<Us
   return (await createLogin(username, password)).user;
 }
 
+/** The maximum password length in UTF-8 bytes (matching bcrypt's 72-byte input limit). */
+export const MAX_PASSWORD_BYTES = 72;
+/** Plain-English error when a password exceeds MAX_PASSWORD_BYTES. */
+export const PASSWORD_TOO_LONG = `Use at most ${MAX_PASSWORD_BYTES} bytes.`;
+/** Whether a password exceeds the maximum UTF-8 byte length. */
+export const isTooLong = (password: string): boolean =>
+  password.length > MAX_PASSWORD_BYTES || Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES;
+
 /** The first login (setup's Create login): sign-in on, with a new recovery key shown once. */
 export async function createLogin(username: string, password: string): Promise<{ user: User; recoveryKey: string }> {
+  if (isTooLong(password)) throw new Error(PASSWORD_TOO_LONG);
   if (usernameTaken(usersData, username)) throw new Error('Username already exists');
   const passwordHash = await bcrypt.hash(password, 10);
   const recovery = await newRecoveryKey();
@@ -254,19 +247,27 @@ export async function createMissingLogin(username: string, password: string): Pr
   return setLogin(usersData.users[0].id, { username, password }, true);
 }
 
-const passwordMatches = async (u: User, password: string) => !!u.passwordHash && bcrypt.compare(password, u.passwordHash);
+/** Cost-10 hash compared against when a username has no account, so login checks do matching work either way. */
+const DUMMY_PASSWORD_HASH = '$2b$10$XNqevzI69TrPvr523XOXzueHuiKEsF0HRjPJuzRNWrPxygHqXNgKy';
+
+const passwordMatches = async (u: User, password: string) =>
+  !isTooLong(password) && !!u.passwordHash && bcrypt.compare(password, u.passwordHash);
 
 export async function authenticateUser(username: string, password: string): Promise<User | null> {
+  if (isTooLong(password)) return null;
   const user = usersData.users.find(
     u => u.username.toLowerCase() === username.toLowerCase()
   );
-  if (!user) return null;
+  if (!user || !user.passwordHash) {
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+    return null;
+  }
   return (await passwordMatches(user, password)) ? user : null;
 }
 
 export type LoginChange =
   | { ok: true; user: User; recoveryKey: string }
-  | { ok: false; field: 'currentPassword' | 'username'; error: string };
+  | { ok: false; field: 'currentPassword' | 'username' | 'newPassword'; error: string };
 
 /**
  * Change the signed-in login's username and/or password (the Account page), confirmed by the current password. Every
@@ -274,6 +275,9 @@ export type LoginChange =
  * a new recovery key replaces the old one. A blank new password keeps the current one.
  */
 export async function changeLogin(userId: string, currentPassword: string, change: { username: string; newPassword?: string }): Promise<LoginChange> {
+  if (change.newPassword && isTooLong(change.newPassword)) {
+    return { ok: false, field: 'newPassword', error: PASSWORD_TOO_LONG };
+  }
   const user = usersData.users.find(u => u.id === userId);
   if (!user || !(await passwordMatches(user, currentPassword))) return { ok: false, field: 'currentPassword', error: 'The current password is wrong.' };
   if (usernameTaken(usersData, change.username, userId)) return { ok: false, field: 'username', error: 'Another login has that username.' };
@@ -293,6 +297,7 @@ export async function changeLogin(userId: string, currentPassword: string, chang
  * login?", or its first one (`first`: refused once there is one). Returns the new recovery key.
  */
 export async function setLogin(userId: string, login: { username: string; password: string }, first = false): Promise<{ user: User; recoveryKey: string }> {
+  if (isTooLong(login.password)) throw new Error(PASSWORD_TOO_LONG);
   const passwordHash = await bcrypt.hash(login.password, 10);
   const recovery = await newRecoveryKey();
   commit(d => {
@@ -314,7 +319,8 @@ export function resetTarget(): User | null {
 /** Whether `typed` is the recovery key of the user a reset acts on. */
 export async function recoveryKeyMatches(typed: string): Promise<boolean> {
   const hash = resetTarget()?.recoveryKeyHash;
-  return !!hash && !!normaliseCode(typed) && bcrypt.compare(normaliseCode(typed), hash);
+  const code = normaliseCode(typed);
+  return !!hash && !!code && !isTooLong(code) && bcrypt.compare(code, hash);
 }
 
 export function getUserByManifestKey(key: string): User | null {
@@ -336,14 +342,14 @@ export function generateToken(user: User, shortPassword = false): string {
   return jwt.sign(
     { userId: user.id, username: user.username, v: user.loginVersion ?? 0, short: shortPassword },
     usersData.jwtSecret,
-    { expiresIn: '30d' }
+    { algorithm: 'HS256', expiresIn: '30d' }
   );
 }
 
 /** `shortPassword` is undefined for a sign-in an older Version gave. */
 export function verifyToken(token: string): { userId: string; username: string; shortPassword?: boolean } | null {
   try {
-    const payload = jwt.verify(token, usersData.jwtSecret) as { userId: string; username: string; iat?: number; v?: number; short?: boolean };
+    const payload = jwt.verify(token, usersData.jwtSecret, { algorithms: ['HS256'] }) as { userId: string; username: string; iat?: number; v?: number; short?: boolean };
     const user = usersData.users.find(u => u.id === payload.userId);
     if (!user || !hasLogin(user)) return null;
     if ((payload.v ?? 0) !== (user.loginVersion ?? 0)) return null; // issued before the login changed, even in the same second
@@ -368,9 +374,20 @@ export function addManifest(userId: string, manifest: Manifest): Manifest | null
   return getManifests(userId).find(m => m.id === manifest.id) ?? null;
 }
 
-/** Change one of a user's manifests, by its key; written at once. Null: the user has no such key. */
-export function changeManifest(userId: string, key: string, change: (m: Manifest) => void): Manifest | null {
-  if (!getManifests(userId).some(m => m.id === key)) return null;
+/** Change one of a user's manifests, by its key; written at once unless `deferSave` coalesces the save. Null: the user has no such key. */
+export function changeManifest(
+  userId: string,
+  key: string,
+  change: (m: Manifest) => void,
+  options?: { deferSave?: boolean }
+): Manifest | null {
+  const manifest = getManifests(userId).find(m => m.id === key);
+  if (!manifest) return null;
+  if (options?.deferSave) {
+    change(manifest);
+    saveUsersFileDebounced();
+    return manifest;
+  }
   commit(d => { change(d.users.find(u => u.id === userId)!.manifests.find(m => m.id === key)!); });
   return getManifests(userId).find(m => m.id === key) ?? null;
 }
@@ -382,7 +399,34 @@ export function removeManifest(userId: string, key: string): boolean {
     const u = d.users.find(u => u.id === userId)!;
     u.manifests = u.manifests.filter(m => m.id !== key);
   });
+  linkEnds(key);
   return true;
+}
+
+/** The manifest that has or once had this install key (for a name in the plays' history); a former key opens nothing. */
+export function manifestEverNamed(key: string): Manifest | undefined {
+  for (const u of usersData.users) {
+    const m = u.manifests.find(m => m.id === key || m.formerKeys?.includes(key));
+    if (m) return m;
+  }
+  return undefined;
+}
+
+/** Give one of a user's manifests a fresh install key, keeping its place, name and settings; written at once. The old key
+ *  answers nothing from then on, and goes to `formerKeys` so the log keeps it out after a restart too. The user's legacy
+ *  `manifestKey` (read by an older Version) follows when it was that key. Null: the user has no such key. */
+export function renewManifestKey(userId: string, key: string): Manifest | null {
+  if (!getManifests(userId).some(m => m.id === key)) return null;
+  const fresh = uuidv4();
+  commit(d => {
+    const u = d.users.find(u => u.id === userId)!;
+    const m = u.manifests.find(m => m.id === key)!;
+    m.formerKeys = [...(m.formerKeys ?? []), key];
+    m.id = fresh;
+    if (u.manifestKey === key) u.manifestKey = fresh;
+  });
+  linkEnds(key);
+  return getManifests(userId).find(m => m.id === fresh) ?? null;
 }
 
 export function updateManifestLastUsed(manifestKey: string): void {

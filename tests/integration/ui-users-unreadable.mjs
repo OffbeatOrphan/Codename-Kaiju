@@ -68,6 +68,18 @@ try {
     untouched(was);
   });
 
+  await check('neither /health nor the start-up check the Updater reads says all is well', async () => {
+    const health = await call('/health');
+    assert.deepEqual([health.status, health.json.status], [200, 'users_unreadable']);
+    assert.ok(health.json.version);
+    let says = null;
+    for (const end = Date.now() + 30_000; !says && Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
+      try { says = JSON.parse(fs.readFileSync(root + '/config/startup-check.json', 'utf8')); } catch { /* not written yet */ }
+    }
+    assert.deepEqual([says?.config, says?.provider], ['lost', 'failed'], JSON.stringify(says));
+    assert.match(says.configDetail, SAYS);
+  });
+
   await check('no route of the settings answers but the status, and each says why', async () => {
     const was = fs.readFileSync(USERS, 'utf8');
     const routes = JSON.parse(fs.readFileSync(ROUTES, 'utf8')).filter((r) => /^\/api(\/|$)/.test(r.path) && `${r.method} ${r.path}` !== 'GET /api/auth/status')
@@ -120,6 +132,7 @@ try {
     fs.writeFileSync(USERS, JSON.stringify(good, null, 2));
     await world.restart();
     assert.equal((await call('/api/auth/status')).json.status, 'login_required');
+    assert.equal((await call('/health')).json.status, 'ok');
     const r = await call('/api/auth/login', { method: 'POST', body: { username: 'viewer', password: 'synthetic-password' } });
     assert.equal(r.status, 200, r.text);
     assert.equal((await call(`/${LINK}/manifest.json`)).status, 200);

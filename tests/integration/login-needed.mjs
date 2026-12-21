@@ -140,7 +140,7 @@ try {
     assert.equal((await call('/api/auth/status')).json.status, 'login_needed');
   });
 
-  await step('the old password reset makes no login without a name', async () => {
+  await step('RESET_PASSWORD in the environment is ignored and makes no login', async () => {
     env.RESET_PASSWORD = LOGIN.password;
     await world.restart();
     delete env.RESET_PASSWORD;
@@ -190,11 +190,12 @@ try {
     assert.deepEqual(profilesIn(data), OLD_USER.manifests);
   });
 
-  await step('after a restart the login is still needed and signs in; sign-in can\'t be turned off', async () => {
-    env.RESET_PASSWORD = '123456789'; // the old password reset takes no short one either: the login stays
+  await step('after a restart the login is still needed and signs in; RESET_PASSWORD is ignored and sign-in can\'t be turned off', async () => {
+    env.RESET_PASSWORD = `${LOGIN.username}:ignored-reset-password`;
     await world.restart();
     delete env.RESET_PASSWORD;
     assert.equal((await call('/api/config')).status, 401);
+    assert.equal((await post('/api/auth/login', { username: LOGIN.username, password: 'ignored-reset-password' })).status, 401);
     const signed = await post('/api/auth/login', LOGIN);
     assert.equal(signed.status, 200, signed.text);
     assert.equal((await call('/api/auth/status', { token })).json.status, 'authenticated', 'the session made with the login goes on');

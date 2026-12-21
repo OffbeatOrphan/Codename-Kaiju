@@ -5,8 +5,11 @@
 // Run: node --import tsx --test tests/unit/gate.test.ts
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { createAltmountBackend } from '../../src/backends/altmount.ts';
+import { cleanNzb } from '../../src/backends/nzbCleanup.ts';
 import { distributor } from '../../src/distributor/index.ts';
 import { config, configData } from '../../src/config/index.ts';
 import { checkWithGate, hasBigHole, letGo, prepareWithGate, streamOpened, GATE_WAIT_MS, MAX_READY, SEND_LIMIT_MS, SHOWING_OVER_MS } from '../../src/play/gate.ts';
@@ -20,6 +23,7 @@ import { videoSending } from '../../src/play/playingFile.ts';
 import { cacheNzbContent } from '../../src/health/nzbContentCache.ts';
 import { isSourceFailure, sourceFailure, type PreparedVideo } from '../../src/backends/types.ts';
 import type { HealthCheckResult } from '../../src/health/types.ts';
+import { bindDetailedLog, cleanLog } from '../../src/utils/appLog.ts';
 import { parseStepLine } from '../../src/utils/stepTiming.ts';
 import { createFakeAltmount, LOGIN } from '../integration/parity/fake-altmount.mjs';
 import { createFakeDistributor } from '../integration/parity/fake-gate-distributor.mjs';
@@ -884,6 +888,107 @@ test('a small hole leaves the copy alive after its showing', async t => {
   assert.equal(fake.copies.size, 1);
 });
 
+// ── The holes check ahead finds, in the log ───────────────────────────
+
+/** A ready copy that plays, and the log of what `during` does: its id, its Source, and the end of its stream. */
+async function holesOf(name: string, during: (copy: { id: string; end: () => void }) => void | Promise<void>) {
+  const { source, video, prepare } = await healthyCopy(name);
+  const id = idOf(source.tag);
+  const logs = await captureLogs(async () => {
+    await prepare();
+    await during({ id, end: streamOpened(video.videoPath) });
+  });
+  return { source, video, logs, holes: steps(logs, 'check_ahead_hole') };
+}
+/** A hole's line without its time. */
+const holeLine = ({ t: _t, ...line }: Record<string, unknown>) => line;
+
+test('a small hole is logged with its counts, and its Source is not marked dead once the showing ends', async t => {
+  useDistributor();
+  const { source, video, logs, holes } = await holesOf('smalllog', ({ id, end }) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    fake.notice({ type: 'hole', copy: id, missing: 1, at: 5, of: 100 });
+    end();
+    t.mock.timers.tick(SHOWING_OVER_MS);
+  });
+  assert.deepEqual(holes.map(holeLine), [{
+    step: 'check_ahead_hole', source: 'Parity', ms: 0, ok: true, title: source.title, result: 'hole', missing: 1, at: 5, of: 100,
+  }]);
+  const line = logs.split('\n').find(l => l.includes('check_ahead_hole'))!;
+  assert.ok(line.startsWith('[KAIJU-STEP] '));
+  assert.doesNotMatch(line, /:\/\/|@fake/, 'no address and no piece of the copy');
+  assert.equal(line.includes(idOf(source.tag)), false, 'nor its id');
+  assert.equal(recall(source).dead, undefined);
+  assert.equal(hasBigHole(video.videoPath), false);
+  assert.equal(fake.copies.size, 1, 'it stays registered');
+});
+
+test('a big hole is logged as not ok at once, and its Source is marked dead only once the showing ends', async t => {
+  useDistributor();
+  const { source, video, holes } = await holesOf('biglog', async ({ id, end }) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    fake.notice({ type: 'hole', copy: id, missing: 1, at: 50, of: 100 });
+    fake.notice({ type: 'big_hole', copy: id, missing: 5, at: 50, of: 100 });
+    end();
+    t.mock.timers.tick(SHOWING_OVER_MS - 1);
+    assert.equal(hasBigHole(`/movies/${tagOf(fake.copies.get(id)!.copy)}.mkv`), false, 'not before its showing is over');
+    t.mock.timers.tick(1);
+    await turns();
+  });
+  assert.deepEqual(holes.map(l => [l.result, l.ok, l.missing, l.at, l.of]), [['hole', true, 1, 50, 100], ['big_hole', false, 5, 50, 100]]);
+  assert.ok(recall(source).dead);
+  assert.equal(hasBigHole(video.videoPath), true);
+});
+
+test('with Field Notes off a hole\'s line keeps its indexer, its result and its counts, and loses its title', async () => {
+  useDistributor();
+  const { source, logs } = await holesOf('fieldnotes', ({ id, end }) => {
+    fake.notice({ type: 'hole', copy: id, missing: 1, at: 5, of: 100 });
+    fake.notice({ type: 'big_hole', copy: id, missing: 9, at: 40, of: 100 });
+    end();
+  });
+  bindDetailedLog(() => false);
+  try {
+    const written = cleanLog(logs);
+    const kept = steps(written, 'check_ahead_hole').map(holeLine);
+    assert.deepEqual(kept, [
+      { step: 'check_ahead_hole', source: 'Parity', ms: 0, ok: true, result: 'hole', missing: 1, at: 5, of: 100 },
+      { step: 'check_ahead_hole', source: 'Parity', ms: 0, ok: false, result: 'big_hole', missing: 9, at: 40, of: 100 },
+    ]);
+    assert.equal(written.split('\n').some(l => l.includes('check_ahead_hole') && l.includes(source.title)), false);
+  } finally {
+    bindDetailedLog(() => true);
+  }
+});
+
+test('a hole told again is logged once, another hole of the copy is logged too, and another copy\'s is not', async () => {
+  useDistributor();
+  const { holes } = await holesOf('again', ({ id, end }) => {
+    fake.notice({ type: 'hole', copy: id, missing: 1, at: 20, of: 100 });
+    const big = { type: 'big_hole', copy: id, missing: 5, at: 20, of: 100 };
+    fake.notice(big);
+    fake.notice({ ...big }); // the notices were asked for again: the last big hole comes first
+    fake.notice({ type: 'hole', copy: id, missing: 1, at: 20, of: 100 }); // a resumed showing looks from the start again
+    fake.notice({ type: 'hole', copy: 'another', missing: 1, at: 30, of: 100 });
+    fake.notice({ type: 'big_hole', copy: 'another', missing: 9, at: 30, of: 100 });
+    fake.notice({ type: 'hole', copy: id, missing: 6, at: 60, of: 100 });
+    end();
+  });
+  assert.deepEqual(holes.map(l => [l.result, l.at]), [['hole', 20], ['big_hole', 20], ['hole', 60]]);
+});
+
+test('a hole at the first piece, of one piece, or at the last piece is logged as it is, and one of a copy with no pieces is not', async () => {
+  useDistributor();
+  const { holes } = await holesOf('edges', ({ id, end }) => {
+    fake.notice({ type: 'hole', copy: id, missing: 1, at: 0, of: 100 });
+    fake.notice({ type: 'hole', copy: id, missing: 2, at: 99, of: 100 });
+    fake.notice({ type: 'hole', copy: id, missing: 0, at: 0, of: 0 });
+    fake.notice({ type: 'hole', copy: id, missing: 1, at: 1, of: 0 });
+    end();
+  });
+  assert.deepEqual(holes.map(l => [l.missing, l.at, l.of]), [[1, 0, 100], [2, 99, 100]]);
+});
+
 test('letting a copy go twice, or once it is ready, does nothing more', async () => {
   useDistributor();
   const { source, gate, prepare } = await healthyCopy('once');
@@ -892,4 +997,75 @@ test('letting a copy go twice, or once it is ready, does nothing more', async ()
     await letGo(gate, 'late');
   });
   assert.deepEqual(callsFor(idOf(source.tag)), ['check']);
+});
+
+test('a duplicate-segment NZB sends deduplicated pieces and firstPieces to the Distributor and a deduplicated NZB to AltMount via gateUpload', async () => {
+  useDistributor();
+  const xmen = readFileSync(
+    new URL('../fixtures/nzbs/segments-listed-twice-framestor.nzb', import.meta.url),
+    'utf8',
+  );
+  const singlePosting = xmen
+    .split('\n')
+    .filter(line => !line.includes('.2@fixture'))
+    .join('\n');
+  const title = 'X-Men.Days.of.Future.Past.2014.UHD.BluRay.2160p.DTS-HD.MA.7.1.HEVC.REMUX-FraMeSToR';
+  const expectedCleaned = cleanNzb(singlePosting, { title });
+  const tag = `${run}${++n}-dup`;
+  const nzbUrl = `http://indexer.invalid/${tag}.nzb`;
+  cacheNzbContent(nzbUrl, xmen);
+
+  let uploadedNzb = '';
+  const uploadUrl = await listen((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const m = /boundary=([^\s;]+)/i.exec(req.headers['content-type'] ?? '');
+      assert.ok(m, 'expected multipart boundary');
+      const filePart = Buffer.concat(chunks).toString('utf8').split(`--${m[1]}`).find(p => p.includes('name="file"'));
+      assert.ok(filePart, 'expected multipart "file" field');
+      uploadedNzb = filePart.slice(filePart.indexOf('\r\n\r\n') + 4).replace(/\r\n$/, '');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        _queue_item_id: 77,
+        _queue_status: 'completed',
+        streams: [{ url: `/api/files/stream?path=/movies/${tag}.mkv` }],
+      }));
+    });
+  });
+
+  const source = { nzbUrl, title, indexerName: 'Parity' };
+  const backend = createAltmountBackend({ url: uploadUrl, apiKey: 'test-key' });
+  let reCleanedNzb = '';
+  await captureLogs(async () => {
+    const { gate } = await checkWithGate(source, async () => HEALTHY);
+    assert.ok(gate);
+    const registered = fake.checks.at(-1)!.copy;
+    assert.equal(registered.pieces.length, 15);
+    assert.ok(registered.pieces.every((id: string) => !id.includes('.2@fixture')));
+    assert.deepEqual(registered.pieces, expectedCleaned.pieces);
+    assert.deepEqual(registered.firstPieces, [
+      'f2-1@fixture',
+      'f2-2@fixture',
+      'f3-1@fixture',
+      'f4-1@fixture',
+      'f4-261@fixture',
+    ]);
+
+    await prepareWithGate(gate, backend, { source }, {
+      prepare: (stop, onJob, gateUpload) => {
+        const reCleaned = gateUpload(xmen.replace('newznab 0.2.3p', 'unscrambled'), { title });
+        assert.ok(reCleaned);
+        reCleanedNzb = reCleaned.nzb;
+        return backend.prepare(source, { stop, onJob, gateUpload });
+      },
+      probe: async () => {},
+    });
+  });
+
+  assert.equal(uploadedNzb.includes('.2@fixture'), false);
+  assert.equal(uploadedNzb.includes('.par2'), false);
+  assert.equal(uploadedNzb, expectedCleaned.nzb);
+  assert.equal(reCleanedNzb.includes('.2@fixture'), false);
+  assert.equal(reCleanedNzb.includes('.par2'), false);
 });

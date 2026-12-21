@@ -162,33 +162,57 @@ function readSources(): void {
   if (moreNames) matchUsernames = anyOf(usernames);
 }
 
-/** The keys and passwords given by the environment (the .env file). RESET_PASSWORD may be `username:password`. */
+/** The keys and passwords given by the environment (the .env file). */
 function fromEnvironment(): Secrets {
   const set = Object.entries(process.env).filter(([name]) => /(KEY|PASS|PASSWORD|SECRET|TOKEN|PIN)$/i.test(name));
   const users = Object.entries(process.env).filter(([name]) => /_USER(NAME)?$/i.test(name)).map(([, value]) => value);
-  const reset = process.env.RESET_PASSWORD ?? '';
   return {
     settings: Object.fromEntries(Object.entries(process.env).filter(([name]) => /URL|PROXY/i.test(name))),
-    secrets: [...set.map(([, value]) => value), reset.slice(reset.indexOf(':') + 1)],
-    usernames: reset.includes(':') ? [...users, reset.slice(0, reset.indexOf(':'))] : users,
+    secrets: set.map(([, value]) => value),
+    usernames: users,
   };
 }
 
 // --- Cleaning a line ---
+// Any program's answer can be in a line, tens of thousands of characters long, and nothing else runs while it is cleaned.
+// So each pattern reads a stretch of it once, from where the stretch starts, never again from each character in it.
 
-const ADDRESS = /\b([a-z][a-z0-9+.-]*):\/\/([^\s"'<>`]+)/gi;
+/** An address, and what stands before it in the same stretch. A scheme starts with a letter that has no letter, digit or `_`
+ *  before it, so every other letter (`(?<=\w)[a-z]`), digit and mark is passed over first. */
+const ADDRESS = /(?<![a-z0-9+.-])((?:[0-9+.-]|(?<=\w)[a-z])*)\b([a-z][a-z0-9+.-]*):\/\/([^\s"'<>`]+)/gi;
 /** A path with what follows its `?`, as a request's own address is written. */
-const PATH_QUERY = /(\/[^\s"'<>`?]*)\?[^\s"'<>`]+/g;
+const PATH_QUERY = /(?<![^\s"'<>`?])([^\s"'<>`?/]*\/[^\s"'<>`?]*)\?[^\s"'<>`]+/g;
 const INSTALL_KEY_IN_PATH = /(\/(?:stremio\/)?)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/)/gi;
 const LOGIN_HEADER = /\b(Basic|Bearer)\s+[\w+/=.~-]{6,}/g;
 const KEY_IN_TEXT = /\b((?:api_?|download_?)key|password|passwd|token|secret)(=|["']?\s*:\s*["'])([^\s"'&,;)]+)/gi;
-/** JSON that can't be read: Node's message quotes the text around the fault, which can be a saved key. */
-const JSON_SNIPPET = /(?:\.\.\.)?"[^\n]*"(?:\.\.\.)?(?= is not valid JSON)/g;
+/** JSON that can't be read: Node's message quotes the text around the fault, which can be a saved key. Taken out from the
+ *  line's first quote to the last one before these words, with the dots around them. */
+const NOT_JSON = ' is not valid JSON';
+function hideJsonSnippet(line: string): string {
+  const first = line.indexOf('"');
+  if (first < 0) return line;
+  for (let said = line.lastIndexOf(NOT_JSON); said > first; said = line.lastIndexOf(NOT_JSON, said - 1)) {
+    const last = line.endsWith('"...', said) ? said - 4 : said - 1;
+    if (line[last] !== '"' || last <= first) continue;
+    return `${line.slice(0, line.endsWith('...', first) ? first - 3 : first)}what was sent${line.slice(said)}`;
+  }
+  return line;
+}
 
 const VIDEO = 'mkv|mp4|m4v|avi|m2ts|mov|wmv|mpg|mpeg|webm|iso|nzb';
+const VIDEO_ENDING = new RegExp(`\\.(?:${VIDEO})(?![\\p{L}\\p{N}])`, 'giu');
+/** In each `stretch` of the text, what goes from the first `start` to the last video ending after it is written as `as`. */
+function hideToVideoEnding(text: string, stretch: RegExp, start: RegExp, as: string): string {
+  return text.replace(stretch, (words) => {
+    const from = words.search(start);
+    if (from < 0) return words;
+    const ending = [...words.matchAll(VIDEO_ENDING)].at(-1);
+    return ending && ending.index > from ? words.slice(0, from) + as + words.slice(ending.index + ending[0].length) : words;
+  });
+}
 /** A video file's or an NZB's name, its spaces too: back to the last mark a sentence would put before it. */
-const FILE_NAME = new RegExp(`[^\\s:()\\[\\]"“”',/→—…][^\\n:()\\[\\]"“”',/→—]*\\.(?:${VIDEO})(?![\\p{L}\\p{N}])`, 'giu');
-const FILE_PATH = new RegExp(`(?<![:/\\w])/[^\\n"“”]*\\.(?:${VIDEO})(?![\\p{L}\\p{N}])`, 'giu');
+const hideFileNames = (text: string) => hideToVideoEnding(text, /[^\n:()[\]"“”',/→—]+/gu, /[^\s…]/u, HIDDEN_NAME);
+const hideFilePaths = (text: string) => hideToVideoEnding(text, /[^\n"“”]+/gu, /(?<![:/\w])\//iu, `/${HIDDEN_NAME}`);
 const DOTTED = /[\p{L}\p{N}][\p{L}\p{N}._+&%~!'-]{6,}/gu;
 const RELEASE_MARK = /(?:^|[._-])(?:s\d{1,3}(?:[._-]?e\d{1,4})?|\d{3,4}[pi]|[xh]\.?26[45]|web(?:-?dl|rip)?|blu-?ray|b[dr]rip|hdtv|remux|xvid|dvdrip)(?=$|[._-])/i;
 const readsAsRelease = (word: string) => (word.match(/[._-]/g)?.length ?? 0) >= 2 && RELEASE_MARK.test(word);
@@ -208,28 +232,34 @@ function cleanAddress(scheme: string, rest: string, names: boolean): string {
 
 /** A line's text with no key, password or address query, and with no name in it unless `names`. */
 function cleanText(text: string, names: boolean): string {
-  let out = text.replace(JSON_SNIPPET, 'what was sent');
+  let out = text.includes(NOT_JSON) ? text.split('\n').map(hideJsonSnippet).join('\n') : text;
   if (matchHidden) out = out.replace(matchHidden, (found) => hidden.get(found) ?? HIDDEN);
   out = out
-    .replace(ADDRESS, (_all, scheme: string, rest: string) => cleanAddress(scheme, rest, names))
+    .replace(ADDRESS, (_all, before: string, scheme: string, rest: string) => before + cleanAddress(scheme, rest, names))
     .replace(PATH_QUERY, `$1?${HIDDEN}`)
     .replace(INSTALL_KEY_IN_PATH, `$1${HIDDEN}`)
     .replace(LOGIN_HEADER, `$1 ${HIDDEN}`)
     .replace(KEY_IN_TEXT, `$1$2${HIDDEN}`);
   if (names) return out;
   if (matchUsernames) out = out.replace(matchUsernames, HIDDEN_NAME);
-  out = hideKnownNames(out);
-  return out
-    .replace(/\{"[^\n]*/g, '{…}') // another program's answer, quoted whole or cut short
-    .replace(FILE_PATH, `/${HIDDEN_NAME}`)
-    .replace(FILE_NAME, HIDDEN_NAME)
+  out = hideKnownNames(out).replace(/\{"[^\n]*/g, '{…}'); // another program's answer, quoted whole or cut short
+  return hideFileNames(hideFilePaths(out))
     .replace(DOTTED, (word) => (readsAsRelease(word) ? HIDDEN_NAME : word))
     .replace(TITLE_ID, '<id>')
     .replace(SERVICE_ID, '$1$2<id>');
 }
 
 // The step lines ([KAIJU-STEP] and JSON: src/utils/stepTiming.ts) stay JSON a tool can read.
-const STEP_LINE = /^(.*?\[KAIJU-STEP\] )(\{.*\})(\r?)$/;
+const STEP_MARK = '[KAIJU-STEP] ';
+/** A step line's parts: what stands before its JSON, the JSON and the line's end; null for any other line. */
+function stepParts(line: string): { before: string; json: string; end: string } | null {
+  const end = line.endsWith('\r') ? '\r' : '';
+  const said = line.slice(0, line.length - end.length);
+  const mark = said.indexOf(`${STEP_MARK}{`);
+  if (mark < 0 || !said.endsWith('}') || /[\n\r\u2028\u2029]/.test(said)) return null;
+  const at = mark + STEP_MARK.length;
+  return { before: said.slice(0, at), json: said.slice(at), end };
+}
 /** The only fields of a step line whose words are written with Field Notes off. Numbers, yes and no always are. */
 const STEP_WORDS = new Set(['step', 'source', 't', 'by', 'place', 'status', 'result', 'reason', 'why', 'ended', 'again', 'detail']);
 /** Said by the app itself, so never mistaken for a saved word. */
@@ -246,10 +276,10 @@ function cleanStep(value: unknown, field: string, names: boolean): unknown {
 }
 
 function cleanLine(line: string, names: boolean): string {
-  const step = STEP_LINE.exec(line);
+  const step = stepParts(line);
   if (step) {
     try {
-      return `${step[1]}${JSON.stringify(cleanStep(JSON.parse(step[2]), '', names))}${step[3]}`;
+      return `${step.before}${JSON.stringify(cleanStep(JSON.parse(step.json), '', names))}${step.end}`;
     } catch { /* not a step line after all: cleaned as any other */ }
   }
   return cleanText(line, names);

@@ -45,6 +45,11 @@ export function sessionOfProfile(sessionKey: string, manifestKey: string): boole
   return sessionKey.startsWith(`${manifestKey}:`);
 }
 
+/** The manifest key a Play entry session was asked through. */
+export function manifestKeyOf(sessionKey: string): string {
+  return sessionKey.split(':', 1)[0];
+}
+
 export function makePlayContext(title: {
   manifestKey: string;
   type: string;

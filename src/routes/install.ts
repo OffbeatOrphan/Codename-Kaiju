@@ -2,7 +2,7 @@
  * Install routes — /api/install/* , behind the login.
  *   GET  /api/install/link — each Device profile's manifest link, which the player on that screen adds, and the address
  *     they were built from: { url (the default profile's), address, from: 'base-url' | 'saved' | 'helper' | 'browser' | 'lan',
- *     profiles: [{ name, default, url, tvAddress? }] (the default first) }, or { url: null, why, askAddress: true } when no
+ *     profiles: [{ key, name, default, url, tvAddress? }] (the default first) }, or { url: null, why, askAddress: true } when no
  *     address other devices reach is known (src/setup/installAddress.ts). A profile's `tvAddress` is the address its own
  *     player still uses when that is another one (the address warning: the Install page and the Status page warn and show
  *     that profile's link).
@@ -61,7 +61,7 @@ export function createInstallRoutes(deps: InstallDeps): Router {
     const base = a.base;
     const profiles = links.map((p) => {
       const tvAddress = staleTvAddress({ linkBase: base, helperUrl, tvAddress: p.playerAddress });
-      return { name: p.name, default: p.default, url: `${base}/stremio/${p.key}/manifest.json`, ...(tvAddress ? { tvAddress } : {}) };
+      return { key: p.key, name: p.name, default: p.default, url: `${base}/stremio/${p.key}/manifest.json`, ...(tvAddress ? { tvAddress } : {}) };
     });
     res.json({ url: profiles[0].url, address: base, from: a.from, profiles });
   });

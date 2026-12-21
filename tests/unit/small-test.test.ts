@@ -90,7 +90,7 @@ test('app job skips changes to only docs, root *.md, release/, installer/ (and s
 
 for (const path of ['src/b.ts', 'ui/src/App.tsx', 'ui/README.md', 'package.json', 'package-lock.json',
   'tests/unit/a.test.ts', 'scripts/small-test.mjs', 'Dockerfile', '.github/workflows/ci.yml',
-  'DEVELOPING.md', 'docs/upstream/icons/pwa-512x512.png', 'somewhere/unplaced.txt']) {
+  'DEVELOPING.md', 'INSTALLATION.md', 'docs/upstream/icons/pwa-512x512.png', 'somewhere/unplaced.txt']) {
   test(`app job runs on ${path}, also beside a doc`, () => {
     assert.equal(neededAfter('app', dir => { put(dir, path); put(dir, 'docs/b.md'); }), 'yes');
   });

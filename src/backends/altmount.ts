@@ -14,9 +14,12 @@ import { DEFAULT_ALTMOUNT_CATEGORY } from '../types.js';
 import { createHash } from 'node:crypto';
 import { ALTMOUNT_CAPABILITIES } from './capabilities.js';
 import { kindOfStatus, kindOfFetchError, firstByteKeptError, logFirstByteFailure, type FirstByteKind } from './firstByte.js';
+import { stripDuplicateSegments } from './nzbCleanup.js';
 import { grabSourceNzb } from './sourceNzb.js';
 import { loginAltmountJwt } from './altmountSetup.js';
 import { renameEpisodeFiles } from '../archive/episodeRename.js';
+import { webAddressOf } from '../webAddress.js';
+import { cleanFilePath } from '../utils/cleanFilePath.js';
 import { timeStep } from '../utils/stepTiming.js';
 import { videoOverSample, VIDEO_EXTENSIONS } from '../health/fileClassifier.js';
 import { PrepareCancelledError, isSourceFailure, seasonEpisodeOf, sourceFailure, type Backend, type BackendStatus, type MediaRequest, type PreparedVideo } from './types.js';
@@ -32,6 +35,7 @@ const PROBE_RETRY_DELAY_MS = 2_000;
 const PROBE_MAX_ATTEMPTS = 2;
 /** Extra time past AltMount's own wait before Codename: Kaiju gives up on the HTTP call. */
 const SUBMIT_GRACE_MS = 30_000;
+const UPLOAD_RACE_RETRY_DELAY_MS = 100;
 
 export interface AltmountSettings {
   url?: string;
@@ -63,7 +67,9 @@ async function testAltmountConnection(settings: AltmountSettings): Promise<Backe
   if (!apiKey) return fail(400, 'AltMount API key is required');
   let target: string;
   try {
-    target = new URL('/api/nzb/streams', url).toString();
+    const base = new URL(url);
+    if (!webAddressOf(url)) return fail(400, 'AltMount URL must be a web address starting with http or https');
+    target = new URL('/api/nzb/streams', base).toString();
   } catch {
     return fail(400, 'AltMount URL is not a valid URL');
   }
@@ -104,6 +110,22 @@ const configError = (what: string) => new Error(`AltMount ${what} is not set - c
 
 /** AltMount 500 answers that say AltMount had a problem, not that the Source failed. */
 const BACKEND_SIDE_500 = /failed to check queue status|queue item not found|failed to list output media files|failed to fetch completed item|progress broadcaster closed unexpectedly|failed to open uploaded file|failed to read uploaded file|failed to process nzb/i;
+
+/**
+ * AltMount v0.4.0 queue-race signature: AddToQueue inserts a pending row before moving the
+ * uploaded NZB out of /tmp/altmount-uploads, so a polling worker can claim it and fail with
+ * ENOENT, answering HTTP 500 with error.message === "NZB processing failed". Genuine import
+ * failures (such as truncated RAR archives or validation errors) carry their own error.message.
+ */
+function isUploadRace500(status: number, raw: string): boolean {
+  if (status !== 500) return false;
+  try {
+    const parsed = JSON.parse(raw) as { error?: { message?: unknown } };
+    return typeof parsed?.error === 'object' && parsed.error !== null && parsed.error.message === 'NZB processing failed';
+  } catch {
+    return false;
+  }
+}
 
 const QUEUE_ID = /^\d+$/;
 
@@ -206,8 +228,10 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
     }
   };
 
-  const mediaRequest = (mediaPath: string): MediaRequest => {
+  const mediaRequest = (rawPath: string): MediaRequest => {
     if (!settings.apiKey) throw configError('API key');
+    const mediaPath = cleanFilePath(rawPath);
+    if (mediaPath === null) throw new Error('AltMount file path is not a plain path inside its folder');
     const url = new URL('/api/files/stream', baseUrl());
     url.searchParams.set('path', mediaPath);
     url.searchParams.set('download_key', downloadKey(settings.apiKey));
@@ -298,39 +322,55 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
       if (gated) {
         nzb = gated.nzb;
       } else {
+        // Deduplicate repeated positive segment numbers per <file> (matching cleanNzb) so external AltMount does not
+        // double-count volume bytes when an indexer merges two posting runs into one <file>.
+        const deduped = stripDuplicateSegments(grabbed.nzb);
+        if (deduped.removed > 0) console.log(`${logPrefix}  \u2702\uFE0F Removed ${deduped.removed} duplicate segment(s) from NZB before AltMount upload`);
         // A pack naming the episode only as S0407 goes up with its files named S04E07, which AltMount v0.4.0's matcher
         // reads (kipsilabs/altmount#1096); the health check passed it on those names.
-        const renamed = se ? renameEpisodeFiles(grabbed.nzb, se.season, se.episode, source.title) : { nzb: grabbed.nzb, renamed: 0 };
+        const renamed = se ? renameEpisodeFiles(deduped.nzb, se.season, se.episode, source.title) : { nzb: deduped.nzb, renamed: 0 };
         if (renamed.renamed > 0) console.log(`${logPrefix}  \u270F\uFE0F Renamed ${renamed.renamed} episode file(s) SxxEyy for AltMount v0.4.0 (named with no E)`);
         nzb = renamed.nzb;
       }
       // The setting is the ceiling; a shorter attempt budget from the caller wins.
       const settingSec = Math.max(1, settings.prepareTimeoutSec ?? 300);
       const waitSec = remainingMs > 0 ? Math.min(settingSec, Math.max(1, Math.ceil(remainingMs / 1000))) : settingSec;
-      const form = new FormData();
-      form.append('file', new Blob([nzb], { type: 'application/x-nzb' }), `${altmountUploadName(source.title, gated?.nameTag)}.nzb`);
-      form.append('category', settings.category || DEFAULT_ALTMOUNT_CATEGORY);
-      form.append('timeout', String(waitSec));
-      if (se) {
-        form.append('season', String(se.season));
-        form.append('episode', String(se.episode));
-      }
+      const buildForm = () => {
+        const form = new FormData();
+        form.append('file', new Blob([nzb], { type: 'application/x-nzb' }), `${altmountUploadName(source.title, gated?.nameTag)}.nzb`);
+        form.append('category', settings.category || DEFAULT_ALTMOUNT_CATEGORY);
+        form.append('timeout', String(waitSec));
+        if (se) {
+          form.append('season', String(se.season));
+          form.append('episode', String(se.episode));
+        }
+        return form;
+      };
       console.log(`${logPrefix}  \u{1F4E4} Sending Source to AltMount (waits up to ${waitSec}s)`);
       // One request uploads the NZB and waits for AltMount's import, so one step covers both.
       const media = await timeStep({ step: 'import_wait', source: source.indexerName, title: source.title, includes_upload: true }, async () => {
-        let res: Response;
-        try {
-          res = await fetch(new URL('/api/nzb/streams', baseUrl()), {
-            method: 'POST',
-            headers: { 'X-Api-Key': apiKey },
-            body: form,
-            signal: AbortSignal.timeout(waitSec * 1000 + SUBMIT_GRACE_MS),
-          });
-        } catch (err) {
-          // Unreachable AltMount: not the Source's fault, so not a Source failure.
-          throw new Error(`AltMount is not reachable (${(err as Error).message})`);
+        const submitOnce = async (): Promise<{ res: Response; raw: string }> => {
+          let res: Response;
+          try {
+            res = await fetch(new URL('/api/nzb/streams', baseUrl()), {
+              method: 'POST',
+              headers: { 'X-Api-Key': apiKey },
+              body: buildForm(),
+              signal: AbortSignal.timeout(waitSec * 1000 + SUBMIT_GRACE_MS),
+            });
+          } catch (err) {
+            // Unreachable AltMount: not the Source's fault, so not a Source failure.
+            throw new Error(`AltMount is not reachable (${(err as Error).message})`);
+          }
+          return { res, raw: await res.text().catch(() => '') };
+        };
+        let { res, raw } = await submitOnce();
+        if (!isCancelled() && isUploadRace500(res.status, raw)) {
+          console.warn(`${logPrefix}  \u26A0\uFE0F AltMount returned HTTP 500 "NZB processing failed" — retrying upload once`);
+          await new Promise(r => setTimeout(r, UPLOAD_RACE_RETRY_DELAY_MS));
+          if (isCancelled()) throw new PrepareCancelledError();
+          ({ res, raw } = await submitOnce());
         }
-        const raw = await res.text().catch(() => '');
         // The job AltMount names, also for an answer that fails or comes after a stop: a copy let go is cancelled by it.
         const job = queueIdFromReply(raw);
         if (job) onJob?.(job);

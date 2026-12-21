@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { createUiWorld, UI_WORLD_BOUNDARIES, TMDB_KEY, TVDB_KEY } from './ui-world/world.mjs';
 import { createFakeCinemeta } from './parity/fake-cinemeta.mjs';
 import { createReleaseIndexer } from './ui-world/release-indexer.mjs';
@@ -41,9 +42,13 @@ const SECRETS = {
   'the proxy password': 'marked-proxy-password', 'the repeating indexer\'s key': 'marked-repeating-indexer-key',
   'the password in an indexer\'s address': 'marked-address-password', 'the key in an indexer\'s address': 'marked-address-key',
   'AltMount\'s own password': 'marked-altmount-password', 'the Distributor\'s password': 'marked-distributor-password', 'the AltMount key': 'synthetic-altmount-key', 'the TMDB key': TMDB_KEY, 'the TVDB key': TVDB_KEY, 'the login\'s password': VIEWER.password,
+  'the key an oversized indexer was sent': 'marked-big-indexer-key', 'the password in a refused address': 'marked-refused-password', 'the key in a refused address': 'marked-refused-key',
 };
 /** Words only the titles, their releases and the usernames hold. */
-const NAMES = ['quokkazilla', 'wombatron', 'QZGRP', FILM, SHOW, VIEWER.username, 'marked-news-user'];
+const NAMES = ['quokkazilla', 'wombatron', 'QZGRP', FILM, SHOW, VIEWER.username, 'marked-news-user', 'marked-path-word'];
+/** The two largest sizes, lowered inside the server (ui/lower-limits.mjs); an answer of 100 KB or more is past them. */
+const LIMITS = { nzbBytes: 32 * 1024, indexerAnswerBytes: 64 * 1024 };
+const padded = (words) => `<!-- ${words.repeat(Math.ceil(100 * 1024 / words.length))} -->`;
 
 /** What an answer may never hold. The install key and the log's other secrets are the owner's to see. */
 const SAVED = { ...SECRETS };
@@ -80,12 +85,17 @@ try {
     res.writeHead(200, { 'Content-Type': 'application/xml' });
     res.end(`<?xml version="1.0" encoding="UTF-8"?><error code="900" description="Nothing here for ${asked.get('q')} (sent with ${asked.get('apikey')})"/>`);
   });
+  // An indexer whose answer, and a link whose NZB, are past the (lowered) largest sizes, both repeating the title and the key.
+  const oversizedIndexer = await listen((req, res) => { res.writeHead(200, { 'Content-Type': 'application/xml' }); res.end(`<?xml version="1.0" encoding="UTF-8"?><rss>${padded(`Quokkazilla Returns ${SECRETS['the key an oversized indexer was sent']} `)}</rss>`); });
+  const oversizedNzb = await listen((req, res) => { res.writeHead(200, { 'Content-Type': 'application/x-nzb' }); res.end(`<nzb>${padded(`Quokkazilla Returns ${SECRETS["a link's own key"]} `)}</nzb>`); });
   world = await createUiWorld({
     root,
-    env: { NODE_OPTIONS: `--import ${root}/ui-world/route-list.mjs`, KAIJU_TEST_ROUTE_LIST: ROUTES },
+    env: { NODE_OPTIONS: `--import ${root}/ui-world/route-list.mjs --import ${root}/ui-world/lower-limits.mjs`, KAIJU_TEST_ROUTE_LIST: ROUTES,
+      KAIJU_TEST_LIMITS: JSON.stringify(LIMITS), KAIJU_TEST_LIMITS_FILE: pathToFileURL(root + '/dist/limits.js').href },
     config: { altmountBuiltIn: { username: 'codename-kaiju', password: SECRETS['AltMount\'s own password'] }, distributor: { altmountLogin: { username: 'altmount', password: SECRETS['the Distributor\'s password'] } },
       indexers: [{ name: 'Repeating indexer', url: `${repeating.replace('://', `://viewer:${SECRETS['the password in an indexer\'s address']}@`)}/api?key=${SECRETS['the key in an indexer\'s address']}`,
-        apiKey: SECRETS['the repeating indexer\'s key'], enabled: true, caps: { version: 2, movieSearchParams: ['q'], tvSearchParams: ['q'] } }], searchConfig: { tmdbApiKey: TMDB_KEY, tvdbApiKey: TVDB_KEY }, proxyUrl: `http://someone:${SECRETS['the proxy password']}@127.0.0.1:9` },
+        apiKey: SECRETS['the repeating indexer\'s key'], enabled: true, caps: { version: 2, movieSearchParams: ['q'], tvSearchParams: ['q'] } },
+        { name: 'Oversized indexer', url: `${oversizedIndexer}/api`, apiKey: SECRETS['the key an oversized indexer was sent'], enabled: true, caps: { version: 2, movieSearchParams: ['q'], tvSearchParams: ['q'] } }], searchConfig: { tmdbApiKey: TMDB_KEY, tvdbApiKey: TVDB_KEY }, proxyUrl: `http://someone:${SECRETS['the proxy password']}@127.0.0.1:9` },
     redirects: { 'https://v3-cinemeta.strem.io': cinemeta.url },
   });
   const { base, backend, news } = world;
@@ -104,6 +114,7 @@ try {
     const title = `Quokkazilla.Returns.2023.720p.WEB-DL.x264-QZGRPSAID${i}`;
     return { title, size: Math.round((2 - i * 0.6) * GB), tag: `qzsaid${i}`, link: keyed(backend.addScripted(`qzsaid${i}`, title, status, body)) };
   }));
+  films.push({ title: 'Quokkazilla.Returns.2023.720p.WEB-DL.x264-QZGRPBIGNZB', size: Math.round(0.3 * GB), tag: 'qzbig', link: `${oversizedNzb}/big.nzb?apikey=${key}` });
   films[3].link = keyed(backend.addMovie('qz3', films[3].title, bytes('qz3')));
   films[4].link = keyed(backend.addMovie('qz4', films[4].title, bytes('qz4')));
   const episodes = [{ title: 'Wombatron.Nights.S01E02.1080p.WEB-DL.x264-QZGRP', size: 2 * GB, tag: 'wn1' }, { title: 'Wombatron.Nights.S01E02.720p.WEB-DL.x264-QZGRP', size: GB, tag: 'wn2' }];
@@ -111,7 +122,8 @@ try {
   indexer.offer([...films, ...episodes]);
 
   const user = await world.setupUser(VIEWER.username, VIEWER.password);
-  SECRETS['the install key'] = user.manifestKey;
+  let installKey = user.manifestKey;
+  SECRETS['the install key'] = installKey;
   /** One request; no saved word is in its answer. */
   const asked = async (url, init) => {
     const r = await fetch(url, init);
@@ -135,21 +147,30 @@ try {
    *  requests that go wrong. */
   const anEvening = async () => {
     await ok(post('/api/status/clear-cache', {}));
-    await ok(asked(`${base}/stremio/${user.manifestKey}/manifest.json`));
+    await ok(asked(`${base}/stremio/${installKey}/manifest.json`));
     for (const [type, id] of [['movie', FILM], ['series', `${SHOW}:1:2`]]) {
-      const list = JSON.parse((await ok(call(`/stremio/${user.manifestKey}/stream/${type}/${id}.json`))).text).streams;
+      const list = JSON.parse((await ok(call(`/stremio/${installKey}/stream/${type}/${id}.json`))).text).streams;
       assert.ok(list.length >= 3, `the list of ${id}: ${JSON.stringify(list).slice(0, 600)}`);
       for (const s of [list[0], list.at(-1), ...list.slice(1, -1)]) await play(s.url);
     }
     await everyPage();
-    await call(`/stremio/${user.manifestKey}/stream/movie/%E0%A4%A.json?apikey=${SECRETS['the indexer key']}`);
+    await call(`/stremio/${installKey}/stream/movie/%E0%A4%A.json?apikey=${SECRETS['the indexer key']}`);
     await call('/api/settings', { method: 'PUT', body: `{"apiKey":"${SECRETS['the indexer key']}", broken` });
     await post('/api/indexers/add', { name: 'Gone indexer', url: `${gone}/api`, apiKey: SECRETS['the indexer key'] });
     await post('/api/usenet/provider', { host: news.host, port: 9, useTLS: false, username: 'marked-news-user', password: SECRETS['the Usenet password'], connections: 4 });
     await post('/api/auth/login', { ...VIEWER, password: SECRETS['the Usenet password'] });
     await post('/api/auth/recovery', { proof: { kind: 'provider-password', value: 'typed-now' }, username: VIEWER.username, password: VIEWER.password });
     await ok(post('/api/auth/login', VIEWER));
+    await refusals();
   };
+  /** An address that is no web address, with a login and a key in it, and a file path that climbs out of its folder. */
+  const refused = `ftp://viewer:${SECRETS['the password in a refused address']}@127.0.0.1/api?key=${SECRETS['the key in a refused address']}`;
+  const refusals = async () => ({
+    indexer: await post('/api/indexers/add', { name: 'Refused indexer', url: refused, apiKey: SECRETS['the indexer key'] }),
+    altmount: await post('/api/play/test', { altmountUrl: refused, altmountApiKey: SECRETS['the AltMount key'] }),
+    proxy: await post('/api/indexers/proxy', { address: refused }),
+    path: await asked(`${base}/stremio/${installKey}/play/v?path=${encodeURIComponent('../../marked-path-word/film.mkv')}`),
+  });
   const said = () => world.log().slice(from);
   let from = 0;
   const noSecret = (log) => {
@@ -169,6 +190,21 @@ try {
     await anEvening();
     noSecret(said());
     noName(said());
+  });
+
+  await check('an NZB and an indexer answer past the largest size, an address that is no web address and a path that climbs out: skipped or refused, and none repeats a title, key, login or path', async () => {
+    const start = world.log().length, mine = () => world.log().slice(start);
+    const { indexer, altmount, proxy, path } = await refusals();
+    for (const r of [indexer, altmount, proxy]) { const said = JSON.parse(r.text); assert.match(said.error ?? said.message, /web address/i, r.text); }
+    for (const r of [indexer, proxy]) assert.equal(r.status, 400, r.text);
+    assert.equal(path.status, 400);
+    assert.equal(path.text, 'Bad path parameter');
+    noSecret(mine());
+    noName(mine());
+    assert.match(world.log(), /larger than the limit \(32768 bytes\)/, 'the NZB past the limit was skipped, and the log says so');
+    const answered = (await call(`/stremio/${installKey}/stream/movie/${FILM}.json`)).text;
+    assert.ok(JSON.parse(answered).streams.length >= 3, 'the other releases are still listed');
+    assert.ok(world.log().split('\n').some((l) => /Oversized indexer/.test(l)), 'the indexer past its limit is named in the log');
   });
 
   await check('and the log still says which indexer was asked and where each NZB came from', async () => {
@@ -213,6 +249,45 @@ try {
     await anEvening();
     noSecret(world.log());
     noName(said());
+  });
+
+  await check('a replaced install link: the new key stays out of the log at once, the old one too, through a restart', async () => {
+    const was = installKey;
+    const renewed = JSON.parse((await ok(post(`/api/profiles/${was}/new-link`, {}))).text);
+    assert.notEqual(renewed.key, was);
+    installKey = renewed.key;
+    SECRETS['the new install key'] = installKey;
+    SAVED['the old install key'] = was;
+    from = world.log().length;
+    await anEvening();
+    noSecret(said());
+    await world.restart();
+    from = world.log().length;
+    await anEvening();
+    // The old key opens nothing, and no answer or link after the change repeats it, even as it refuses it.
+    for (const path of [`/stremio/${was}/manifest.json`, `/stremio/${was}/stream/movie/${FILM}.json`, `/stremio/${was}/play/v?path=a/b.mkv`]) {
+      const r = await asked(base + path);
+      assert.ok(r.status >= 400, `${path} answers ${r.status}`);
+    }
+    noSecret(said());
+    assert.ok(world.log().includes('profile-'), 'the log still names the profile by its short mark');
+  });
+
+  await check('after Clear history no title is in the plays\' answer or in its file, through a restart too', async () => {
+    const file = root + '/config/plays.json';
+    const shown = async () => JSON.parse((await ok(call('/api/status'))).text);
+    const before = await shown();
+    assert.ok(before.plays.length > 0 && fs.readFileSync(file, 'utf8').toLowerCase().includes('quokkazilla'), 'plays were saved, with their titles');
+    await ok(post('/api/status/clear-history', {}));
+    for (const again of [false, true]) {
+      if (again) await world.restart();
+      const { plays, today } = await shown();
+      assert.deepEqual(plays, []);
+      assert.equal(JSON.stringify(today).match(/quokkazilla|wombatron|qzgrp/i), null, 'no title in Today');
+      const saved = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+      for (const n of NAMES) assert.ok(!saved.toLowerCase().includes(n.toLowerCase()), `"${n}" is not in the saved plays`);
+    }
+    assert.deepEqual(marksIn((await call('/api/status')).text, SAVED), []);
   });
 
   report.status = report.results.every((r) => r.status === 'pass') ? 'pass' : 'fail';

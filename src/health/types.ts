@@ -35,6 +35,8 @@ export interface HealthCheckResult {
 export interface NzbFile {
   subject: string;
   segments: Array<{ messageId: string; bytes: number; number: number }>;
+  /** True when the raw NZB listed a positive segment number more than once in this file (deduplicated on parse). */
+  hadDuplicateNumbers?: boolean;
 }
 
 /** Where the NZB's password was found: in the NZB's own metadata (a password meta, read as AltMount reads it:

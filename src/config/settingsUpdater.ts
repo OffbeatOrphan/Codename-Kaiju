@@ -9,6 +9,7 @@ import { DEFAULT_ALTMOUNT_CATEGORY, type UsenetProvider, type SearchConfig } fro
 import { changeConfig, configData, saveConfigFile } from './schema.js';
 import { dropDeletedSettings } from './deletedSettingsMigration.js';
 import { foldResultsSettings, validateResultsSettings } from './resultsSettings.js';
+import { requireWebAddress } from '../webAddress.js';
 import { foldEntryStyle, validateEntryStyle, type EntryStyle } from './entryStyle.js';
 
 function applySettings(settings: {
@@ -48,6 +49,8 @@ function applySettings(settings: {
   if (settings.streamDisplayConfig === undefined) delete display.streamDisplayConfig;
   foldEntryStyle(display);
   if (display.entryStyle !== undefined) validateEntryStyle(display.entryStyle);
+  // An address the app is told to fetch is a web address, refused in words before anything changes.
+  for (const address of [settings.altmountUrl, settings.proxyUrl]) if (address) requireWebAddress(address);
   if (settings.detailedLog !== undefined) configData.detailedLog = settings.detailedLog;
   if (settings.altmountUrl !== undefined) {
     configData.altmountUrl = settings.altmountUrl;

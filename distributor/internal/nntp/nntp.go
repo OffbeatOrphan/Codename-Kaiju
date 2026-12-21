@@ -42,6 +42,8 @@ type Request struct {
 	MsgID    string
 	Priority Priority
 	Side     Side
+	// CopyID optionally attributes the request to an opaque copy ID for live connection-split telemetry.
+	CopyID string
 	// NotOn, when not 0, is a provider connection this request may not go out on (a late piece asked again).
 	NotOn int64
 }

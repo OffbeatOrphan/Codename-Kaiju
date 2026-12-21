@@ -5,7 +5,8 @@ counters), dates, groups, segment numbers and byte counts. Scrubbed: message
 ids (replaced by `<file>-<segment>@fixture`, so no article can be fetched with
 them), posters and the <head> metadata. Trimmed: each file keeps five segments
 (the first two, the middle one and the last two), which still hold the first,
-middle and last segment the health check samples.
+middle and last segment the health check samples. A number listed more than once (two postings under one file)
+keeps every posting, each with its own id: the first `<file>-<segment>@fixture`, the next `<file>-<segment>.2@fixture`.
 
 Run from the repo root: python3 -I tests/fixtures/nzbs/scrub.py [--whole] <captured.nzb> <fixture.nzb>
 `--whole` keeps every segment, for a test of which article numbers an NZB lists; a name ending in `.gz` is
@@ -20,7 +21,7 @@ SEGMENT = re.compile(r'([ \t]*)<segment bytes="(\d+)" number="(\d+)">[^<]*</segm
 
 
 def keep(numbers):
-    ordered = sorted(numbers)
+    ordered = sorted(set(numbers))
     n = len(ordered)
     picks = {0, 1, n // 2, n - 2, n - 1}
     return {ordered[i] for i in picks if 0 <= i < n}
@@ -36,8 +37,13 @@ def scrub_file(match, index, whole):
                  '<segment bytes="…" number="…">: nothing written')
     numbers = [int(num) for _, _, num in segs]
     kept = set(numbers) if whole else keep(numbers)
+    seen = {}
+
+    def posting(num):  # the n-th time the file lists this number
+        seen[num] = seen.get(num, 0) + 1
+        return '' if seen[num] == 1 else f'.{seen[num]}'
     lines = ''.join(
-        f'{indent}<segment bytes="{size}" number="{num}">f{index}-{num}@fixture</segment>\n'
+        f'{indent}<segment bytes="{size}" number="{num}">f{index}-{num}{posting(num)}@fixture</segment>\n'
         for indent, size, num in segs if int(num) in kept
     )
     body = re.sub(r'(<segments>\n?)(?:.*?)([ \t]*</segments>)', lambda m: m.group(1) + lines + m.group(2), body, flags=re.S)

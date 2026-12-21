@@ -111,6 +111,22 @@ class AGoodGoingBack(GoBack):
         self.go_back(12)
         self.assertIn('Codename: Kaiju 0.1.1 did not say whether it works', self.told()['failed'])
 
+    def test_bs_damaged_settings_do_not_stop_it_but_a_damaged_copy_does(self):
+        self.mine('config/config.json', '{"cut')
+        self.go_back()
+        self.assertEqual((self.told()['state'], self.folder_now()['config/config.json']), ('went back', '{"made": "up"}'), self.told())
+        self.setUp()
+        self.mine(self.AS_COPY + 'config/config.json', '{"cut')
+        self.go_back()
+        self.assertEqual((self.told()['state'], self.laptop.runs()), ('nothing changed', '0.1.2'), self.told())
+        self.assertIn(self.AS_COPY + "config/config.json, can't be read", self.told()['failed'])
+        self.setUp()
+        self.mine(self.AS_COPY + 'config/users.json', '{"cut')
+        self.go_back()
+        self.assertEqual((self.told()['state'], self.laptop.runs()), ('nothing changed', '0.1.2'), self.told())
+        self.assertIn(self.AS_COPY + "config/users.json, can't be read", self.told()['failed'])
+        self.assertEqual(self.names(), [])
+
     def test_bs_settings_are_copied_first_and_the_copy_gone_back_to_stays_among_3(self):
         for day in (1, 2, 3):
             self.mine(f'copies/2030-12-0{day}-120000-0.1.2/MADE-BY-AN-UPDATE.txt', '')  # of updates from B that failed

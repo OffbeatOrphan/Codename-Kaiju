@@ -5,6 +5,7 @@
  * and exports the shared configData state used by all other config modules.
  */
 
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -13,6 +14,7 @@ import { DEFAULT_INDEXER_TIMEOUT_SECONDS } from '../types.js';
 import type { EntryStyle } from './entryStyle.js';
 import { keepOutOfLog } from '../utils/appLog.js';
 import { replaceFile } from '../utils/replaceFile.js';
+import { wholeJson } from '../utils/wholeJson.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -123,25 +125,57 @@ export interface ConfigData {
   headStartMigrated?: boolean;
 }
 
-// Load config from file or create default
-function loadConfigFile(): ConfigData {
-  try {
-    if (fs.existsSync(CONFIG_FILE)) {
-      const data = fs.readFileSync(CONFIG_FILE, 'utf-8');
-      return JSON.parse(data);
-    }
-  } catch (error) {
-    console.error('Error loading config file:', error);
-  }
+/** A config.json that is there but can't be read is no new copy, as users.json isn't (src/auth/auth.ts): nothing is written
+ *  over it, a copy of it is kept beside it, and the settings and links stay closed. */
+const CONFIG_UNREADABLE = 'Codename: Kaiju can\'t read its settings file, config/config.json, so its settings and install links stay closed. It has left it as it is: mend or restore the file, then restart Codename: Kaiju.';
+let unreadable: string | null = null;
+/** Why the settings are closed, in words for the page, or null when config.json was read. */
+export const configUnreadable = (): string | null => unreadable;
 
-  // Default config
-  return {
-    indexers: [],
-  };
+/** The file's settings, or why they are none. */
+function parseConfig(bytes: Buffer): ConfigData | string {
+  const json = wholeJson(bytes);
+  if ('wrong' in json) return json.wrong;
+  const read = json.value;
+  if (!read || typeof read !== 'object' || Array.isArray(read)) return 'it is not a settings file';
+  const { indexers } = read as Partial<ConfigData>;
+  if (indexers !== undefined && indexers !== null && !Array.isArray(indexers)) return 'its indexers are not a list';
+  return { ...read, indexers: indexers ?? [] };
+}
+
+/** Keeps a copy of the damaged file beside it, named by what it holds, so a restart makes no second one. Its name, or null. */
+function keepDamaged(bytes: Buffer): string | null {
+  const copy = `${CONFIG_FILE}.unreadable-${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12)}`;
+  try {
+    replaceFile(copy, bytes, 0o600);
+    return path.basename(copy);
+  } catch (error) {
+    console.error(`⚠️  No copy of the damaged config.json could be kept: ${(error as Error).message}`);
+    return null;
+  }
+}
+
+function loadConfigFile(): ConfigData {
+  let copy: string | null = null, why: string;
+  try {
+    const bytes = fs.readFileSync(CONFIG_FILE);
+    const read = parseConfig(bytes);
+    if (typeof read !== 'string') return read;
+    why = read;
+    copy = keepDamaged(bytes);
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT') return { indexers: [] }; // a new copy
+    why = message;
+  }
+  unreadable = `${CONFIG_UNREADABLE} What is wrong with it: ${why}.${copy ? ` A copy of it is in config/${copy}.` : ''}`;
+  console.error(`\n❌ ${unreadable}\n`);
+  return { indexers: [] }; // in memory only: saveConfigFile refuses
 }
 
 /** Save config.json, whole or not at all (src/utils/replaceFile.ts). */
 export function saveConfigFile(data: ConfigData): void {
+  if (unreadable) throw new Error(unreadable); // never over a file that could not be read
   try {
     replaceFile(CONFIG_FILE, JSON.stringify(data, null, 2), 0o600);
   } catch (error) {
@@ -174,7 +208,7 @@ export let configData: ConfigData = loadConfigFile();
 keepOutOfLog(() => ({ settings: configData }));
 
 // Initialize config (write default to disk if no config file exists yet)
-if (!fs.existsSync(CONFIG_FILE)) {
+if (!unreadable && !fs.existsSync(CONFIG_FILE)) {
   const configDir = path.dirname(CONFIG_FILE);
   if (!fs.existsSync(configDir)) {
     fs.mkdirSync(configDir, { recursive: true });
@@ -193,8 +227,6 @@ const ENV_OVERRIDES: readonly string[] = [
   'CODENAME_KAIJU_USER_AGENT',
   'SEARCH_TIMEOUT',
   'PROXY_MODE', 'PROXY_URL',
-  'HEALTH_CHECK_NNTP_HOST', 'HEALTH_CHECK_NNTP_PORT',
-  'HEALTH_CHECK_NNTP_TLS', 'HEALTH_CHECK_NNTP_USER', 'HEALTH_CHECK_NNTP_PASS',
 ] as const;
 const active = ENV_OVERRIDES.filter(name => process.env[name] !== undefined && process.env[name] !== '');
 if (active.length > 0) {

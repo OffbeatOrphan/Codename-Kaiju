@@ -10,6 +10,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,7 +31,8 @@ import { blockedFailure, checkSource, isHealthy, enabledHealthCheckProviders } f
 import { checkWithGate, prepareWithGate, type GateCopy } from './gate.js';
 import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, type WalkDecision, type WalkEvent } from './walk.js';
 import { isGemini } from './gemini.js';
-import { episodeOf, sessionOfProfile, type PlayContext } from './playContext.js';
+import { episodeOf, manifestKeyOf, sessionOfProfile, type PlayContext } from './playContext.js';
+import { linkEnded } from '../auth/endedLinks.js';
 import { sureFirst, videoProof } from '../parsers/searchFlow.js';
 import { lookUpOdd, TITLE_LOOKUP_CAP_MS, type NameAnswer } from '../lookups/nameLookup.js';
 import { failedFor } from './searchMemory.js';
@@ -139,7 +141,10 @@ function saveSessionsToDisk(): void {
       });
     }
   }
-  try { fs.writeFileSync(PLAY_SESSIONS_FILE, JSON.stringify(data, null, 2)); } catch {}
+  try {
+    fs.mkdirSync(path.dirname(PLAY_SESSIONS_FILE), { recursive: true });
+    replaceFile(PLAY_SESSIONS_FILE, JSON.stringify(data, null, 2), 0o600);
+  } catch {}
 }
 
 loadSessionsFromDisk();
@@ -242,6 +247,31 @@ export function listAsked(manifestKey: string, sessionKey: string): void {
   }
 }
 
+/** A replaced link's Play entry sessions end: running ones are stopped, and every one of that profile (played or not) is
+ *  forgotten, so nothing is served from them under the old key. */
+export function endProfileSessions(manifestKey: string): void {
+  for (const [key, controller] of activeSessions) if (sessionOfProfile(key, manifestKey)) controller.abort();
+  for (const key of [...sessionPromises.keys()]) {
+    if (!sessionOfProfile(key, manifestKey)) continue;
+    sessionPromises.get(key)?.reject(new Error('Play entry cancelled'));
+    const timer = cleanupTimers.get(key);
+    if (timer) clearTimeout(timer);
+    cleanupTimers.delete(key);
+    sessionPromises.delete(key);
+    activeSessions.delete(key);
+    claimedSessions.delete(key);
+  }
+  saveSessionsToDisk();
+}
+
+/** Whether a session's link was replaced or its profile deleted since it was asked for (a list whose search was still
+ *  out, a press that searched its title again): no hunt begins for it, and nothing is fetched or prepared. */
+function noHuntFor(sessionKey: string): boolean {
+  if (!linkEnded(manifestKeyOf(sessionKey))) return false;
+  console.log(`▶️ Play entry [${sessionKey}] no hunt: its link was replaced, or its profile deleted`);
+  return true;
+}
+
 /**
  * Ambush: a title's stream list was asked for, so the Play entry's check and prepare begin now in the
  * background (listAsked has stopped the one before). A title whose Play entry already runs or is done keeps that
@@ -250,6 +280,7 @@ export function listAsked(manifestKey: string, sessionKey: string): void {
  */
 export function headStart(play: PlayContext, candidates: RegenerationCandidate[], settings: PlayConfig, more?: Promise<RegenerationCandidate[]>, looks?: Promise<RegenerationCandidate[]>[]): void {
   if ((candidates.length === 0 && !more) || sessionPromises.has(play.sessionKey)) return;
+  if (noHuntFor(play.sessionKey)) return;
   console.log(`▶️ Play entry [${play.sessionKey}] Ambush: checking its Sources before a press${more ? ' (more to come from a slower indexer)' : ''}`);
   playEntryFromCandidates(play, candidates, settings, more, looks)
     .catch(err => console.error('❌ Play entry error (Ambush):', err));
@@ -326,7 +357,7 @@ export async function playEntryFromCandidates(
   looks: Promise<RegenerationCandidate[]>[] = [],
 ): Promise<void> {
   const { sessionKey, type: contentType, episodesInSeason } = play;
-  if (activeSessions.has(sessionKey)) return;
+  if (activeSessions.has(sessionKey) || noHuntFor(sessionKey)) return;
   const { filePattern } = episodeOf(play);
 
   const controller = new AbortController();
