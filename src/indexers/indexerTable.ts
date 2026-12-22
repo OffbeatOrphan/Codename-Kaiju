@@ -1,7 +1,7 @@
 /**
  * The Indexers page's table: each indexer with its state in words, its use of today's
- * limits as the indexer reports it, what Kaiju Search asks it by, whether it is on, and whether it goes through the
- * indexer proxy. Failing indexers come first, then the others in the config's order.
+ * limits as the indexer reports it, what Kaiju Search asks it by, and whether it is on. Failing indexers come first,
+ * then the others in the config's order.
  *
  * Each switched-on indexer is checked the way the Status page checks it (`checkIndexer`: its caps, and a failed search
  * since); a check is kept for CHECK_TTL_MS per address and key, so the page and the sidebar's failing count can be read
@@ -11,10 +11,10 @@
  */
 import { randomUUID } from 'crypto';
 import type { UsenetIndexer } from '../types.js';
-import { config, configData, saveConfigFile, getIndexers, addIndexer, deleteIndexer, reorderIndexers, updateIndexer } from '../config/index.js';
+import { config, getIndexers, addIndexer, deleteIndexer, reorderIndexers, updateIndexer } from '../config/index.js';
 import { CHECK_TTL_MS, checkIndexer, checkLookups, noteIndexerChanged, type IndexerState, type Tone } from '../status/connections.js';
 import { idWaysOf, type SearchWay } from '../addon/kaijuSearch.js';
-import { hasLogin, shownAddress } from '../config/savedSecrets.js';
+import { shownAddress } from '../config/savedSecrets.js';
 import { forgetUsage, usageOf } from './usage.js';
 import type { ApiLimits } from '../parsers/newznabClient.js';
 
@@ -25,8 +25,6 @@ export interface IndexerRow {
   /** The API address's host. */
   host: string;
   enabled: boolean;
-  /** Searches to it go through the indexer proxy. */
-  viaProxy: boolean;
   /** "Asked by IMDb, TVDB, and by name". */
   askedBy: string;
   /** A backup indexer: asked for a title only when the others found no sure Source. */
@@ -37,19 +35,9 @@ export interface IndexerRow {
   usage?: ApiLimits;
 }
 
-export interface ProxyView {
-  /** The proxy's address without its login; empty when the proxy is off. */
-  address: string;
-  /** The saved address has a login (username and password) in it. */
-  hasLogin: boolean;
-  /** Set on this machine by PROXY_URL / PROXY_MODE, so the page can't change it. */
-  fromEnv: boolean;
-}
-
 export interface IndexerTable {
   indexers: IndexerRow[];
   failing: number;
-  proxy: ProxyView;
   /** The title lookups' keys: ok works, danger doesn't, off not set. */
   lookups: { tmdb: Tone; tvdb: Tone };
 }
@@ -66,17 +54,6 @@ export function askedBy(ix: Pick<UsenetIndexer, 'caps'>): string {
 const host = (url: string) => {
   try { return new URL(url).host; } catch { return shownAddress(url); }
 };
-
-function proxyOn(): boolean {
-  return config.proxyMode === 'http' && !!config.proxyUrl;
-}
-
-export function proxyView(): ProxyView {
-  const address = proxyOn() ? config.proxyUrl ?? '' : '';
-  return { address: shownAddress(address), hasLogin: hasLogin(address), fromEnv: !!(process.env.PROXY_URL || process.env.PROXY_MODE) };
-}
-
-const viaProxy = (name: string) => proxyOn() && config.proxyIndexers?.[name] !== false;
 
 const checks = new Map<string, { at: number; state: Promise<IndexerState> }>();
 const checkKey = (ix: UsenetIndexer) => `${ix.name}\u0000${ix.url}\u0000${ix.apiKey}`;
@@ -112,7 +89,7 @@ export async function getIndexerTable({ fresh = false, withLookups = true } = {}
   const all = getIndexers();
   const looked = withLookups ? lookupsState(fresh) : Promise.resolve({ tmdb: 'off' as Tone, tvdb: 'off' as Tone });
   const rows = await Promise.all(all.map(async (ix): Promise<IndexerRow> => {
-    const base = { name: ix.name, url: shownAddress(ix.url), host: host(ix.url), enabled: ix.enabled !== false, viaProxy: viaProxy(ix.name), askedBy: askedBy(ix), backup: ix.backup === true };
+    const base = { name: ix.name, url: shownAddress(ix.url), host: host(ix.url), enabled: ix.enabled !== false, askedBy: askedBy(ix), backup: ix.backup === true };
     if (ix.enabled === false) return { ...base, state: { tone: 'off', message: 'Off' } };
     const s = await stateOf(ix, fresh);
     return { ...base, state: { tone: s.tone, message: s.message, checkedAt: s.checkedAt }, usage: usageOf(ix.name) };
@@ -121,7 +98,6 @@ export async function getIndexerTable({ fresh = false, withLookups = true } = {}
   return {
     indexers: [...failing, ...rows.filter((r) => r.state.tone !== 'danger')],
     failing: failing.length,
-    proxy: proxyView(),
     lookups: await looked,
   };
 }
@@ -149,7 +125,7 @@ export function markBackup(name: string, on: boolean): Reply {
 }
 
 const UNDO_MS = 10 * 60 * 1000;
-const removed = new Map<string, { at: number; indexer: UsenetIndexer; index: number; proxy?: boolean }>();
+const removed = new Map<string, { at: number; indexer: UsenetIndexer; index: number }>();
 
 /** Remove an indexer, keeping it under a token for Undo. */
 export function removeIndexer(name: string): Reply & { undo?: string } {
@@ -158,7 +134,7 @@ export function removeIndexer(name: string): Reply & { undo?: string } {
   if (index === -1) return notFound(name);
   const token = randomUUID();
   for (const [k, r] of removed) if (Date.now() - r.at > UNDO_MS) removed.delete(k);
-  removed.set(token, { at: Date.now(), indexer: { ...all[index] }, index, proxy: config.proxyIndexers?.[name] });
+  removed.set(token, { at: Date.now(), indexer: { ...all[index] }, index });
   deleteIndexer(name);
   forgetUsage(name);
   changed(name);
@@ -178,10 +154,6 @@ export function restoreIndexer(token: string): Reply {
   const back = list.pop()!;
   list.splice(Math.min(index, list.length), 0, back);
   reorderIndexers(list);
-  if (r.proxy !== undefined) {
-    configData.proxyIndexers = { ...(configData.proxyIndexers ?? {}), [indexer.name]: r.proxy };
-    saveConfigFile(configData);
-  }
   removed.delete(token);
   changed(indexer.name);
   return { ok: true, message: `${indexer.name} is back.` };

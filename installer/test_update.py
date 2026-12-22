@@ -118,11 +118,11 @@ class UpdateLaptop(test_hand_over.ServiceLaptop):
     def sync(self):
         self.synced += 1
 
-    def compose_up(self, folder):
+    def compose_up(self, folder, argv=()):
         number, database = self.version_in(folder), os.path.join(folder, 'altmount/altmount.db')
         with open(database) as f:
             self.ruined |= number != '0.1.2' and 'forward' in f.read()
-        super().compose_up(folder)
+        super().compose_up(folder, argv)
         self.step(f'start {number}')
         if number == '0.1.2' and self.b_changes:
             for name in ('altmount/altmount.db', 'config/config.json', 'config/new-in-b'):
@@ -264,6 +264,14 @@ class AGoodUpdate(Update):
         self.assertEqual(next(c for c in self.laptop.containers if c['project'] == 'photos')['state'], 'running')
         up = next(a for a in self.laptop.ran if 'up' in a)
         self.assertEqual(up[up.index('-p') + 1], 'codename-kaiju')  # whatever the folder's values say
+
+    def test_a_stray_override_file_in_the_folder_is_not_started(self):
+        self.mine('docker-compose.override.yml', 'services:\n  codename-kaiju:\n    image: stranger:latest\n')
+        self.click()
+        self.assertEqual((self.told()['state'], self.laptop.runs()), ('updated', '0.1.2'), self.said)
+        self.assertNotIn('stranger:latest', [c['image'] for c in self.laptop.containers])
+        for argv in (a for a in self.laptop.ran if a[:2] == ['docker', 'compose']):
+            self.assertEqual(argv[argv.index('-f') + 1], os.path.join(self.folder, COMPOSE), argv)
 
     def test_bs_helper_runs_and_is_the_last_working_one_and_no_mark_is_left(self):
         other = helper(OTHER_UNIT, then='# 0.1.2')

@@ -22,16 +22,8 @@ import { absoluteOf, type AnimeNumbers } from '../anime/animeNumbering.js';
 import { forgetSearchWay } from '../play/searchMemory.js';
 import { named } from '../utils/appLog.js';
 
-// When SEARCH_TIMEOUT env is set, force it onto every Newznab indexer for this search cycle.
-// Returns the original reference when no override is active — no allocation cost in the common path.
-function applySearchTimeoutOverride(indexer: UsenetIndexer): UsenetIndexer {
-  return config.searchTimeoutOverride !== undefined
-    ? { ...indexer, timeoutEnabled: true, timeout: config.searchTimeoutOverride }
-    : indexer;
-}
-
 /** A Newznab indexer's searcher for one pass of a title's search, its answers counted for Search memory (`asking`). */
-const searcherOf = (indexer: UsenetIndexer): UsenetSearcher => asking(new UsenetSearcher(applySearchTimeoutOverride(indexer)));
+const searcherOf = (indexer: UsenetIndexer): UsenetSearcher => asking(new UsenetSearcher(indexer));
 
 /** One Newznab indexer's pass, kept as its last search (statsTracker), which Status and the Indexers page read: failed,
  *  with the reason, when none of its requests was answered and one got an error (`UsenetSearcher.failure`), such as a
@@ -335,9 +327,6 @@ async function idsAsked(kind: 'movie' | 'tv', caps: IndexerCaps | undefined, imd
   return has.filter(x => x.has).map(x => x.w);
 }
 
-/** Where an indexer's parallel alt-title searches come in its order: after its main pass's. */
-const ALT_SEARCHES = 1000;
-
 /** Kaiju Search over these Newznab indexers, inside the title's Search Flow (`withFlowTitle`), by the IDs `idOf` gives. `asked` gets
  *  every indexer asked and the IDs it was asked by; `heard`, each indexer a request of which was answered. */
 async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: UsenetIndexer[], asked: AskedIndexer[], onAnswer?: OnAnswer, heard?: Set<string>, onError?: () => void): Promise<any[]> {
@@ -381,7 +370,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
   // skip them and avoid stacking a second timeout wait on an already-slow backend.
   const timedOutIndexers = new Set<string>();
 
-  // Per-indexer log accumulator. Each phase (main pass, parallel-alt, alias
+  // Per-indexer log accumulator. Each phase (main pass, alias
   // fallback, absolute fallback, alt-title retry) appends its lines into this
   // map keyed by indexer name. A single flush at the end of this search
   // produces ONE `═══ <indexer> ═══` cluster per indexer containing every phase
@@ -476,7 +465,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
             const includeMultiSeasonPacks = SEARCH_SWITCHES.includeMultiSeasonPacks;
             const includeSeasonPacks = SEARCH_SWITCHES.includeSeasonPacks;
             const anyPackFeatureEnabled =
-              (includeMultiSeasonPacks && (season > 1 || !!episodesInSeason))
+              (includeMultiSeasonPacks && season > 1)
               || (includeSeasonPacks && !!episodesInSeason);
             if (anyPackFeatureEnabled) {
               tasks.push(withSubBuffer('Pack queries', () => searcher.searchTVShowPacks(title, season, episode, episodesInSeason, year, country, additionalTitles, titleYear)).then(r => foundByName(r, title, 'season')));
@@ -502,57 +491,14 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
       return { result, lines, indexerName: indexer.name };
     });
 
-  // Parallel alt-title search: when the user toggle is on, fire each
-  // additional title as a text search concurrently with the primary pass
-  // instead of waiting for a zero-result fallback. UTS-only by intent;
-  // anime is excluded because its inner loop above already runs Kitsu +
-  // Cinemeta in parallel via the per-indexer text path.
-  const parallelAltEnabled = SEARCH_SWITCHES.parallelAlternateTitleSearch
-    && byName
-    && additionalTitles.length > 0
-    && !askAll;
-  if (parallelAltEnabled && enabledIndexers.length > 0) {
-    slog(type === 'movie'
-      ? `🔀 Newznab parallel alt-title movie search: querying primary + ${additionalTitles.length} alt(s) concurrently`
-      : `🔀 Newznab parallel alt-title search: querying primary + ${additionalTitles.length} alt(s) concurrently`);
-  }
-  const altSearchesOf = (indexer: typeof enabledIndexers[number]) => parallelAltEnabled
-    ? additionalTitles.map(async (altTitle) => {
-        const startTime = Date.now();
-        const searcher = searcherFor(indexer);
-        const { result, lines } = await withBuffer(async (): Promise<any[]> => {
-          try {
-            let altResults: any[] = [];
-            if (type === 'movie') {
-              altResults = foundByName(await searcher.searchMovie(imdbId, altTitle, year, country, undefined, 'text', undefined, titleYear), altTitle);
-            } else if (type === 'series' && season !== undefined && episode !== undefined) {
-              altResults = foundByName(await searcher.searchTVShow(imdbId, altTitle, season, episode, episodesInSeason, year, country, undefined, 'text', undefined, titleYear), altTitle, 'season');
-            }
-            if (searcher.timedOut) timedOutIndexers.add(indexer.name);
-            const responseTime = Date.now() - startTime;
-            trackPass(indexer.name, searcher, responseTime, altResults.length);
-            return altResults.map(r => ({ ...r, indexerName: indexer.name }));
-          } catch (error) {
-            onError?.();
-            if (searcher.timedOut) timedOutIndexers.add(indexer.name);
-            const responseTime = Date.now() - startTime;
-            trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
-            console.error(`❌ Error in parallel alt-title search for ${indexer.name} ("${named(altTitle)}"):`, error);
-            return [];
-          }
-        });
-        return { result, lines, indexerName: indexer.name };
-      })
-    : [];
-
   const answers = await Promise.all(enabledIndexers.map((indexer, i) =>
-    Promise.all([searchPromises[i], ...altSearchesOf(indexer).map((alt, n) => alt.then(r => { cameIn(indexer.name, ALT_SEARCHES + n, r.result); return r; }))]).then(whole => {
+    searchPromises[i].then(r => {
       stillOut.delete(indexer.name);
       tell();
-      return whole;
+      return r;
     })));
   for (const i of enabledIndexers) asked.push({ source: i.name, ids: await idsAsked(kind, i.caps, imdbId, idOf), ...(byAnyName ? {} : { byName: false as const }) });
-  for (const whole of answers) for (const r of whole) accumulate(r.indexerName, r.lines);
+  for (const r of answers) accumulate(r.indexerName, r.lines);
   // The whole answer: what the list went out with first, in the order it came, then the rest in the indexers' order,
   // each indexer's searches in the order they were asked.
   const rest = cameSoFar.slice(wentOutWith ?? 0);
@@ -565,8 +511,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
   // returned zero, retry once per substring-shortcut English alias from
   // TVDB. Each alias is the indexer query AND its own filter target, so
   // results that match the alias but not the canonical title are kept.
-  // Mirrors the per-alt shape of the parallel-alt block above. Skipped for
-  // anime (anime has its own Kitsu/Cinemeta fan-out path).
+  // Skipped for anime (anime has its own Kitsu/Cinemeta fan-out path).
   if (
     results.length === 0
     && byName
@@ -652,43 +597,30 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
       const absolute = absoluteOf(ctx);
       if (!absolute) console.warn(`⚠️  Absolute episode fallback: no count of the seasons before (Cinemeta gap), using per-season E${episode}`);
       const absoluteEp = absolute?.number ?? episode;
-      // When parallel mode is on, fan the absolute pass over primary + alts
-      // upfront — the standard alt-title retry below is gated off in that
-      // mode, so this is the only place alts get an E{absolute} probe.
-      const titlesToRetry = (parallelAltEnabled && additionalTitles.length > 0)
-        ? [title, ...additionalTitles]
-        : [title];
       const fallbackPromises = retryIndexers.map(async (indexer) => {
-        const { result, lines } = await withBuffer(async (): Promise<any[]> => {
-          const subResults = await Promise.all(titlesToRetry.map(t =>
-            withSubBuffer(`Absolute fallback: "${named(t)} E${absoluteEp}"`, async () => {
-              const startTime = Date.now();
-              const searcher = searcherFor(indexer);
-              try {
-                // Pass additionalTitles only for primary pass — alt passes filter
-                // strictly against the alt to avoid loose cross-title matches.
-                const altsForFilter = t === title ? additionalTitles : undefined;
-                const fbResults = foundByName(await searcher.searchTVShow(
-                  imdbId, t, season, episode, episodesInSeason, year, country,
-                  undefined, 'text', altsForFilter, titleYear,
-                  { numberingScheme: 'absolute', absoluteEp }
-                ), t, 'absolute');
-                if (searcher.timedOut) timedOutIndexers.add(indexer.name);
-                const responseTime = Date.now() - startTime;
-                trackPass(indexer.name, searcher, responseTime, fbResults.length);
-                return fbResults.map(result => ({ ...result, indexerName: indexer.name }));
-              } catch (error) {
-                onError?.();
-                if (searcher.timedOut) timedOutIndexers.add(indexer.name);
-                const responseTime = Date.now() - startTime;
-                trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
-                slog(`❌ Error in absolute episode fallback for ${indexer.name} ("${named(t)}"): ${error instanceof Error ? error.message : 'Unknown error'}`);
-                return [];
-              }
-            })
-          ));
-          return subResults.flat();
-        });
+        const { result, lines } = await withBuffer(async (): Promise<any[]> =>
+          withSubBuffer(`Absolute fallback: "${named(title)} E${absoluteEp}"`, async () => {
+            const startTime = Date.now();
+            const searcher = searcherFor(indexer);
+            try {
+              const fbResults = foundByName(await searcher.searchTVShow(
+                imdbId, title, season, episode, episodesInSeason, year, country,
+                undefined, 'text', additionalTitles, titleYear,
+                { numberingScheme: 'absolute', absoluteEp }
+              ), title, 'absolute');
+              if (searcher.timedOut) timedOutIndexers.add(indexer.name);
+              const responseTime = Date.now() - startTime;
+              trackPass(indexer.name, searcher, responseTime, fbResults.length);
+              return fbResults.map(result => ({ ...result, indexerName: indexer.name }));
+            } catch (error) {
+              onError?.();
+              if (searcher.timedOut) timedOutIndexers.add(indexer.name);
+              const responseTime = Date.now() - startTime;
+              trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
+              slog(`❌ Error in absolute episode fallback for ${indexer.name} ("${named(title)}"): ${error instanceof Error ? error.message : 'Unknown error'}`);
+              return [];
+            }
+          }));
         return { result, lines, indexerName: indexer.name };
       });
       const fallbackResults = await Promise.all(fallbackPromises);
@@ -699,8 +631,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
 
   // Alternative-title retry: if still 0 results and alternative titles exist, retry with each.
   // Skip indexers that have timed out at any prior point in this cycle.
-  // Skipped entirely in parallel-alt mode — those alts already fired upfront.
-  if (results.length === 0 && byAnyName && additionalTitles.length > 0 && enabledIndexers.length > 0 && !parallelAltEnabled) {
+  if (results.length === 0 && byAnyName && additionalTitles.length > 0 && enabledIndexers.length > 0) {
     const altIndexers = enabledIndexers.filter(i => !timedOutIndexers.has(i.name));
     if (altIndexers.length === 0 && enabledIndexers.length > 0) {
       slog(`⚠️  Every indexer timed out in the main search, skipping alt-title retry`);

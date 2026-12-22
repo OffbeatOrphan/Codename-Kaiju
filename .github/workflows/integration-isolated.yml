@@ -30,7 +30,7 @@ jobs:
     env:
       NODE_ENV: test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -42,7 +42,7 @@ jobs:
         run: |
           needed="$(node scripts/big-test.mjs needed "$BASE" HEAD)"
           echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.scope.outputs.needed != 'no'
         with:
           node-version: '24'
@@ -58,7 +58,7 @@ jobs:
       - name: Build the settings app
         if: steps.scope.outputs.needed != 'no'
         run: |
-          npm ci --prefix ui --no-audit --no-fund
+          npm ci --prefix ui --ignore-scripts --no-audit --no-fund
           npm run build:ui
       - name: Install Playwright's Chromium and its system libraries
         if: steps.scope.outputs.needed != 'no'
@@ -69,7 +69,7 @@ jobs:
           suites="$(node scripts/big-test.mjs lane ${{ matrix.lane }} 4)"
           echo "$suites"
           bash tests/integration/run-ci.sh $suites
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.scope.outputs.needed != 'no'
         with:
           name: integration-reports-${{ matrix.lane }}

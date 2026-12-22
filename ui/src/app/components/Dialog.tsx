@@ -1,6 +1,6 @@
 // A dialog (Base UI Dialog, restyled with role tokens): it opens over the page, Escape or
 // Close closes it, and focus goes back to what opened it. Its own file, so every page uses the same one.
-import type { ReactNode, RefObject } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { Dialog as D } from '@base-ui/react/dialog';
 import { cn } from '@/lib/utils';
 
@@ -18,6 +18,15 @@ export function Dialog({
    *  its own field at once hides the opener from Base UI). */
   finalFocus?: RefObject<HTMLElement | null>;
 }) {
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    // Move focus to finalFocus as soon as the dialog begins closing rather than waiting for the fade-out to unmount it.
+    if (wasOpen.current && !open && finalFocus?.current?.isConnected) {
+      finalFocus.current.focus({ preventScroll: true });
+    }
+    wasOpen.current = open;
+  }, [open, finalFocus]);
+
   return (
     <D.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <D.Portal>

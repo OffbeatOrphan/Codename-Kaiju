@@ -34,8 +34,6 @@ export interface SourceToCheck {
   nzbUrl: string;
   title?: string;
   indexerName?: string;
-  /** Proxy exit IP hash from search time, checked when grabbing the NZB. */
-  searchExitIp?: string;
   /** The episode selector AltMount is sent: the check samples the file it picks. */
   episodePattern?: string;
   /** A whole-season pack and its episodes: the gate asks more of its pieces. */
@@ -68,7 +66,7 @@ export async function checkSource(source: SourceToCheck, pool?: NntpConnectionPo
       : await performHealthCheck(
         source.nzbUrl, providers, userAgent(),
         { archiveInspection: true, sampleCount: 3, episodePattern: source.episodePattern, releaseName: source.title },
-        pool, source.indexerName, source.searchExitIp,
+        pool,
       );
   } catch (err) {
     peak.close();

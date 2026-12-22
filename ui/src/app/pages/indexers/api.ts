@@ -15,7 +15,6 @@ export interface IndexerRow {
   url: string;
   host: string;
   enabled: boolean;
-  viaProxy: boolean;
   askedBy: string;
   /** A backup indexer: asked only when the others found nothing sure. */
   backup: boolean;
@@ -26,8 +25,6 @@ export interface IndexerRow {
 export interface IndexerTable {
   indexers: IndexerRow[];
   failing: number;
-  /** `address` comes without its login; `hasLogin`: one is saved. */
-  proxy: { address: string; hasLogin: boolean; fromEnv: boolean };
   lookups: { tmdb: Tone; tvdb: Tone };
 }
 
@@ -57,4 +54,3 @@ export const markBackup = (name: string, on: boolean) => post(`${at(name)}/backu
 export const removeIndexer = (name: string) => post<{ undo?: string }>(`${at(name)}/remove`);
 export const restoreIndexer = (undo: string) => post('/api/indexers/restore', { undo });
 export const updateIndexer = (name: string, body: { url?: string; apiKey?: string }) => post(`${at(name)}/update`, body);
-export const saveProxy = (address: string, through: string[]) => post('/api/indexers/proxy', { address, through });

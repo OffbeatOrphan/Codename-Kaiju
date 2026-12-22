@@ -1,12 +1,14 @@
 /**
  * Metadata parsing utilities for release titles.
  *
- * Uses @viren070/parse-torrent-title as the primary parser, with normalization
+ * Uses @aiostreams/release-parser as the primary parser, with normalization
  * and custom fallbacks where the library has gaps.
  */
 
-import { parseTorrentTitle } from '@viren070/parse-torrent-title';
+import { Parser, type ParsedResult } from '@aiostreams/release-parser';
 import { keptByName } from '../utils/keptByName.js';
+
+const releaseParser = new Parser().addDefaultHandlers();
 
 // ISO 639-1 code → display name mapping for language detection
 const LANG_CODE_TO_DISPLAY: Record<string, string> = {
@@ -43,8 +45,48 @@ export interface ParsedMetadata {
 
 // ── Core parser — calls library once, normalizes all fields ──────────
 
+/**
+ * Maximum release-name length passed into the release parser (characters).
+ * The longest real release name in `tests/fixtures/release-names/table.tsv` is 156 characters;
+ * 512 leaves more than 3× headroom while preventing quadratic/cubic regex backtracking on
+ * hostile or malformed indexer titles.
+ */
+export const MAX_RELEASE_NAME_LENGTH = 512;
+
+/** A release name cut to MAX_RELEASE_NAME_LENGTH: no real name is longer. The Newznab answer's names are cut where they
+ *  are read (newznabClient.ts), and the release parser and the title matcher cut what they are given too. */
+export function capReleaseName(title: string): string {
+  return title.length > MAX_RELEASE_NAME_LENGTH ? title.slice(0, MAX_RELEASE_NAME_LENGTH) : title;
+}
+
+/** The letters the release parser's title cleaner reads slowly: its pattern for alternative titles (`altTitlesRegex`)
+ *  takes time growing with how many of them a name holds times the square of how far they are spread (a 512-letter
+ *  Kanji name took 0.18 s; Latin letters after them cost next to nothing). */
+const SLOW_PARSER_LETTER = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/g;
+/** Their count times their spread squared at most (about 4 ms of the parser's time): a real name's Kanji, kana or
+ *  Cyrillic title is a few dozen letters close together, far below it. */
+const SLOW_PARSER_LETTER_BUDGET = 3_000_000;
+
+/** The name as the release parser is given it: cut to MAX_RELEASE_NAME_LENGTH, and before the letter of those it reads
+ *  slowly that would take it past its budget. */
+function forParser(title: string): string {
+  const capped = capReleaseName(title);
+  let first = -1;
+  let count = 0;
+  for (const m of capped.matchAll(SLOW_PARSER_LETTER)) {
+    if (first < 0) first = m.index;
+    const spread = m.index - first + 1;
+    if (++count * spread * spread > SLOW_PARSER_LETTER_BUDGET) return capped.slice(0, m.index);
+  }
+  return capped;
+}
+
+const readMetadataCached = keptByName(readMetadata);
+
 /** A release name's metadata, kept by the name: read only, as every caller gets the same object. */
-export const parseMetadata: (title: string) => Readonly<ParsedMetadata> = keptByName(readMetadata);
+export function parseMetadata(title: string): Readonly<ParsedMetadata> {
+  return readMetadataCached(capReleaseName(title));
+}
 
 function readMetadata(title: string): ParsedMetadata {
   // Strip trailing whitespace + dashes so indexer-mangled titles get their
@@ -52,7 +94,7 @@ function readMetadata(title: string): ParsedMetadata {
   // end-of-title with nothing after; trailing dashes/spaces are always
   // indexer-side formatting artifacts.
   const cleanedTitle = title.replace(/[\s\-]+$/, '');
-  const parsed = parseTorrentTitle(cleanedTitle);
+  const parsed = releaseParser.parse(forParser(cleanedTitle));
 
   return {
     resolution: parseResolution(parsed, title),
@@ -83,7 +125,7 @@ const BARE_RESOLUTION_MAP: Record<string, string> = {
   '720':  '720p',
 };
 
-function parseResolution(parsed: any, title: string): string {
+function parseResolution(parsed: ParsedResult, title: string): string {
   if (!parsed.resolution) {
     if (/\bUHD\b|UHDRip/i.test(title)) return '4k';
     const bareMatch = title.match(BARE_RESOLUTION_PATTERN);
@@ -106,11 +148,11 @@ export function resolutionToDisplay(resolution: string): string {
 
 // ── Codec ────────────────────────────────────────────────────────────
 
-// VVC / h.266 — parse-torrent-title doesn't recognize these, so detect
+// VVC / h.266 — the release parser doesn't recognize these, so detect
 // from the raw title before falling back to the library's codec field.
 const VVC_PATTERN = /(?:^|[^a-z0-9])(h\.?266|x266|vvc|vvenc)(?:[^a-z0-9]|$)/i;
 
-// VC-1: parse-torrent-title doesn't recognize this Microsoft codec, so detect
+// VC-1: the release parser doesn't recognize this Microsoft codec, so detect
 // from the raw title before falling back to the library's codec field.
 const VC1_PATTERN = /(?:^|[^a-z0-9])(vc-?1)(?:[^a-z0-9]|$)/i;
 
@@ -133,11 +175,11 @@ export function parseCodec(title: string): string {
 
 // ── Source ────────────────────────────────────────────────────────────
 
-// parse-torrent-title doesn't recognize Digital Cinema Package (DCP) leaks —
+// The release parser doesn't recognize Digital Cinema Package (DCP) leaks —
 // raw projection files dumped from theaters. Detect before library parse.
 const DCP_PATTERN = /(?:^|[^a-z0-9])DCP(?:[^a-z0-9]|$)/i;
 
-function parseSourceFromLib(parsed: any, title?: string): string {
+function parseSourceFromLib(parsed: ParsedResult, title?: string): string {
   if (title && DCP_PATTERN.test(title)) return 'DCP';
   return parsed.quality ?? 'Unknown';
 }
@@ -149,16 +191,16 @@ export function parseSource(title: string): string {
 // ── Visual/HDR — normalized to current canonical format ──────────────
 
 // HDR10P / HDR10plus are common sanitized filename spellings that the
-// parse-torrent-title library misses. Detect them in the raw title and
+// release parser misses. Detect them in the raw title and
 // promote to an HDR10+ tag so downstream SEL rules pick them up.
 const HDR10_PLUS_ALIAS_PATTERN = /(?:^|[^a-z0-9])(?:HDR10[P]|HDR10plus)\b/i;
 
-function parseVisualFromLib(parsed: any, title: string): string {
+function parseVisualFromLib(parsed: ParsedResult, title: string): string {
   if (parsed.threeD) return '3D';
   // Custom fallback for 3D tag in title when library misses it
   if (/S\d{1,2}(?:E\d{1,2})+[._\s-].*\b(?:BD)?3D\b/i.test(title)) return '3D';
 
-  const libHdr = (parsed.hdr as string[] | undefined) ?? [];
+  const libHdr = parsed.hdr ?? [];
   // Augment the library's HDR list with aliases it doesn't recognise.
   const hdrSet = new Set(libHdr);
   if (HDR10_PLUS_ALIAS_PATTERN.test(title)) hdrSet.add('HDR10+');
@@ -199,7 +241,7 @@ export function visualTagFilterKey(parsed: string): string {
 
 // ── Audio ────────────────────────────────────────────────────────────
 //
-// parse-torrent-title collapses DTS variants ("DTS-HD MA" → "DTS Lossy" /
+// The release parser collapses DTS variants ("DTS-HD MA" → "DTS Lossy" /
 // "DTS Lossless" depending on context) and uses "DDP" for E-AC3. Community
 // ranked-rules templates filter on specific tokens: "DTS-HD MA", "DTS:X",
 // "DD+", etc. Emit canonical names that match those tokens, pre-detecting
@@ -234,10 +276,10 @@ function detectAudioTokens(title: string): string[] {
   return [...found];
 }
 
-function parseAudioFromLib(parsed: any, title?: string): string {
+function parseAudioFromLib(parsed: ParsedResult, title?: string): string {
   // Prefer title-driven detection since the library flattens DTS variants.
   const titleTokens = title ? detectAudioTokens(title) : [];
-  const libAudio = (parsed.audio as string[] | undefined) ?? [];
+  const libAudio = parsed.audio ?? [];
   // Merge library detections into the token set (library may catch nuances
   // the title-regex misses).
   const tokens = new Set(titleTokens);
@@ -289,9 +331,9 @@ export function parseAudioTag(title: string): string {
 
 // ── Language — already using library ─────────────────────────────────
 
-function parseLanguageFromLib(parsed: any): string {
+function parseLanguageFromLib(parsed: ParsedResult): string {
   try {
-    const langs = parsed.languages as string[] | undefined;
+    const langs = parsed.languages;
 
     if (!langs || langs.length === 0) {
       return parsed.dubbed ? 'Dubbed' : 'English';
@@ -315,9 +357,9 @@ export function parseLanguage(title: string): string {
 
 // ── Edition — normalized to current canonical format ─────────────────
 
-function parseEditionFromLib(parsed: any, title: string): string {
-  // Library detects most editions directly
-  if (parsed.edition) return parsed.edition;
+function parseEditionFromLib(parsed: ParsedResult, title: string): string {
+  // Library detects most editions directly (returned as an array in @aiostreams/release-parser)
+  if (parsed.editions && parsed.editions.length > 0) return parsed.editions[0];
 
   // Library boolean flags
   if (parsed.unrated) return 'Unrated';
@@ -344,11 +386,11 @@ export function parseReleaseGroup(title: string): string {
 
 // ── Clean Title ──────────────────────────────────────────────────────
 
-function buildCleanTitle(parsed: any): string {
+function buildCleanTitle(parsed: ParsedResult): string {
   let title = parsed.title ?? 'Unknown';
-  if (parsed.seasons?.length > 0) {
+  if (parsed.seasons && parsed.seasons.length > 0) {
     const s = String(parsed.seasons[0]).padStart(2, '0');
-    if (parsed.episodes?.length > 0) {
+    if (parsed.episodes && parsed.episodes.length > 0) {
       const eps = parsed.episodes.map((e: number) => 'E' + String(e).padStart(2, '0')).join('');
       title += ` S${s}${eps}`;
     } else {
@@ -363,7 +405,7 @@ export function parseCleanTitle(title: string): string {
 }
 
 export function parseYear(title: string): string | undefined {
-  return parseTorrentTitle(title).year;
+  return releaseParser.parse(forParser(title)).year;
 }
 
 /**
@@ -373,7 +415,7 @@ export function parseYear(title: string): string | undefined {
  * the full search pipeline that normally tags pack results upstream.
  */
 export function parseSeasonPack(title: string): boolean {
-  const parsed = parseTorrentTitle(title);
+  const parsed = releaseParser.parse(forParser(title));
   return (parsed.seasons?.length ?? 0) > 0 && (parsed.episodes?.length ?? 0) === 0;
 }
 
@@ -412,26 +454,12 @@ export function formatAge(pubDate: string, now: number): string {
   return `${(days / 365).toFixed(1)}y`;
 }
 
-export function getAgeHours(pubDate: string, now: number): number {
-  if (!pubDate) return Infinity;
-  const date = new Date(pubDate);
-  if (isNaN(date.getTime())) return Infinity;
-  const diffMs = now - date.getTime();
-  if (diffMs < 0) return Infinity;
-  return diffMs / (1000 * 60 * 60);
-}
-
 export function formatBitrate(sizeBytes: number, durationSeconds: number): string {
   if (!sizeBytes || !durationSeconds || durationSeconds < 1) return '';
   const bps = (sizeBytes * 8) / durationSeconds;
   if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(1)} Mbps`;
   if (bps >= 1_000) return `${Math.round(bps / 1_000)} Kbps`;
   return `${Math.round(bps)} bps`;
-}
-
-export function getBitrateValue(sizeBytes: number, durationSeconds: number | undefined): number {
-  if (!sizeBytes || !durationSeconds || durationSeconds < 1) return 0;
-  return (sizeBytes * 8) / durationSeconds;
 }
 
 export function parseDurationAttr(value: string | undefined): number | undefined {

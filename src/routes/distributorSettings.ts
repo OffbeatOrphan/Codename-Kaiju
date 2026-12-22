@@ -4,7 +4,6 @@
  *   GET    /api/distributor-settings       — Current effective values, defaults, saved overrides, and inUse flag
  *   PUT    /api/distributor-settings       — Validate, save overrides to config.json, and push to the Distributor
  *   DELETE /api/distributor-settings       — Reset all overrides to {} (defaults) and push to the Distributor
- *   POST   /api/distributor-settings/reset — Alias for DELETE /api/distributor-settings
  *
  * Never reads or returns `configData.distributor.altmountLogin` (secret).
  */
@@ -92,7 +91,6 @@ export function createDistributorSettingsRoutes(deps: DistributorSettingsDeps): 
   }
 
   router.delete('/', handleReset);
-  router.post('/reset', handleReset);
 
   return router;
 }

@@ -3,7 +3,6 @@
  *
  * GET  /api/config              — The settings the pages show (the Results settings, the Ambush, the name lookup's setting)
  * PUT  /api/settings            — Save those (nothing else a body carries is saved)
- * POST /api/settings            — Update settings (backwards compatibility)
  * GET  /api/entry-styles        — Each entry style's preview
  */
 
@@ -73,7 +72,7 @@ export function createSettingsRoutes(deps: SettingsDeps): Router {
     res.json(buildConfigResponse(config));
   });
 
-  // Shared handler for PUT and POST /settings
+  // A page's save
   function handleSettingsUpdate(req: any, res: any) {
     try {
       updateSettings(pageSave(req.body));
@@ -89,8 +88,6 @@ export function createSettingsRoutes(deps: SettingsDeps): Router {
   });
 
   router.put('/settings', handleSettingsUpdate);
-  // Keep POST for backwards compatibility
-  router.post('/settings', handleSettingsUpdate);
 
   return router;
 }

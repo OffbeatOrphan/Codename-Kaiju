@@ -12,10 +12,9 @@
 import type { Config, SearchConfig, HealthCheckConfig, PlayConfig, FilterConfig } from '../types.js';
 import { defaultResultsSettings } from './resultsSettings.js';
 import { DEFAULT_ENTRY_STYLE, type EntryStyle } from './entryStyle.js';
-import { DEFAULT_INDEXER_TIMEOUT_SECONDS, DEFAULT_ALTMOUNT_CATEGORY } from '../types.js';
+import { DEFAULT_ALTMOUNT_CATEGORY } from '../types.js';
 import { configData } from './schema.js';
 import { PLAY_WAIT_DEFAULTS } from '../play/timeoutDefaults.js';
-import { DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../health/nntpConnection.js';
 import { tuningEnv, tuningInt, type TuningNumber } from './tuning.js';
 
 /** Return env var value if set (non-empty), otherwise undefined. */
@@ -70,15 +69,6 @@ export const config: Config = {
     // A tuning number: env only, with the dev switch on.
     return Math.max(1, tuningInt('ALTMOUNT_PREPARE_TIMEOUT', 300));
   },
-  get proxyMode() {
-    return envEnum('PROXY_MODE', ['disabled', 'http']) || configData.proxyMode || 'disabled';
-  },
-  get proxyUrl() {
-    return envStr('PROXY_URL') || configData.proxyUrl;
-  },
-  get proxyIndexers() {
-    return configData.proxyIndexers;
-  },
   /** The TMDB and TVDB keys. The search switches are fixed (searchSwitches.ts). */
   get searchConfig(): SearchConfig {
     return configData.searchConfig || {};
@@ -92,14 +82,12 @@ export const config: Config = {
     if (!hc) {
       return {
         providers: [],
-        maxTotalConnections: DEFAULT_HEALTH_CHECK_CONNECTION_CAP,
         verifyTlsCertificates: true,
       };
     }
 
     return {
       ...hc,
-      maxTotalConnections: hc.maxTotalConnections ?? DEFAULT_HEALTH_CHECK_CONNECTION_CAP,
       verifyTlsCertificates: hc.verifyTlsCertificates !== false,
     };
   },
@@ -126,7 +114,6 @@ export const config: Config = {
         tv: wait('PLAY_TV_TIMEOUT', PLAY_WAIT_DEFAULTS.tv),
         seasonPack: wait('PLAY_SEASON_PACK_TIMEOUT', PLAY_WAIT_DEFAULTS.seasonPack),
       },
-      healthCheckIndexers: saved?.healthCheckIndexers,
       oddNamesLookedUp: saved?.oddNamesLookedUp === 'at-play' ? 'at-play' : 'before-list',
     };
   },

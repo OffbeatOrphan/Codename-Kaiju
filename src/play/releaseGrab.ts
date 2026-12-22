@@ -17,7 +17,6 @@ import { config as globalConfig } from '../config/index.js';
 import { walkGrab, LinkGoneError } from '../backends/nzbGrab.js';
 import { isSourceFailure, type sourceFailure } from '../backends/types.js';
 import { recentNzbDownloadMs } from '../statsTracker.js';
-import { ProxyCircuitAbortError } from '../proxy.js';
 import { recall, remember, sourcesOf, type RememberedSource } from './sourceMemory.js';
 import type { PlayContext } from './playContext.js';
 import type { ReleaseSource } from './types.js';
@@ -78,19 +77,19 @@ export class ReleaseGrabError extends Error {
 }
 
 /** The Release a grab takes: a Walk's candidate, or the Source a clicked list entry plays. */
-export type GrabbedRelease = RememberedSource & { indexerName?: string; searchExitIp?: string };
+export type GrabbedRelease = RememberedSource & { indexerName?: string };
 
 /**
  * The Walk's grab of a Release: its Sources' NZBs in `nzbOrder`, until one is fetched (kept for the check and the
  * prepare, walkGrab). Passes by a Source remembered dead and one whose indexer the Walk `skips`. Throws a
- * ReleaseGrabError when none was fetched; a stop, or the proxy's exit IP changed, is thrown as it came.
+ * ReleaseGrabError when none was fetched; a stop is thrown as it came.
  */
 export async function grabRelease(
   release: GrabbedRelease,
   opts: { play?: PlayContext; skips?: (indexer: string) => boolean; logPrefix?: string; stop?: AbortSignal } = {},
 ): Promise<ReleaseGrabbed> {
   const { play, skips, logPrefix = '', stop } = opts;
-  const all = sourcesOf(release).map(s => ({ ...s, indexerName: s.indexerName ?? '', searchExitIp: s.searchExitIp ?? release.searchExitIp }));
+  const all = sourcesOf(release).map(s => ({ ...s, indexerName: s.indexerName ?? '' }));
   const order = nzbOrder(all, appOrder());
   const refused: string[] = [];
   let passedBy = false;
@@ -100,11 +99,11 @@ export async function grabRelease(
     if (all.length > 1 && recall(s, play).dead) { passedBy = true; continue; }
     if (skips?.(s.indexerName)) { passedBy = true; continue; }
     try {
-      await walkGrab(s.nzbUrl, s.title, logPrefix, s.indexerName, s.searchExitIp, stop);
+      await walkGrab(s.nzbUrl, s.title, logPrefix, s.indexerName, stop);
       return { source: s, refused };
     } catch (err) {
-      // A stop, or the proxy's exit IP changed (every other Source would fail alike): no other Source is tried.
-      if (stop?.aborted || err instanceof ProxyCircuitAbortError) throw err;
+      // A stop: no other Source is tried.
+      if (stop?.aborted) throw err;
       last = err as Error;
       if (!isSourceFailure(err)) refused.push(s.indexerName);
       else if (!(err instanceof LinkGoneError)) { badNzb = true; break; } // the upload's own fault: no other indexer has a good copy

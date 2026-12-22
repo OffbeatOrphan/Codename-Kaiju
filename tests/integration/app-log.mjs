@@ -41,7 +41,7 @@ const SECRETS = {
   'the indexer key': 'marked-indexer-key', 'a link\'s own key': 'marked-link-key', 'the Usenet password': 'marked+news/pass word',
   'the proxy password': 'marked-proxy-password', 'the repeating indexer\'s key': 'marked-repeating-indexer-key',
   'the password in an indexer\'s address': 'marked-address-password', 'the key in an indexer\'s address': 'marked-address-key',
-  'AltMount\'s own password': 'marked-altmount-password', 'the Distributor\'s password': 'marked-distributor-password', 'the AltMount key': 'synthetic-altmount-key', 'the TMDB key': TMDB_KEY, 'the TVDB key': TVDB_KEY, 'the login\'s password': VIEWER.password,
+  'AltMount\'s own password': 'marked-altmount-password', 'the Distributor\'s password': 'marked-distributor-password', 'the TMDB key': TMDB_KEY, 'the TVDB key': TVDB_KEY, 'the login\'s password': VIEWER.password,
   'the key an oversized indexer was sent': 'marked-big-indexer-key', 'the password in a refused address': 'marked-refused-password', 'the key in a refused address': 'marked-refused-key',
 };
 /** Words only the titles, their releases and the usernames hold. */
@@ -167,8 +167,6 @@ try {
   const refused = `ftp://viewer:${SECRETS['the password in a refused address']}@127.0.0.1/api?key=${SECRETS['the key in a refused address']}`;
   const refusals = async () => ({
     indexer: await post('/api/indexers/add', { name: 'Refused indexer', url: refused, apiKey: SECRETS['the indexer key'] }),
-    altmount: await post('/api/play/test', { altmountUrl: refused, altmountApiKey: SECRETS['the AltMount key'] }),
-    proxy: await post('/api/indexers/proxy', { address: refused }),
     path: await asked(`${base}/stremio/${installKey}/play/v?path=${encodeURIComponent('../../marked-path-word/film.mkv')}`),
   });
   const said = () => world.log().slice(from);
@@ -194,9 +192,9 @@ try {
 
   await check('an NZB and an indexer answer past the largest size, an address that is no web address and a path that climbs out: skipped or refused, and none repeats a title, key, login or path', async () => {
     const start = world.log().length, mine = () => world.log().slice(start);
-    const { indexer, altmount, proxy, path } = await refusals();
-    for (const r of [indexer, altmount, proxy]) { const said = JSON.parse(r.text); assert.match(said.error ?? said.message, /web address/i, r.text); }
-    for (const r of [indexer, proxy]) assert.equal(r.status, 400, r.text);
+    const { indexer, path } = await refusals();
+    { const said = JSON.parse(indexer.text); assert.match(said.error ?? said.message, /web address/i, indexer.text); }
+    assert.equal(indexer.status, 400, indexer.text);
     assert.equal(path.status, 400);
     assert.equal(path.text, 'Bad path parameter');
     noSecret(mine());

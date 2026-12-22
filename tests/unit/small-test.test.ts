@@ -14,8 +14,16 @@ const WORKFLOW = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8');
 /** Folders whose changes skip the app job, as scripts/small-test.mjs names them. */
 const APP_SKIPPED = readFileSync(SCRIPT, 'utf8').match(/APP_SKIP_DIR = \/\^\(([\w|]+)\)\\\/\//)![1].split('|');
 
+function cleanGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!k.startsWith('GIT_')) env[k] = v;
+  }
+  return env;
+}
+
 function run(cwd: string, ...args: string[]) {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env: cleanGitEnv(), encoding: 'utf8' });
   return { status: r.status, out: r.stdout.trim(), err: r.stderr };
 }
 
@@ -24,10 +32,11 @@ function put(dir: string, path: string) {
   writeFileSync(join(dir, path), `${path}\n`);
 }
 
-function neededAfter(part: 'app' | 'release', change: (dir: string) => void, base = 'HEAD^1') {
+function neededAfter(part: 'app' | 'release' | 'docker', change: (dir: string) => void, base = 'HEAD^1') {
   const dir = mkdtempSync(join(tmpdir(), 'ck-small-test-'));
   try {
-    const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, stdio: 'ignore' });
+    const env = cleanGitEnv();
+    const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, env, stdio: 'ignore' });
     put(dir, 'src/a.ts'); put(dir, 'docs/a.md');
     git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'base');
     change(dir);
@@ -89,12 +98,34 @@ test('app job skips changes to only docs, root *.md, release/, installer/ (and s
 });
 
 for (const path of ['src/b.ts', 'ui/src/App.tsx', 'ui/README.md', 'package.json', 'package-lock.json',
-  'tests/unit/a.test.ts', 'scripts/small-test.mjs', 'Dockerfile', '.github/workflows/ci.yml',
-  'DEVELOPING.md', 'INSTALLATION.md', 'docs/upstream/icons/pwa-512x512.png', 'somewhere/unplaced.txt']) {
+  'tests/unit/a.test.ts', 'scripts/small-test.mjs', 'Dockerfile', '.dockerignore', 'tsconfig.json',
+  'ui/vite.config.ts', 'scripts/docker-entrypoint.sh', 'scripts/verify-container.sh',
+  '.github/workflows/ci.yml', 'DEVELOPING.md', 'INSTALLATION.md', 'docs/upstream/icons/pwa-512x512.png',
+  'somewhere/unplaced.txt']) {
   test(`app job runs on ${path}, also beside a doc`, () => {
     assert.equal(neededAfter('app', dir => { put(dir, path); put(dir, 'docs/b.md'); }), 'yes');
   });
 }
+
+for (const path of ['Dockerfile', '.dockerignore', 'tsconfig.json', 'ui/vite.config.ts',
+  'scripts/docker-entrypoint.sh', 'scripts/verify-container.sh', 'somewhere/unplaced.txt']) {
+  test(`docker smoke check runs on ${path}`, () => {
+    assert.equal(neededAfter('docker', dir => { put(dir, path); put(dir, 'docs/b.md'); }), 'yes');
+  });
+}
+
+for (const path of ['src/types.ts', 'src/server.ts', 'ui/src/App.tsx', 'docs/note.md', 'README.md',
+  'release/publishversion.py', 'tests/unit/a.test.ts', '.github/workflows/ci.yml']) {
+  test(`docker smoke check skips ${path}`, () => {
+    assert.equal(neededAfter('docker', dir => put(dir, path)), 'no');
+  });
+}
+
+test('docker smoke check runs when base and head are omitted', () => {
+  const r = run(REPO, 'needed', 'docker');
+  assert.equal(r.status, 0, r.err);
+  assert.equal(r.out, 'yes');
+});
 
 test('app job runs when app code is moved into docs/', () => {
   assert.equal(neededAfter('app', dir => renameSync(join(dir, 'src/a.ts'), join(dir, 'docs/a.ts'))), 'yes');
@@ -134,9 +165,9 @@ test('every repo file statically read by release/*.py and installer/*.py starts 
   }
 });
 
-test('in doubt both app and release run: no base, unknown base, empty diff', () => {
+test('in doubt app, release and docker run: no base, unknown base, empty diff', () => {
   const note = (dir: string) => put(dir, 'docs/b.md');
-  for (const part of ['app', 'release'] as const) {
+  for (const part of ['app', 'release', 'docker'] as const) {
     assert.equal(neededAfter(part, note, ''), 'yes', `${part} empty base`);
     assert.equal(neededAfter(part, note, '0'.repeat(40)), 'yes', `${part} bad base`);
     assert.equal(neededAfter(part, () => {}), 'yes', `${part} empty diff`);
@@ -145,4 +176,13 @@ test('in doubt both app and release run: no base, unknown base, empty diff', () 
 
 test('workflow always runs the upstream guard on tracked files', () => {
   assert.match(WORKFLOW, /run: node scripts\/upstream-guard\.mjs\n/);
+});
+
+test('workflow runs container smoke verification conditionally inside the app job', () => {
+  const appJob = /^  app:\n[\s\S]*?(?=^  release:\n)/m.exec(WORKFLOW)?.[0] ?? '';
+  assert.ok(appJob.length > 0, 'ci.yml must define jobs.app');
+  assert.match(appJob, /^    timeout-minutes: 20$/m);
+  assert.match(appJob, /node scripts\/small-test\.mjs needed docker HEAD\^1 HEAD/);
+  assert.match(appJob, /echo "docker_needed=\$docker_needed"/);
+  assert.match(appJob, /if: steps\.scope\.outputs\.docker_needed == 'yes'\n\s+run: bash scripts\/verify-container\.sh/);
 });

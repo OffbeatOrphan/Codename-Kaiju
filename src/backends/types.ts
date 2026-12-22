@@ -28,8 +28,6 @@ export interface BackendSource {
   episodesInSeason?: number;
   isSeasonPack?: boolean;
   indexerName?: string;
-  /** Proxy exit IP hash from search time, checked when grabbing the NZB. */
-  searchExitIp?: string;
 }
 
 /** Under the Distributor's gate: returns the cleaned NZB and upload name tag for a grabbed NZB. */

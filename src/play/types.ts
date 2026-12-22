@@ -20,8 +20,6 @@ export interface ReleaseSource {
   title: string;
   indexerName: string;
   size?: number;
-  /** Proxy exit IP captured when that indexer was searched (see RegenerationCandidate.searchExitIp). */
-  searchExitIp?: string;
 }
 
 /** A Release as the Walk plays it: its first Source's fields, and every Source it has (`sources`). */
@@ -36,12 +34,6 @@ export interface RegenerationCandidate {
   /** A remade show's season pack with no year in its name: it may be the other version's, so the remake filter lists it
    *  last, and the Hunt lets it go before no Source without this mark. */
   listedLast?: boolean;
-  /** Proxy exit IP captured at search time. verifyProxyCircuit compares against
-   *  this when grabbing the NZB, so a rotation+new-search between search and
-   *  grab cannot silently pass verification. Persisted with the group (it's a
-   *  hash, never the raw IP) so post-restart grabs still verify against the
-   *  search-time IP. */
-  searchExitIp?: string;
   /** Search Flow's mark: sure (passes the strict name rule) or maybe (the loose rule kept it alone), and why.
    *  The Play entry's Walk tries the sure Sources first. Absent in a group saved before Search Flow. */
   flow?: 'sure' | 'maybe';

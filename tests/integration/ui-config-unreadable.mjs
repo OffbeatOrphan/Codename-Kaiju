@@ -87,7 +87,7 @@ try {
     const status = await call('/api/auth/status');
     assert.deepEqual([status.status, status.json.status], [200, 'config_unreadable']);
     assert.match(status.json.error, SAYS);
-    for (const [method, path] of [['GET', '/api/config'], ['POST', '/api/settings'], ['GET', '/api/indexers'], ['POST', '/api/auth/login'], ['POST', '/api/auth/setup'],
+    for (const [method, path] of [['GET', '/api/config'], ['PUT', '/api/settings'], ['GET', '/api/indexers'], ['POST', '/api/auth/login'], ['POST', '/api/auth/setup'],
       ['GET', `/${manifestKey}/manifest.json`], ['GET', `/stremio/${manifestKey}/stream/movie/tt6718170.json`]]) {
       const r = await call(path, { method, body: method === 'GET' ? undefined : { username: 'viewer', password: 'synthetic-password' }, headers: signedIn });
       assert.equal(r.status, 503, `${method} ${path}: ${r.status} ${r.text.slice(0, 200)}`);

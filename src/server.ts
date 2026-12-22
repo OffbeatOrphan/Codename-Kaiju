@@ -6,16 +6,16 @@
  */
 
 
-import 'dotenv/config';
+import './utils/envFile.js';
 import './utils/appLogFirst.js';
+import './utils/noEnvProxy.js';
 import express from 'express';
-import cors from 'cors';
-import addonSDK from 'stremio-addon-sdk';
-import addon, { clearSearchCache, addonManifest } from './addon/index.js';
+import { clearSearchCache, addonManifest, streamsFor } from './addon/index.js';
+import { mountPlayerLinks } from './addon/stremioRoutes.js';
 import { config, getIndexers, addIndexer, updateSettings, getProviders, addProvider, updateProvider } from './config/index.js';
 import { runStaleIndexerStatsCleanup } from './statsTracker.js';
-import { handleStream, isStreamCached } from './play/index.js';
-import { proxyFetch } from './proxy.js';
+import { handleStream } from './play/index.js';
+import { fetchFromIndexer } from './indexerFetch.js';
 import { fetchIndexerCaps } from './parsers/newznabClient.js';
 import { prefetchIndexerCaps } from './addon/searchOrchestrator.js';
 import { hasAnyUsers, createUser, authenticateUser, generateToken, verifyToken, getUserById } from './auth/auth.js';
@@ -44,7 +44,7 @@ import { createIndexerRoutes } from './routes/indexers.js';
 import { createIndexerTableRoutes } from './routes/indexerTable.js';
 import { createSettingsRoutes } from './routes/settings.js';
 import { createDistributorSettingsRoutes } from './routes/distributorSettings.js';
-import { createPlayApiRoutes, createPlayStreamRoutes } from './routes/play.js';
+import { createPlayStreamRoutes } from './routes/play.js';
 import { builtInAltmountError, ensureBuiltInAltmount, startBuiltInAltmountSetup } from './backends/altmountSetup.js';
 import { isAltmountBuiltIn } from './backends/altmountBuiltIn.js';
 import { distributor } from './distributor/index.js';
@@ -53,6 +53,7 @@ import { noSavedSecretsInWords } from './config/savedSecrets.js';
 import { configData, configUnreadable, saveConfigFile, changeConfig, CONFIG_FILE, HELPER_FILE, NEWEST_VERSION_FILE, appProvider } from './config/index.js';
 import { bindVerifyTlsCertificates } from './health/nntpConnection.js';
 import { createStatusRoutes } from './routes/status.js';
+import { createHealthHandler } from './routes/health.js';
 import { clearReadyCache, forgetDeadSources } from './play/index.js';
 import { createSetupRoutes } from './routes/setup.js';
 import { createUsenetProviderRoutes } from './routes/usenetProvider.js';
@@ -63,7 +64,7 @@ import { getSetupState, markSetupStarted, markSetupFinished, settingsEmptied } f
 import { tryIt } from './setup/tryIt.js';
 import { readHelperFile } from './setup/helperFile.js';
 import { playerAddressOf } from './setup/installAddress.js';
-import { pageHeaders } from './securityHeaders.js';
+import { pageHeaders, setStaticHeaders } from './securityHeaders.js';
 import { settingsOnly, settingsPageOnly } from './setup/settingsAddress.js';
 import { createAddressRoutes } from './routes/addresses.js';
 import { createInstallRoutes } from './routes/install.js';
@@ -78,7 +79,6 @@ import { videoPlaying } from './play/playingFile.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const { getRouter } = addonSDK;
 const PORT = process.env.PORT || 1337;
 
 // Titles, release names and usernames are in the log only with Field Notes on.
@@ -105,37 +105,22 @@ app.use('/api', settingsOnly(addresses));
 const isSettingsPage = (reqPath: string) => /^\/(?:stremio\/?)?(?:index\.html)?$/.test(reqPath) || UI_PAGE_PATH.test(reqPath) || OLD_UI_PATH.test(reqPath);
 app.use((req, res, next) => { if (isSettingsPage(req.path)) pageHeaders(res); next(); });
 app.use(settingsPageOnly(addresses, path.join(__dirname, '..', 'ui', 'dist', 'index.html')));
-const anyWebsite = cors();
 // A save from an old settings page can still carry its regex and SEL rules (deleted: dropped on save), which can
 // exceed Express's default 100 KB. 5 MB is headroom while still a hard cap against pathological payloads.
 app.use(express.json({ limit: '5mb' }));
 // Serve static files — hashed assets get long cache, non-hashed files (sw.js, index.html) get no-cache
-const staticMiddleware = express.static('ui/dist', {
-  setHeaders: (res, filePath) => {
-    if (filePath.endsWith('icon-512.png')) res.setHeader('Access-Control-Allow-Origin', '*'); // the add-on's logo: a Player's page shows it
-    else res.setHeader('X-Content-Type-Options', 'nosniff'); // the app's own files are never read as another kind
-    if (filePath.endsWith('.html')) pageHeaders(res);
-    if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('registerSW.js') || filePath.endsWith('manifest.webmanifest')) {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    }
-  }
-});
+const staticMiddleware = express.static('ui/dist', { setHeaders: setStaticHeaders });
 app.use(staticMiddleware);
 app.use('/stremio', staticMiddleware);
 
 // Health check (public — used by Docker HEALTHCHECK). With a login or settings file that can't be read it still answers 200, so the
 // Updater can tell which Version runs (one going back is tried until it answers), but never says "ok".
-app.get('/health', (req, res) => {
-  const animeDb = getDatabaseStatus();
-  res.json({
-    status: unreadableFile()?.status ?? 'ok',
-    indexers: config.indexers.length,
-    animeDbLoaded: animeDb.loaded,
-    animeDbLastRefresh: animeDb.lastRefresh,
-    animeDbMappings: animeDb.totalMappings,
-    version: CODENAME_KAIJU_VERSION,
-  });
-});
+app.get('/health', createHealthHandler({
+  unreadableStatus: () => unreadableFile()?.status,
+  indexerCount: () => config.indexers.length,
+  getDatabaseStatus,
+  version: CODENAME_KAIJU_VERSION,
+}));
 
 // No /api answer holds a saved key or password, a failure's words neither.
 app.use('/api', noSavedSecretsInWords);
@@ -172,20 +157,13 @@ app.use('/api', createAccountRoutes({ ...login, guesses }));
 
 // --- Protected API routes ---
 
-// Shared stream deps (used by both API routes and key-protected stream proxy)
-const playDeps = {
-  config,
-  handleStream,
-  isStreamCached,
-};
-
 // The Indexers page's calls first: their paths are not indexer names.
-app.use('/api/indexers', createIndexerTableRoutes({ proxyFetch }));
+app.use('/api/indexers', createIndexerTableRoutes({ fetchFromIndexer }));
 app.use('/api/indexers', createIndexerRoutes({
   getIndexers,
   addIndexer,
   fetchIndexerCaps,
-  proxyFetch,
+  fetchFromIndexer,
 }));
 
 app.use('/api', createSettingsRoutes({
@@ -203,8 +181,6 @@ app.use('/api/distributor-settings', createDistributorSettingsRoutes({
   configure: async () => (distributor.inUse() ? syncProvider() : ''),
   inUse: () => distributor.inUse(),
 }));
-
-app.use('/api/play', createPlayApiRoutes(playDeps));
 
 /** After a provider save: the Distributor gets it, then the built-in AltMount what is its own. */
 const syncProvider = async (): Promise<string> => {
@@ -300,6 +276,9 @@ app.use('/api/status', createStatusRoutes({
   profileNameOf,
 }));
 
+// The end of /api: an address no route above answered is not found here, never read as an install key below.
+app.use('/api', (_req, res) => { res.status(404).json({ error: 'Not found' }); });
+
 // --- The settings app's pages: each page address answers with the app, ahead of the manifest-key routes ---
 const sendUiPage = (file: string) => (_req: express.Request, res: express.Response) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -310,16 +289,6 @@ app.get(OLD_UI_PATH, sendUiPage('index.html'));
 
 // --- Key-protected proxy routes (no JWT auth, validated by manifest key) ---
 // Mounted at both /:manifestKey/ (legacy) and /stremio/:manifestKey/ (recommended for reverse proxy setups)
-
-const playRoutes = createPlayStreamRoutes(playDeps);
-const stremioRouter = express.Router({ mergeParams: false });
-// Serve manifest with absolute logo URL (Stremio doesn't resolve relative paths correctly)
-stremioRouter.get('/manifest.json', (req, res) => {
-  const baseUrl = requestContext.getStore()?.baseUrl || resolveBaseUrl(req);
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify({ ...addonManifest, logo: `${baseUrl}/icon-512.png` }));
-});
-stremioRouter.use(getRouter(addon));
 
 const contextMiddleware = (pathPrefix: string) => (req: express.Request, _res: express.Response, next: express.NextFunction) => {
   requestContext.run({ manifestKey: req.params.manifestKey, baseUrl: resolveBaseUrl(req), pathPrefix }, () => next());
@@ -338,14 +307,18 @@ const rememberPlayerAddressOf = (req: express.Request, _res: express.Response, n
   next();
 };
 
-// /stremio/ prefixed routes (recommended for new installations and reverse proxy setups)
-// Must be mounted BEFORE root-level routes so /stremio/:manifestKey matches before /:manifestKey captures "stremio"
-app.use('/stremio/:manifestKey/play', anyWebsite, validateManifestKey, rememberPlayerAddressOf, playRoutes);
-app.use('/stremio/:manifestKey', anyWebsite, validateManifestKey, rememberPlayerAddressOf, contextMiddleware('/stremio'), stremioRouter);
-
-// Root-level routes (legacy, still works for existing installations)
-app.use('/:manifestKey/play', anyWebsite, validateManifestKey, rememberPlayerAddressOf, playRoutes);
-app.use('/:manifestKey', anyWebsite, validateManifestKey, rememberPlayerAddressOf, contextMiddleware(''), stremioRouter);
+mountPlayerLinks(app, {
+  meta: { manifest: addonManifest, resolveBaseUrl, getContext: () => requestContext.getStore(), profileNameOf },
+  addon: {
+    // The manifest with an absolute logo URL (Stremio doesn't resolve relative paths correctly)
+    manifest: (req) => ({ ...addonManifest, logo: `${requestContext.getStore()?.baseUrl || resolveBaseUrl(req)}/icon-512.png` }),
+    streams: streamsFor,
+  },
+  playRoutes: createPlayStreamRoutes({ config, handleStream }),
+  validateManifestKey,
+  rememberPlayerAddressOf,
+  contextMiddleware,
+});
 
 // SPA fallback — serve index.html for all non-API, non-asset routes
 app.get('*', (req, res) => {

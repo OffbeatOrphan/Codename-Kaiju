@@ -19,9 +19,6 @@ const withoutLogin = (address: string): string =>
 /** An address without what can be secret in it: its login, and what follows its `?` or `#`. */
 export const shownAddress = (address: string): string => withoutLogin(address.trim()).replace(/[?#].*$/s, '');
 
-/** Whether an address has a login of its own, as a proxy's can. */
-export const hasLogin = (address: string): boolean => withoutLogin(address.trim()) !== address.trim();
-
 const written = (address: string): string => {
   const bare = address.trim();
   return (URL.canParse(bare) ? new URL(bare).href : bare).replace(/\/+$/, '');
@@ -42,7 +39,6 @@ function savedSecrets(): string[] {
     ...(configData.healthChecks?.providers ?? []).map((p) => p.password),
     config.altmountApiKey, configData.altmountApiKey, ...secretsIn(config.altmountUrl), configData.altmountBuiltIn?.password,
     configData.distributor?.altmountLogin?.password,
-    ...secretsIn(config.proxyUrl), ...secretsIn(configData.proxyUrl),
     tmdbApiKey, tvdbApiKey, tvdbPin,
   ];
   return [...new Set(all.filter((s): s is string => typeof s === 'string' && s.length >= 3))];

@@ -12,7 +12,7 @@
  *    their address warnings (src/routes/install.ts).
  */
 
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'node:crypto';
 import { addManifest, changeManifest, getManifests, getUserByManifestKey, manifestEverNamed, removeManifest, renewManifestKey } from '../auth/auth.js';
 import { config, configData, updateSettings } from './index.js';
 import { PROFILE_NAME_MAX, pickKaijuName } from './profileNames.js';
@@ -101,7 +101,7 @@ export function newProfileName(userId: string): string {
 export function addProfile(userId: string, typed: unknown): DeviceProfile {
   const blank = typed == null || (typeof typed === 'string' && !typed.trim());
   const name = blank ? newProfileName(userId) : nameOf(userId, typed);
-  const made = addManifest(userId, { id: uuidv4(), name, createdAt: new Date().toISOString(), filters: defaultResultsSettings() });
+  const made = addManifest(userId, { id: crypto.randomUUID(), name, createdAt: new Date().toISOString(), filters: defaultResultsSettings() });
   if (!made) throw new Error('No such user.');
   return profileOf({ manifest: made, isDefault: false });
 }

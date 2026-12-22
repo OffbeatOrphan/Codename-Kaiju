@@ -5,10 +5,9 @@
  * extraction, and fuzzy matching for text-based indexer searches.
  */
 
-import { parseYear } from './metadataParsers.js';
+import { capReleaseName, parseYear } from './metadataParsers.js';
 import type { NZBSearchResult } from '../types.js';
 import type { SearchSwitches } from '../config/searchSwitches.js';
-import { slog } from './searchLogger.js';
 import { named } from '../utils/appLog.js';
 
 // --- Title normalization ---
@@ -16,11 +15,12 @@ import { named } from '../utils/appLog.js';
 /** Strip accents from Latin letters ("Pokémon" → "Pokemon", as releases spell them), apostrophes, and punctuation that
  *  doesn't appear in release names. Only Latin letters lose their marks: in another script the mark is part of the
  *  letter (Cyrillic й and ё, Greek tonos). What is left goes back composed (NFC), as typed: a Hangul or kana name is not
- *  split into its letters. */
+ *  split into its letters. A Latin letter and its run of marks are read in one pass, so the time grows with the
+ *  name's length, never with its square. */
 export function stripDiacritics(str: string): string {
   return str
     .normalize('NFD')
-    .replace(/(?<=\p{Script=Latin}\p{M}*)[\u0300-\u036f]/gu, '')
+    .replace(/(\p{Script=Latin})(\p{M}+)/gu, (_m, base: string, marks: string) => base + marks.replace(/[\u0300-\u036f]/g, ''))
     .normalize('NFC')
     .replace(/['']/g, '')
     .replace(/[;:!?~]/g, ' ')
@@ -30,7 +30,7 @@ export function stripDiacritics(str: string): string {
 
 /** Strip to lowercase alphanumeric only for comparison */
 export function normalizeTitle(str: string): string {
-  return stripDiacritics(str).toLowerCase().replace(/[&+]/g, 'and').replace(/[^a-z0-9]/g, '');
+  return stripDiacritics(capReleaseName(str)).toLowerCase().replace(/[&+]/g, 'and').replace(/[^a-z0-9]/g, '');
 }
 
 /** Extract the media title portion from a release name by finding the first
@@ -38,7 +38,7 @@ export function normalizeTitle(str: string): string {
  *  and taking everything before it. */
 export function extractTitleFromRelease(releaseTitle: string): string {
   // Replace dots, underscores, dashes with spaces first
-  let cleaned = releaseTitle.replace(/[._]/g, ' ').replace(/\s+/g, ' ').trim();
+  let cleaned = capReleaseName(releaseTitle).replace(/[._]/g, ' ').replace(/\s+/g, ' ').trim();
 
   // Find the earliest anchor and slice everything before it
   const yearPattern = /\b(19|20)\d{2}\b/;
@@ -164,11 +164,13 @@ export function isStylizedTitle(candidate: string, reference: string): boolean {
  * Year-present releases are rejected if the year differs significantly from the expected version.
  * Yearless releases must contain the episode name to prove they are the correct version.
  */
-export function isRemakeFiltered(releaseTitle: string, episodeName: string, year: string, titleYear?: string): boolean {
+export function isRemakeFiltered(name: string, episodeName: string, year: string, titleYear?: string): boolean {
+  const releaseTitle = capReleaseName(name);
   const parsedYear = parseYear(releaseTitle);
   if (!parsedYear) {
     // Yearless release — must contain the episode name to prove it's the correct version
-    const epNameNorm = normalizeTitle(episodeName.replace(/\s*\(\d+\)\s*$/, ''));
+    // A trailing "(2)" goes; trimmed first, so a long run of spaces is not tried at every start.
+    const epNameNorm = normalizeTitle(episodeName.trimEnd().replace(/\(\d+\)$/, ''));
     if (epNameNorm && !normalizeTitle(releaseTitle).includes(epNameNorm)) {
       return true;
     }
@@ -185,7 +187,8 @@ export function isRemakeFiltered(releaseTitle: string, episodeName: string, year
 }
 
 /** Core single-title matching logic */
-function isTextSearchMatchSingle(expectedTitle: string, releaseTitle: string, year?: string, country?: string, titleYear?: string): boolean {
+function isTextSearchMatchSingle(expectedTitle: string, name: string, year?: string, country?: string, titleYear?: string): boolean {
+  const releaseTitle = capReleaseName(name);
   // Miniseries keyword mismatch: reject if one has "miniseries" and the other doesn't
   const miniseriesRegex = /\bmini[.\s_-]?series\b/i;
   if (miniseriesRegex.test(releaseTitle) !== miniseriesRegex.test(expectedTitle)) {
@@ -226,7 +229,8 @@ function isTextSearchMatchSingle(expectedTitle: string, releaseTitle: string, ye
   // token immediately preceding the release year that the extractor cut at).
   // `\bdir\s*cut\b` covers both `DirCut` (no separator) and `Dir.Cut`/`Dir Cut`
   // (post-extraction dot-to-space).
-  editionStripped = editionStripped.replace(/\s+(dc|dir\s*cut)\s*$/i, '');
+  // Runs of spaces are one space first, so the trailing match cannot try every start in a long run.
+  editionStripped = editionStripped.replace(/\s+/g, ' ').replace(/ (dc|dir ?cut) ?$/i, '');
   const normStripped = normalizeTitle(editionStripped);
 
   // Exact match after normalization (with or without edition terms)
@@ -308,7 +312,8 @@ const DOT_RANGE_REGEX = /S(\d{1,2})[._\s]+S(\d{1,2})/gi;
  * Logs at debug level when a result passes only via range expansion, so
  * "why was this release kept" is diagnosable from logs alone.
  */
-export function titleContainsSeasonPack(title: string, season: number): { matched: boolean; seasonSpan: number } {
+export function titleContainsSeasonPack(name: string, season: number): { matched: boolean; seasonSpan: number } {
+  const title = capReleaseName(name);
   const direct = new RegExp(`\\bS0?${season}\\b(?![._\\s-]?E\\d)`, 'i');
   if (direct.test(title)) return { matched: true, seasonSpan: 1 };
 
@@ -356,7 +361,7 @@ export function titleContainsSeasonPack(title: string, season: number): { matche
  *
  * Used as a fallthrough only after direct/range checks fail, so a single-
  * episode release like 'Show.Saga.S01E01.1080p' won't keyword-match before
- * the upstream parser excludes it via parseTorrentTitle's episode detection.
+ * the upstream release parser excludes it via its episode detection.
  */
 const SERIES_PACK_KEYWORD_RE = /\b(complete|all\s*seasons|full\s*series|the\s*complete|anthology|box[\s.-]?set|collection|saga)\b/i;
 export function hasSeriesPackKeyword(text: string): boolean {
@@ -424,61 +429,4 @@ export function buildSeasonPackPaginationMaxPages(cfg: SearchSwitches): { enable
   const enabled = cfg.seasonPackPagination;
   const pages = cfg.seasonPackAdditionalPages;
   return enabled && pages ? { enabled: true, maxPages: pages } : undefined;
-}
-
-/**
- * Run series-pack keyword queries (e.g. '<Title> Complete'). Each query is run
- * via the caller-supplied searchFn so each indexer client can bind its own
- * pagination/category options. Results are title-matched and tagged via
- * tagSeasonPack so the same filter the per-season pack search uses applies here.
- *
- * Returns an empty array when the Series Packs master toggle is off OR no
- * keywords are selected, so callers can append-and-forget. Note: this function
- * gates only the keyword half of Series Packs; the multi-season fanout has its
- * own gate inside each searcher.
- */
-export async function runSeriesPackQueries<T extends NZBSearchResult>(opts: {
-  searchFn: (query: string) => Promise<T[]>,
-  title: string,
-  season: number,
-  episodesInSeason: number | undefined,
-  isTitleMatch: (resultTitle: string) => boolean,
-  searchConfig: SearchSwitches,
-  logPrefix?: string,  // e.g. indexer name; tags log lines for parallel-search disambiguation
-}): Promise<T[]> {
-  const cfg = opts.searchConfig;
-  // Gated on the Series Packs master toggle (includeMultiSeasonPacks). When the
-  // user disables Series Packs, all card features (fanout + keyword queries) go silent.
-  const seriesPacksEnabled = cfg.includeMultiSeasonPacks ?? true;
-  if (!seriesPacksEnabled) return [];
-  const keywords = cfg.seriesPackKeywords ?? [];
-  if (keywords.length === 0) {
-    const tag = opts.logPrefix ? `[${opts.logPrefix}] ` : '';
-    slog(`📦 ${tag}Series-pack: skipped (no keywords selected)`);
-    return [];
-  }
-
-  const baseTitle = stripDiacritics(opts.title);
-  const tag = opts.logPrefix ? `[${opts.logPrefix}] ` : '';
-
-  const runQuery = async (q: string, label: string): Promise<T[]> => {
-    slog(`🔍 ${tag}Series-pack search for: ${named(q)}`);
-    const results = await opts.searchFn(q);
-    const before = results.length;
-    const matched = results.filter(r => opts.isTitleMatch(r.title));
-    const tagged = tagSeasonPack(matched, opts.season, opts.episodesInSeason);
-    if (before !== tagged.length) {
-      const keptLinks = new Set(tagged.map(p => p.link));
-      const removed = results.filter(r => !keptLinks.has(r.link));
-      slog(`   📦 ${tag}Series-pack filter [${named(label)}]: ${before} → ${tagged.length} (removed ${removed.length} mismatches)`);
-      removed.forEach(r => slog(`      ✂️  ${named(r.title)}`));
-    }
-    if (tagged.length > 0) {
-      slog(`   📦 ${tag}Found ${tagged.length} series-pack candidate(s) for "${named(label)}"`);
-    }
-    return tagged;
-  };
-
-  const arrays = await Promise.all(keywords.map(kw => runQuery(`${baseTitle} ${kw}`, kw)));
-  return arrays.flat();
 }

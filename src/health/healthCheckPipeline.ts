@@ -22,7 +22,7 @@ import * as tls from 'tls';
 import { ArticleAnswerError, downloadArchiveHeader, inspectArchive, download7zEndMetadata, isDiscImageName } from '../archive/index.js';
 import type { UsenetProvider } from '../types.js';
 import type { HealthCheckResult, HealthCheckOptions } from './types.js';
-import { downloadAndParseNzb, CircuitChangedError } from './nzbParser.js';
+import { downloadAndParseNzb } from './nzbParser.js';
 import { extractFilename, isWantedVideo, videoFilesOf, isCompressedArchive, containerTypeOf, videosInArchive, postedBytes } from './fileClassifier.js';
 import { findFirstArchivePart, selectMultiPartSamples, collectAllArchiveSegments, listsWholeRelease } from './archiveGrouper.js';
 import { holeInArchive, holeInVideo } from './nzbHoles.js';
@@ -47,12 +47,6 @@ function wantedVideoIndex(names: string[], episodePattern?: string): number {
 
 /**
  * Perform health check on an NZB using multiple providers.
- * `searchExitIp` is the proxy exit IP that was live when the candidate's search
- * ran; passed to the NZB downloader so circuit verification compares against
- * the original search's IP rather than a (possibly newer) global baseline.
- * `onCircuitAbort` is invoked once when the proxy circuit aborts so the
- * surrounding batch can stop scheduling further NZBs against the same
- * (still-broken) proxy state.
  */
 export async function performHealthCheck(
   nzbUrl: string,
@@ -60,13 +54,10 @@ export async function performHealthCheck(
   userAgent: string,
   options: HealthCheckOptions = { archiveInspection: true, sampleCount: 3 },
   pool?: NntpConnectionPool,
-  indexerName?: string,
-  searchExitIp?: string,
-  onCircuitAbort?: () => void
 ): Promise<HealthCheckResult> {
   // The video file the check picked, named on every answer (Search Flow's extra proof reads it), and its length once read.
   const seen: Seen = {};
-  const result = await checkNzb(nzbUrl, providers, userAgent, options, seen, pool, indexerName, searchExitIp, onCircuitAbort);
+  const result = await checkNzb(nzbUrl, providers, userAgent, options, seen, pool);
   return {
     ...result,
     ...(seen.videoName ? { videoName: seen.videoName } : {}),
@@ -139,9 +130,6 @@ async function checkNzb(
   options: HealthCheckOptions,
   seen: Seen,
   pool?: NntpConnectionPool,
-  indexerName?: string,
-  searchExitIp?: string,
-  onCircuitAbort?: () => void
 ): Promise<HealthCheckResult> {
   // Create a short label for log lines so parallel checks can be distinguished
   // Updated after NZB parsing to use the actual content base name
@@ -157,7 +145,7 @@ async function checkNzb(
 
   try {
     // Download and parse NZB
-    const { files, password: nzbPassword } = await downloadAndParseNzb(nzbUrl, userAgent, indexerName, searchExitIp);
+    const { files, password: nzbPassword } = await downloadAndParseNzb(nzbUrl, userAgent);
     const password = nzbPassword?.value;
 
     if (files.length === 0) {
@@ -529,14 +517,6 @@ async function checkNzb(
     };
 
   } catch (error) {
-    if (error instanceof CircuitChangedError) {
-      onCircuitAbort?.();
-      return {
-        status: 'error',
-        message: 'Skipped: VPN circuit verification failed',
-        playable: false
-      };
-    }
     const errorMsg = (error as Error).message;
     console.error(`❌ Health check error for ${nzbUrl}:`, errorMsg);
     return {

@@ -7,11 +7,10 @@
 
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { v4 as uuidv4 } from 'uuid';
 import type { User, UsersData, Manifest } from '../types.js';
 import { keepOutOfLog, named } from '../utils/appLog.js';
 import { replaceFile } from '../utils/replaceFile.js';
@@ -226,10 +225,10 @@ export async function createLogin(username: string, password: string): Promise<{
   const recovery = await newRecoveryKey();
   const now = new Date().toISOString();
   const user: User = {
-    id: uuidv4(),
+    id: crypto.randomUUID(),
     username,
     passwordHash,
-    manifests: [{ id: uuidv4(), name: DEFAULT_PROFILE_NAME, createdAt: now }],
+    manifests: [{ id: crypto.randomUUID(), name: DEFAULT_PROFILE_NAME, createdAt: now }],
     createdAt: now,
     recoveryKeyHash: recovery.hash,
   };
@@ -417,7 +416,7 @@ export function manifestEverNamed(key: string): Manifest | undefined {
  *  `manifestKey` (read by an older Version) follows when it was that key. Null: the user has no such key. */
 export function renewManifestKey(userId: string, key: string): Manifest | null {
   if (!getManifests(userId).some(m => m.id === key)) return null;
-  const fresh = uuidv4();
+  const fresh = crypto.randomUUID();
   commit(d => {
     const u = d.users.find(u => u.id === userId)!;
     const m = u.manifests.find(m => m.id === key)!;

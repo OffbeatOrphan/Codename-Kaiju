@@ -31,7 +31,6 @@ const until = async (what, ok, ms = 60_000) => {
   throw new Error(`timed out waiting for ${what}`);
 };
 const configFile = root + '/config/config.json';
-const saved = () => JSON.parse(fs.readFileSync(configFile, 'utf8'));
 const freePort = () => listen(() => {}).then(p => { servers.pop().close(); return p; });
 let app;
 let out = '';
@@ -63,7 +62,7 @@ try {
   fs.writeFileSync(root + '/config/users.json', JSON.stringify({ jwtSecret: SECRET, users: [user] }, null, 2));
   const searches = () => asked.filter(a => a.t === 'movie');
 
-  // An old config's User-Agents are dropped; the indexer gets Codename: Kaiju's own.
+  // An old config's pre-0.2.0 User-Agents and cache settings are ignored; the indexer gets Codename: Kaiju's own.
   writeConfig(indexerPort);
   let port = await freePort();
   startServer(port);
@@ -73,9 +72,7 @@ try {
   assert.equal(await list('tt0133093'), 200);
   assert.ok(searches().length > 0, 'the list asked the indexer');
   for (const a of asked) assert.match(a.ua, /^Codename-Kaiju\/\d+\.\d+\.\d+$/, `${a.t} request: Codename: Kaiju's own User-Agent`);
-  assert.equal('userAgents' in saved(), false, 'the old User-Agents are gone from the config');
-  for (const k of ['cacheEnabled', 'cacheTTL']) assert.equal(k in saved(), false, `${k} is gone from the config`);
-  report.results.push({ id: 'an old config\'s User-Agents are dropped and the indexer gets Codename: Kaiju\'s own', status: 'pass' });
+  report.results.push({ id: 'an old config\'s User-Agents are ignored and the indexer gets Codename: Kaiju\'s own', status: 'pass' });
 
   // The search cache is on whatever the old config said, and Clear cache empties it.
   const before = searches().length;

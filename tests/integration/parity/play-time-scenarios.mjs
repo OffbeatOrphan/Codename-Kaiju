@@ -11,6 +11,14 @@ import { assertBytes } from './bytes.mjs';
 import { scrambledRarSet, capturedScrambledSet, isWaiting } from './fake-nntp.mjs';
 import { IVY_PARTS } from './archive-releases.mjs';
 
+/** A lower cap on the health checks' Usenet connections for one scenario (Codename: Kaiju's own is fixed, no setting);
+ *  the function it gives puts the own one back. */
+async function capConnections(w, cap) {
+  const { bindHealthCheckConnectionCap, DEFAULT_HEALTH_CHECK_CONNECTION_CAP } = await w.load('health/nntpConnection');
+  bindHealthCheckConnectionCap(() => cap);
+  return () => bindHealthCheckConnectionCap(() => DEFAULT_HEALTH_CHECK_CONNECTION_CAP);
+}
+
 const mediaFor = tag => Buffer.from(`Codename: Kaiju play-time bytes for ${tag}: 0123456789abcdefghijklmnopqrstuvwxyz`);
 const GB = 1024 ** 3;
 /** The i-th size of a list from `gb` GB down, each too small to be the Gemini of the one above, so a ready Source
@@ -1316,8 +1324,7 @@ export const playTimeScenarios = [
     async run(w) {
       const a = offerMovie(w, [{ tag: 'conn-a1' }, { tag: 'conn-a2' }]);
       const b = offerMovie(w, [{ tag: 'conn-b1' }]);
-      const saved = w.configData.healthChecks;
-      w.configData.healthChecks = { ...saved, maxTotalConnections: 1 };
+      const uncap = await capConnections(w, 1);
       const from = w.news.state.connections.length;
       const mine = () => w.news.state.connections.slice(from);
       w.news.hold(1);
@@ -1338,7 +1345,7 @@ export const playTimeScenarios = [
         assert.equal(mine().filter(c => !c.held && c.asked === 0).length, 0, 'the stopped Walk opened no connection after its stop');
       } finally {
         w.news.hold(0);
-        w.configData.healthChecks = saved;
+        uncap();
       }
     },
   },
@@ -1633,8 +1640,7 @@ export const playTimeFailureScenarios = [
     // at a time, the peak is 2, as many as the fake news server saw open at once. With the switch off, the line is a release's.
     id: 'play-check-lines-carry-the-checks-connection-peak',
     async run(w) {
-      const saved = { hc: w.configData.healthChecks, dev: w.configData.devDiagnostics };
-      w.configData.healthChecks = { ...saved.hc, maxTotalConnections: 2 };
+      const saved = { dev: w.configData.devDiagnostics }, uncap = await capConnections(w, 2);
       w.news.slow('peak-', 300);
       try {
         w.configData.devDiagnostics = true;
@@ -1658,7 +1664,7 @@ export const playTimeFailureScenarios = [
         assert.ok(!('conns' in offChecks[0]) && !('conns_cap' in offChecks[0]), 'with the dev switch off, no peak on the line');
       } finally {
         w.news.slow('peak-', 0);
-        w.configData.healthChecks = saved.hc;
+        uncap();
         w.configData.devDiagnostics = saved.dev;
       }
     },
@@ -2791,8 +2797,7 @@ export const scrambledSetScenarios = [
       w.backend.slowGrabs('pans-slot-below', 3000);
       w.news.slow('pans-slot-below', Infinity);
       const backstop = setTimeout(() => w.news.slow('pans-slot-below', 0), 40000);
-      const saved = w.configData.healthChecks;
-      w.configData.healthChecks = { ...saved, maxTotalConnections: 3 };
+      const uncap = await capConnections(w, 3);
       // The cap is full: the reader's ask of .19 waits on its connection, and two checks of the Sources below wait on
       // theirs, each holding its slot. Only then is .19 answered.
       const waitingOn = test => new Set(w.news.state.asks
@@ -2831,7 +2836,7 @@ export const scrambledSetScenarios = [
         w.news.slow(comesBack, 0);
         w.backend.slowGrabs('pans-slot-below', 0);
         w.news.body(comesBack, undefined);
-        w.configData.healthChecks = saved;
+        uncap();
       }
     },
   },
@@ -3010,7 +3015,7 @@ export const scrambledSetScenarios = [
         const checks = w.news.state.asks.filter(a => a.id.startsWith('pans-h-below'));
         const whileHeld = reads.filter(a => checks.some(c => c.asked <= a.asked && (c.answered ?? Infinity) >= a.asked)).length;
         assert.ok(whileHeld >= reads.length / 2, `most of Unscramble's reads were made while a check below held its connection (${whileHeld} of ${reads.length})`);
-        const cap = w.config.healthChecks.maxTotalConnections;
+        const cap = (await w.load('health/nntpConnection')).healthCheckConnectionCap();
         const connections = new Set(reads.map(a => a.conn)).size;
         assert.ok(connections <= cap, `Unscramble read the set's ${reads.length} first articles on ${connections} connections, at most one per reader (${cap})`);
       } finally {

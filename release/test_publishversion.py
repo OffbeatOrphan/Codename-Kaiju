@@ -718,9 +718,19 @@ class WorkflowFileTest(unittest.TestCase):
                     'voice-test-next', 'v1.2.3.4', '0.1.0'):
             self.assertFalse(runs(tag), tag)
 
-    def test_its_permissions_are_contents_and_packages_write_only(self):
-        self.assertEqual(self.block('permissions'), ['  contents: write', '  packages: write'])
-        self.assertEqual(self.text.count('permissions:'), 1)
+    def job_permissions(self, job):
+        """The lines of job `job`'s own `permissions:` block (comments dropped)."""
+        m = re.search(rf'(?m)^  {job}:\n(?:    .*\n|\n)*?    permissions:\n((?:      .*\n)*)', self.text)
+        self.assertIsNotNone(m, job)
+        return [re.sub(r'\s+#.*', '', line).strip() for line in m.group(1).splitlines() if line.strip()]
+
+    def test_it_grants_nothing_but_what_each_job_needs(self):
+        """No job gets more than its own steps use: the draft writes the Release and pushes the image; the publish
+        reads the Release and tags the image."""
+        self.assertIn('\npermissions: {}\n', self.text)
+        self.assertEqual(self.job_permissions('draft'), ['contents: write', 'packages: write'])
+        self.assertEqual(self.job_permissions('publish'), ['contents: read', 'packages: write'])
+        self.assertEqual(self.text.count('permissions:'), 3)
 
     def test_it_holds_only_checkout_build_push_and_the_script(self):
         uses = re.findall(r'(?m)^\s+(?:- )?uses: (\S+)', self.text)

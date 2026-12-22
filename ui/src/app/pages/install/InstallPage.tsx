@@ -195,6 +195,7 @@ function ManifestLinks({ link, onAddressSaved }: { link: Link; onAddressSaved: (
     <>
       <div className="flex flex-col gap-1 border-b border-border px-4 py-3">
         <p className="m-0">Add each profile's link to the player on that profile's screen. In Stremio, paste the link into the add-on search box, then press Install.</p>
+        <p className="m-0 text-[13px] text-text-muted">Use a separate player account or profile on each screen so cloud-synced players keep each Biome on its own screen.</p>
         <p className="m-0 text-[13px] text-text-muted [overflow-wrap:anywhere]">
           {FROM[link.from]}, {link.address}. Other devices on your network open Codename: Kaiju at this address. Codename: Kaiju is for use at home. Don't forward its port from your router.
           {link.from === 'saved' && (

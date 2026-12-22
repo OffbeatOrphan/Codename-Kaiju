@@ -149,7 +149,14 @@ try {
     }
     const file = (/src="(\/assets\/[^"]+\.js)"/.exec(pages[0].text) ?? [])[1];
     assert.ok(file, 'the page names its script');
-    assert.equal((await ask(file)).headers['x-content-type-options'], 'nosniff', 'the app\'s own files');
+    const asset = await ask(file);
+    assert.equal(asset.headers['x-content-type-options'], 'nosniff', 'the app\'s own files');
+    assert.notEqual(asset.headers['cache-control'], 'no-cache, no-store, must-revalidate', 'hashed assets stay cacheable');
+    assert.equal(pages[2].headers['cache-control'], 'no-cache, no-store, must-revalidate', '/index.html is never cached');
+    const sw = await ask('/sw.js');
+    assert.equal(sw.status, 200);
+    assert.equal(sw.headers['cache-control'], 'no-cache, no-store, must-revalidate', '/sw.js is never cached');
+    assert.equal(sw.headers['x-content-type-options'], 'nosniff');
     for (const link of [`/stremio/${user.manifestKey}`, `/${user.manifestKey}`]) {
       const manifest = await ask(link + '/manifest.json');
       const list = await ask(link + '/stream/movie/tt0000001.json');
@@ -188,6 +195,25 @@ try {
       assert.deepEqual([health.status, health.json.status, health.headers['access-control-allow-origin']], [200, 'ok', undefined]);
     };
     await players();
+  });
+
+  await check('what is no player\'s own answer is for no website: an /api address no route answers, Configure, a wrong key and a path no route answers', async () => {
+    const none = (r, what, status) => {
+      assert.equal(r.status, status, `${what}: ${r.status} ${r.text.slice(0, 200)}`);
+      assert.equal(r.headers['access-control-allow-origin'], undefined, what);
+    };
+    const web = { Origin: 'https://web.stremio.com' };
+    none(await ask('/api/no-such-route', { headers: auth }), 'GET /api/no-such-route', 404);
+    none(await ask('/api/settings', { method: 'POST', headers: auth, json: {} }), 'POST /api/settings', 404);
+    for (const link of [`/stremio/${user.manifestKey}`, `/${user.manifestKey}`]) {
+      none(await ask(`${link}/configure`, { headers: web }), `${link}/configure`, 302);
+      none(await ask(`${link}/unknown`, { headers: web }), `${link}/unknown`, 404);
+    }
+    for (const link of ['/stremio/00000000-0000-4000-8000-000000000000', '/00000000-0000-4000-8000-000000000000']) {
+      for (const path of ['/manifest.json', '/configure', '/stream/movie/tt0000001.json', '/play/v']) {
+        none(await ask(link + path, { headers: web }), link + path, 404);
+      }
+    }
   });
 
   await check('a change is taken as JSON only', async () => {

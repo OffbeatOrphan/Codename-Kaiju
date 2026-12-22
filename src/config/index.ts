@@ -19,13 +19,10 @@ import './migrations.js';
 // 3. Accessors — the main `config` object consumed by the app
 export { config } from './accessors.js';
 import { config as loadedConfig } from './accessors.js';
-import { bindHealthCheckConnectionCap } from '../health/nntpConnection.js';
 import { bindDevSwitch } from '../utils/stepTiming.js';
 import { logTuningNumbers } from './tuning.js';
 import { bindSavedBaseUrl } from '../utils/urlHelpers.js';
 import { configData as savedConfig } from './schema.js';
-// Every health-check connection (a Play-time check's, Unscramble's) follows the connection cap setting.
-bindHealthCheckConnectionCap(() => loadedConfig.healthChecks?.maxTotalConnections);
 // Every step line follows the dev switch: with it on, each line says so.
 bindDevSwitch(() => loadedConfig.devDiagnostics);
 // The tuning numbers follow the dev switch: one startup line names those set, ignored with it off.

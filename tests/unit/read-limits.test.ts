@@ -71,7 +71,7 @@ test('an NZB over the limit stops being read at the limit and is a Source failur
 import { fetchIndexerCaps } from '../../src/parsers/newznabClient.ts';
 import { UsenetSearcher } from '../../src/parsers/usenetSearcher.ts';
 import { runTestSearch } from '../../src/parsers/indexerTestSearch.ts';
-import { proxyFetch } from '../../src/proxy.ts';
+import { fetchFromIndexer } from '../../src/indexerFetch.ts';
 
 const RSS_HEAD = '<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>';
 let sentToEndlessAnswer = 0;
@@ -111,7 +111,7 @@ async function withAnswerLimit(run: () => Promise<void>) {
 }
 
 test('an indexer answer over the limit stops being read: the capabilities', () => withAnswerLimit(async () => {
-  await assert.rejects(() => captureLogs(() => fetchIndexerCaps(answersBase, 'k', 'FakeIndexer')));
+  await assert.rejects(() => captureLogs(() => fetchIndexerCaps(answersBase, 'k')));
 }));
 
 test('an indexer answer over the limit stops being read: a search page', () => withAnswerLimit(async () => {
@@ -122,7 +122,7 @@ test('an indexer answer over the limit stops being read: a search page', () => w
 }));
 
 test('an indexer answer over the limit stops being read: the settings test search', () => withAnswerLimit(async () => {
-  const r = await runTestSearch(proxyFetch, answersBase, 'k', 'FakeIndexer', 'ua');
+  const r = await runTestSearch(fetchFromIndexer, answersBase, 'k', 'ua');
   assert.equal(r.ok, false);
   assert.match(r.message, /larger than/);
 }));
@@ -130,7 +130,7 @@ test('an indexer answer over the limit stops being read: the settings test searc
 test('a large but honest indexer answer is read whole: the settings test search and a search page', async () => {
   assert.ok(Buffer.byteLength(FULL_PAGE) > LARGEST_MEASURED, `${Buffer.byteLength(FULL_PAGE)} bytes, at least the largest measured`);
   const full = answersBase.replace('/api', '/full');
-  const r = await runTestSearch(proxyFetch, full, 'k', 'FakeIndexer', 'ua');
+  const r = await runTestSearch(fetchFromIndexer, full, 'k', 'ua');
   assert.equal(r.ok, true, r.message);
   let found: { title: string }[] = [];
   await captureLogs(async () => { found = await new UsenetSearcher({ name: 'FakeIndexer', url: full, apiKey: 'k' } as any).search('anything'); });

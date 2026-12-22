@@ -32,8 +32,8 @@ const LOGIN_AGAIN_MS = 200;
 const FILM_LOOK_MS = 5_000;
 
 /**
- * AltMount's max_connections: the plan's connections less what Codename: Kaiju's own checks may hold at once (their cap, 8
- * unless set), so the two together stay within the plan. Never under 1. A plan no bigger than the cap can't keep the rule: AltMount
+ * AltMount's max_connections: the plan's connections less what Codename: Kaiju's own checks may hold at once (their fixed
+ * cap, 8), so the two together stay within the plan. Never under 1. A plan no bigger than the cap can't keep the rule: AltMount
  * then gets 1.
  */
 function altmountConnections(plan: number | undefined): number {

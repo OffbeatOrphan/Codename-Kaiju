@@ -126,7 +126,7 @@ async function world(t: TestContext, { inUse, wrap = h => h }: { inUse: boolean;
     if (req.url === '/api/auth/registration-status') passes++; // each pass asks it first
     answer(req, res);
   });
-  resetConfigData({ healthChecks: { providers: [{ ...REAL }], maxTotalConnections: 8, verifyTlsCertificates: true } });
+  resetConfigData({ healthChecks: { providers: [{ ...REAL }], verifyTlsCertificates: true } });
   const w = {
     fake, door: { ...DOOR } as typeof DOOR | null, refused: '',
     /** One pass: its error, and what it wrote to AltMount. */
@@ -450,7 +450,7 @@ test('Status says what the Distributor knows of the provider, and only a login o
 test('Unscramble reads through the Distributor\'s door while it is in use', async t => {
   const realNntp = await startFakeNntp();
   const door = await startFakeNntp();
-  resetConfigData({ healthChecks: { providers: [{ ...REAL, host: '127.0.0.1', port: realNntp.port, useTLS: false }], maxTotalConnections: 8, verifyTlsCertificates: true } });
+  resetConfigData({ healthChecks: { providers: [{ ...REAL, host: '127.0.0.1', port: realNntp.port, useTLS: false }], verifyTlsCertificates: true } });
   t.mock.method(distributor, 'inUse', () => true);
   t.mock.method(distributor, 'ownDoor', (p: UsenetProvider) => ({ ...p, port: door.port }));
   const nzbUrl = 'http://127.0.0.1/scrambled-door-test.nzb';

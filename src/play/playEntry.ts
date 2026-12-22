@@ -171,11 +171,6 @@ export function getSessionHunt(sessionKey: string): HuntOutcome | undefined {
   return sessionPromises.get(sessionKey)?.hunt;
 }
 
-/** Check if any Play entry sessions are active. */
-export function hasAnySessions(): boolean {
-  return activeSessions.size > 0;
-}
-
 /** Drop all resolved (non-in-flight) sessions. Wired into clearSearchCache so
  *  "start fresh" honors user intent — cached resolutions disappear with the
  *  underlying searches. In-flight sessions are skipped so someone currently
@@ -393,10 +388,8 @@ export async function playEntryFromCandidates(
   const gates = new AbortController();
 
   try {
-    // Opted-out indexers are not walked. Search Flow: the sure Sources are tried first, then the maybe ones.
-    const indexerMap = settings.healthCheckIndexers;
-    const eligible = (cs: RegenerationCandidate[]) => (indexerMap ? cs.filter(c => indexerMap[c.indexerName] !== false) : cs);
-    const list = sureFirst(eligible(candidates));
+    // Search Flow: the sure Sources are tried first, then the maybe ones.
+    const list = sureFirst(candidates);
     // The backups the list's search did not need: asked once no sure Source is left, by whichever hunt of the
     // showing gets there first.
     const backups = backupsOf(sessionKey);
@@ -440,7 +433,7 @@ export async function playEntryFromCandidates(
     const played = (index: number): RegenerationCandidate => {
       const c = list[index];
       const s = runs.get(index)?.source;
-      return s ? { ...c, nzbUrl: s.nzbUrl, indexerName: s.indexerName, searchExitIp: s.searchExitIp ?? c.searchExitIp } : c;
+      return s ? { ...c, nzbUrl: s.nzbUrl, indexerName: s.indexerName } : c;
     };
 
     let finish!: () => void;
@@ -517,7 +510,7 @@ export async function playEntryFromCandidates(
       const c = played(index);
       const r = runOf(index);
       const logPrefix = `${tag} [prepare #${index + 1}] `;
-      const source = { nzbUrl: c.nzbUrl, title: c.title, contentType, episodePattern: filePattern, episodesInSeason, isSeasonPack: c.isSeasonPack, indexerName: c.indexerName, searchExitIp: c.searchExitIp };
+      const source = { nzbUrl: c.nzbUrl, title: c.title, contentType, episodePattern: filePattern, episodesInSeason, isSeasonPack: c.isSeasonPack, indexerName: c.indexerName };
       const options = {
         logPrefix,
         timeoutMs: selectTimeoutMs(activeSet, contentType, c.isSeasonPack === true),
@@ -722,7 +715,7 @@ export async function playEntryFromCandidates(
     };
     const takeLate = (whole: RegenerationCandidate[], from = 'a slower indexer') => {
       if (walk.done) return;
-      const ordered = sureFirst(eligible(whole));
+      const ordered = sureFirst(whole);
       const place = placesOf(ordered);
       const fresh = mergeLate(list, ordered);
       for (const c of fresh) lookUpIn(c); // their odd names' lookups start as they join

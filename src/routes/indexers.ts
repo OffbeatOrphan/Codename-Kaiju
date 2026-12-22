@@ -4,32 +4,16 @@
  *   GET  /api/indexers     — the indexers as saved, with `hasKey` for the key
  *   POST /api/indexers     — save one as given, untested (the browser suites and ui:shots seed a failing one this way)
  *   POST /api/indexers/add — add one after a passing test search
- * The Indexers page's own calls (table, switch, remove, update, proxy) are routes/indexerTable.ts.
+ * The Indexers page's own calls (table, switch, remove, update) are routes/indexerTable.ts.
  */
 
 import { Router } from 'express';
 import type { UsenetIndexer } from '../types.js';
 import { userAgent } from '../userAgent.js';
-import { runTestSearch } from '../parsers/indexerTestSearch.js';
+import { runTestSearch, type FetchLike } from '../parsers/indexerTestSearch.js';
 import { trackQuery } from '../statsTracker.js';
 import { shownAddress } from '../config/savedSecrets.js';
 import { requireWebAddress, webAddressOf } from '../webAddress.js';
-
-/**
- * Validate timeoutEnabled/timeout fields on an indexer payload.
- * Returns an error message string, or null when valid. Used by POST.
- */
-function validateIndexerTimeoutFields(body: { timeout?: unknown; timeoutEnabled?: unknown }): string | null {
-  if (body.timeout !== undefined) {
-    if (typeof body.timeout !== 'number' || !Number.isFinite(body.timeout) || body.timeout < 1 || body.timeout > 45) {
-      return 'Timeout must be a number between 1 and 45 seconds';
-    }
-  }
-  if (body.timeoutEnabled !== undefined && typeof body.timeoutEnabled !== 'boolean') {
-    return 'timeoutEnabled must be a boolean';
-  }
-  return null;
-}
 
 /**
  * Ensure a Newznab URL ends with /api (the standard endpoint).
@@ -54,19 +38,19 @@ export function normalizeNewznabUrl(raw: string): string {
 /** An indexer as a page may see it: never its key, only whether it has one. */
 const view = (i: UsenetIndexer) => ({
   name: i.name, url: shownAddress(i.url), hasKey: !!i.apiKey, enabled: i.enabled, backup: i.backup, caps: i.caps,
-  pagination: i.pagination, maxPages: i.maxPages, timeoutEnabled: i.timeoutEnabled, timeout: i.timeout,
+  pagination: i.pagination, maxPages: i.maxPages,
 });
 
 interface IndexerDeps {
   getIndexers: () => UsenetIndexer[];
   addIndexer: (indexer: Omit<UsenetIndexer, 'enabled'>) => UsenetIndexer;
-  fetchIndexerCaps: (url: string, apiKey: string, indexerName?: string) => Promise<any>;
-  proxyFetch: (url: string, options?: { headers?: Record<string, string>; method?: string; signal?: AbortSignal; body?: any }, indexerName?: string) => Promise<{ ok: boolean; status: number; statusText: string; text: () => Promise<string>; json: () => Promise<any>; headers: Map<string, string> }>;
+  fetchIndexerCaps: (url: string, apiKey: string) => Promise<any>;
+  fetchFromIndexer: FetchLike;
 }
 
 export function createIndexerRoutes(deps: IndexerDeps): Router {
   const router = Router();
-  const { getIndexers, addIndexer, fetchIndexerCaps, proxyFetch } = deps;
+  const { getIndexers, addIndexer, fetchIndexerCaps, fetchFromIndexer } = deps;
 
   router.get('/', (req, res) => {
     res.json(getIndexers().map(view));
@@ -74,15 +58,10 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
 
   router.post('/', (req, res) => {
     try {
-      const { name, url: rawUrl, apiKey, website, caps, pagination, maxPages, timeoutEnabled, timeout } = req.body;
+      const { name, url: rawUrl, apiKey, website, caps, pagination, maxPages } = req.body;
 
       if (!name || !rawUrl || !apiKey) {
         return res.status(400).json({ error: 'Name, URL, and API key are required' });
-      }
-
-      const timeoutErr = validateIndexerTimeoutFields({ timeout, timeoutEnabled });
-      if (timeoutErr) {
-        return res.status(400).json({ error: timeoutErr });
       }
 
       if (!webAddressOf(rawUrl)) {
@@ -90,7 +69,7 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
       }
       const url = normalizeNewznabUrl(rawUrl);
 
-      const indexer = addIndexer({ name, url, apiKey, website, caps, pagination, maxPages, timeoutEnabled, timeout });
+      const indexer = addIndexer({ name, url, apiKey, website, caps, pagination, maxPages });
       res.status(201).json(view(indexer));
     } catch (error) {
       res.status(400).json({ error: (error as Error).message });
@@ -117,11 +96,11 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
     }
 
     const started = Date.now();
-    const tested = await runTestSearch(proxyFetch, url, apiKey, name, userAgent());
+    const tested = await runTestSearch(fetchFromIndexer, url, apiKey, userAgent());
     if (!tested.ok) return res.status(422).json({ ok: false, message: tested.message });
 
     // What the indexer can search by; when its caps don't answer now, the search fetches them later.
-    const caps = await fetchIndexerCaps(url, apiKey, name).catch(() => undefined);
+    const caps = await fetchIndexerCaps(url, apiKey).catch(() => undefined);
     try {
       const added = addIndexer({ name, url, apiKey, website, ...(caps ? { caps } : {}) });
       // Its passing test search is its last search: a removed indexer of the same name may have left failed ones.

@@ -6,6 +6,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { NntpConnectionPool } from '../../src/health/index.ts';
+import { bindHealthCheckConnectionCap, DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../../src/health/nntpConnection.ts';
 import { configData } from '../../src/config/index.ts';
 import { checkSource } from '../../src/play/playTimeCheck.ts';
 import { cacheNzbContent } from '../../src/health/nzbContentCache.ts';
@@ -16,6 +17,7 @@ const savedHealthChecks = configData.healthChecks;
 const servers: Array<{ close(): Promise<void> }> = [];
 after(async () => {
   configData.healthChecks = savedHealthChecks;
+  bindHealthCheckConnectionCap(() => DEFAULT_HEALTH_CHECK_CONNECTION_CAP);
   for (const s of servers) await s.close();
 });
 
@@ -39,7 +41,8 @@ async function checksAndUnscramble(cap: number, tag: string): Promise<number> {
   const news = await startFakeNntp({ articles, delayMs: 30 });
   servers.push(news);
   news.slow(`${tag}check`, 30);
-  configData.healthChecks = { ...savedHealthChecks, providers: [news.provider()], maxTotalConnections: cap } as typeof savedHealthChecks;
+  configData.healthChecks = { ...savedHealthChecks, providers: [news.provider()] } as typeof savedHealthChecks;
+  bindHealthCheckConnectionCap(() => cap);
   const pool = new NntpConnectionPool();
   try {
     // The Walk's checks on their pool, and an Unscramble asking for 8 connections, the default cap.

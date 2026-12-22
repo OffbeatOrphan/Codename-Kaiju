@@ -16,8 +16,6 @@ assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
 assert.match(ROOT, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 const require = createRequire(path.join(ROOT, 'package.json'));
 const express = require('express');
-const cors = require('cors');
-const sdk = require('stremio-addon-sdk');
 const src = name => import(pathToFileURL(path.join(ROOT, 'dist', name)).href);
 const report = { schema_version: 1, gate: 'A4-ISO-000 PASS', environment: 'disposable netns/no non-loopback interface/no credentials', cases: [] };
 let failures = 0;
@@ -44,6 +42,7 @@ const jsonReq = (method, value, token) => ({
 });
 const auth = await src('auth/auth.js');
 const authMw = await src('auth/authMiddleware.js');
+const { anyWebsite } = await src('anyWebsite.js');
 const { createAuthRoutes } = await src('routes/auth.js');
 const { config, updateSettings } = await src('config/index.js');
 const { configData, CONFIG_FILE } = await src('config/schema.js');
@@ -51,7 +50,7 @@ let jwt, manifestKey;
 
 try {
   const app = express();
-  app.use(express.json({ limit:'5mb' }), cors());
+  app.use(express.json({ limit:'5mb' }), anyWebsite);
   app.use('/api', createAuthRoutes({
     hasAnyUsers: auth.hasAnyUsers, createUser:auth.createUser,
     authenticateUser:auth.authenticateUser, generateToken:auth.generateToken,
@@ -85,21 +84,14 @@ try {
 
 try {
   assert.ok(manifestKey,'auth fixture required');
-  const { addonBuilder, getRouter } = sdk;
-  const builder=new addonBuilder({
-    id:'org.codenamekaiju.a4.fixture', version:'0.0.1', name:'A4 Synthetic',
-    description:'Disposable Stremio fixture', resources:['stream'], types:['movie'],
-    catalogs:[], idPrefixes:['tt']
+  const { addonRouter } = await src('addon/addonRouter.js');
+  const router=addonRouter({
+    manifest: () => ({ id:'org.codenamekaiju.a4.fixture', name:'A4 Synthetic', a4CustomManifest:true }),
+    streams: async () => ({ streams:[] }),
   });
-  builder.defineStreamHandler(async () => ({ streams:[] }));
-  const addon=builder.getInterface();
-  const router=express.Router({mergeParams:false});
-  router.get('/manifest.json',(_req,res)=>res.json({...addon.manifest, a4CustomManifest:true}));
-  router.use(getRouter(addon));
   const app=express();
-  app.use(cors());
-  app.use('/stremio/:manifestKey',authMw.validateManifestKey,router);
-  app.use('/:manifestKey',authMw.validateManifestKey,router);
+  app.use('/stremio/:manifestKey',anyWebsite,authMw.validateManifestKey,router);
+  app.use('/:manifestKey',anyWebsite,authMw.validateManifestKey,router);
   const s=await serve(app);
   try {
     const values={};
@@ -117,9 +109,9 @@ try {
     }
     const bad=await request(s.port,'/stremio/invalid-manifest-key/manifest.json');
     assert.equal(bad.status,404);
-    record('A4-SDK-002','pass',{...values,invalidKey:404},'Actual pinned SDK getRouter under app-equivalent custom-manifest/mount ordering; synthetic stream handler (not real addon)');
+    record('A4-SDK-002','pass',{...values,invalidKey:404},'Actual add-on router (addonRouter) under app-equivalent mount ordering; synthetic stream list (not real addon)');
   } finally { await s.close(); }
-} catch(e) { record('A4-SDK-002','fail',{error:String(e)},'SDK routing fixture failed, or manifest key setup unavailable'); }
+} catch(e) { record('A4-SDK-002','fail',{error:String(e)},'Add-on routing fixture failed, or manifest key setup unavailable'); }
 
 try {
   const { createSettingsRoutes } = await src('routes/settings.js');
@@ -341,7 +333,7 @@ try {
   configData.altmountUrl='http://127.0.0.1:'+fake.port;
   configData.altmountApiKey='synthetic-key';
   const deps={
-    config,handleStream:async(_req,res)=>res.end(),isStreamCached:()=>false,
+    config,handleStream:async(_req,res)=>res.end(),
     getLatestVersions:()=>({chrome:'synthetic'})
   };
   const app=express();
@@ -479,7 +471,7 @@ try {
 
 try {
   // Original indexer router (POST and GET; the rest was removed) with in-memory dependencies.
-  // No proxyFetch or caps call is allowed to reach an external host.
+  // No indexer fetch or caps call is allowed to reach an external host.
   const { createIndexerRoutes } = await src('routes/indexers.js');
   let indexers=[];
   const calls={add:0,network:0};
@@ -487,7 +479,7 @@ try {
     getIndexers:()=>indexers,
     addIndexer:i=>{calls.add++;if(indexers.some(x=>x.name===i.name))throw Error('duplicate');const v={...i,enabled:true};indexers.push(v);return v;},
     fetchIndexerCaps:async()=>{calls.network++;throw Error('network fixture forbidden');},
-    proxyFetch:async()=>{calls.network++;throw Error('network fixture forbidden');}
+    fetchFromIndexer:async()=>{calls.network++;throw Error('network fixture forbidden');}
   };
   const app=express();app.use(express.json({limit:'2mb'}));
   app.use('/api/indexers',authMw.requireAuth,createIndexerRoutes(deps));
@@ -500,8 +492,11 @@ try {
     const a=await req('POST','/',{name:'A4-A',url:'http://127.0.0.1:9998',apiKey:'synthetic-a'});
     assert.equal(a.status,201);assert.equal(a.json.url,'http://127.0.0.1:9998/api');
     assert.equal((await req('POST','/',{name:'A4-A',url:'http://127.0.0.1:9998/api',apiKey:'synthetic-a'})).status,400);
-    assert.equal((await req('POST','/',{name:'BadTimeout',url:'http://127.0.0.1:9997',apiKey:'test',timeout:46})).status,400);
-    assert.deepEqual((await req('GET','/')).json.map(x=>x.name),['A4-A']);
+    const b=await req('POST','/',{name:'LegacyTimeout',url:'http://127.0.0.1:9997',apiKey:'test',timeoutEnabled:false,timeout:46});
+    assert.equal(b.status,201);assert.equal('timeout' in b.json,false);assert.equal('timeoutEnabled' in b.json,false);
+    const list=(await req('GET','/')).json;
+    assert.deepEqual(list.map(x=>x.name),['A4-A','LegacyTimeout']);
+    assert.equal('timeout' in list[1],false);assert.equal('timeoutEnabled' in list[1],false);
     assert.equal(calls.network,0);
     record('A4-INDEXER-CRUD-006','pass',{...calls,remaining:indexers.length,normalizedURL:a.json.url,authWithoutJWT:401},
       'Original compiled indexer router; all injected storage synthetic and no search/network calls');

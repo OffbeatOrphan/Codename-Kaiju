@@ -44,7 +44,6 @@ test('HEALTH_CHECK_NNTP_* env vars are ignored when configData.healthChecks is a
     assert.ok(hc);
     assert.deepEqual(hc.providers, []);
     assert.equal(hc.verifyTlsCertificates, true);
-    assert.ok(typeof hc.maxTotalConnections === 'number' && hc.maxTotalConnections > 0);
   });
 });
 
@@ -62,14 +61,12 @@ test('HEALTH_CHECK_NNTP_* env vars are ignored and saved healthChecks.providers 
   };
   configData.healthChecks = {
     providers: [savedProvider],
-    maxTotalConnections: 12,
     verifyTlsCertificates: false,
   };
   withEnv(NNTP_ENV, () => {
     const hc = config.healthChecks;
     assert.ok(hc);
     assert.deepEqual(hc.providers, [savedProvider]);
-    assert.equal(hc.maxTotalConnections, 12);
     assert.equal(hc.verifyTlsCertificates, false);
   });
 });

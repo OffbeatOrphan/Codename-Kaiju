@@ -90,10 +90,10 @@ function tmdb(key: string): Service {
       }));
     },
     async asked(kind, imdbId) {
-      const found = await get(`find/${imdbId}`, { external_source: 'imdb_id' });
+      const found = await get(`find/${encodeURIComponent(imdbId)}`, { external_source: 'imdb_id' });
       const hit = (kind === 'movie' ? found?.movie_results : found?.tv_results)?.[0];
       if (!hit) return { names: [] };
-      const d = await get(`${seg(kind)}/${hit.id}`, { append_to_response: 'alternative_titles,translations' })
+      const d = await get(`${seg(kind)}/${encodeURIComponent(hit.id)}`, { append_to_response: 'alternative_titles,translations' })
         .catch(() => ({ title: hit.title, name: hit.name })); // its record of names failed: the title's ID and name
       const alt = d?.alternative_titles?.titles ?? d?.alternative_titles?.results ?? [];
       const tr = d?.translations?.translations ?? [];
@@ -126,10 +126,10 @@ function tvdb(token: () => Promise<string | null>): Service {
       });
     },
     async asked(kind, imdbId) {
-      const found = await get(`search/remoteid/${imdbId}`);
+      const found = await get(`search/remoteid/${encodeURIComponent(imdbId)}`);
       const hit = (found?.data ?? []).map((x: any) => x?.[type(kind)]).find((x: any) => x?.id);
       if (!hit) return { names: [] };
-      const d = (await get(`${kind === 'movie' ? 'movies' : 'series'}/${hit.id}/extended`, { meta: 'translations', short: 'true' })
+      const d = (await get(`${kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(hit.id)}/extended`, { meta: 'translations', short: 'true' })
         .catch(() => ({ data: { name: hit.name } })))?.data ?? {}; // its record of names failed: the title's ID and name
       return {
         id: `${type(kind)}/${hit.id}`,
@@ -151,7 +151,7 @@ function cinemeta(): Service {
       }));
     },
     async asked(kind, imdbId) {
-      const data = await get(`meta/${type(kind)}/${imdbId}.json`);
+      const data = await get(`meta/${type(kind)}/${encodeURIComponent(imdbId)}.json`);
       return { id: imdbId, names: strings([data?.meta?.name]) };
     },
   };

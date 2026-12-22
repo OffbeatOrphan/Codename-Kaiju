@@ -1,6 +1,6 @@
 // The Indexers page. Main column: your indexers, failing first, then the
 // title lookups (TMDB, and TVDB with its PIN). Rail: Add indexer (setup's preset search and manual entry) level
-// with the table, and Advanced (the indexer proxy, closed) level with the title lookups. Below 1280px it is one column.
+// with the table. Below 1280px it is one column.
 // Codename: Kaiju searches only the indexers added here.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Block, PageHead, row } from '@/components/layout';
@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils';
 import { loadTable, markBackup, removeIndexer, restoreIndexer, switchIndexer, type IndexerRow, type IndexerTable } from './api';
 import { IndexerItem, RemovedItem, cols } from './IndexerList';
 import { EditDialog, LookupDialog } from './Dialogs';
-import { ProxyPanel } from './ProxyPanel';
 
 type Load = { phase: 'loading' } | { phase: 'ready'; table: IndexerTable } | { phase: 'failed'; error: string; signedOut: boolean };
 type Removed = { name: string; undo: string; at: number; busy: boolean; error?: string };
@@ -249,9 +248,6 @@ export function IndexersPage() {
           />
           <TitleLookups table={table} onOpen={setLookup} />
           <AddPanel onAdded={() => void reload()} />
-          <Block title="Advanced" className="xl:col-start-2 xl:row-start-2">
-            <ProxyPanel table={table} onSaved={() => void reload()} />
-          </Block>
         </div>
       )}
       <EditDialog ix={editing} onClose={() => setEditing(null)} onSaved={() => void reload(true)} />

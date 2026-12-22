@@ -1,25 +1,24 @@
 /**
  * The Indexers page's calls, mounted at /api/indexers ahead of the older indexer routes, behind the login:
- * - GET  /table[?fresh=1]   the table (`getIndexerTable`), failing first, and the indexer proxy
+ * - GET  /table[?fresh=1]   the table (`getIndexerTable`), failing first
  * - GET  /failing           how many are failing, for the sidebar (the kept checks; no new requests within a minute)
  * - POST /:name/switch {on} switch one on or off, saved at once
  * - POST /:name/backup {on} make one a backup or not, saved at once
  * - POST /:name/remove      remove one; the reply's `undo` token puts it back
  * - POST /restore {undo}    Undo
  * - POST /:name/update {url?, apiKey?}  a new key, or a new address with its key, saved only after a passing test search
- * - POST /proxy {address, through}      the indexer proxy's address (empty: off; a new one with its login) and the indexers that use it
  * Each reply says the result in words: { ok, message }.
  */
 import { Router, type Response } from 'express';
-import { configData, getIndexers, updateSettings } from '../config/index.js';
-import { hasLogin, sameAddress } from '../config/savedSecrets.js';
+import { getIndexers } from '../config/index.js';
+import { sameAddress } from '../config/savedSecrets.js';
 import { fetchIndexerCaps } from '../parsers/newznabClient.js';
 import { runTestSearch, type FetchLike } from '../parsers/indexerTestSearch.js';
 import { userAgent } from '../userAgent.js';
 import { trackQuery } from '../statsTracker.js';
 import { requireWebAddress } from '../webAddress.js';
 import { normalizeNewznabUrl } from './indexers.js';
-import { getIndexerTable, proxyView, removeIndexer, restoreIndexer, saveTestedIndexer, switchIndexer, markBackup, type Reply } from '../indexers/indexerTable.js';
+import { getIndexerTable, removeIndexer, restoreIndexer, saveTestedIndexer, switchIndexer, markBackup, type Reply } from '../indexers/indexerTable.js';
 
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
@@ -29,7 +28,7 @@ function send(res: Response, r: Reply & { undo?: string }) {
   return res.status(status).json(body);
 }
 
-export function createIndexerTableRoutes(deps: { proxyFetch: FetchLike }): Router {
+export function createIndexerTableRoutes(deps: { fetchFromIndexer: FetchLike }): Router {
   const router = Router();
 
   router.get('/table', async (req, res) => {
@@ -42,37 +41,6 @@ export function createIndexerTableRoutes(deps: { proxyFetch: FetchLike }): Route
 
   router.post('/restore', (req, res) => {
     send(res, restoreIndexer(text(req.body?.undo)));
-  });
-
-  router.post('/proxy', (req, res) => {
-    if (proxyView().fromEnv) return res.status(409).json({ ok: false, message: 'The proxy is set on this machine (PROXY_URL), so it can’t be changed here.' });
-    let address = text(req.body?.address);
-    const through: unknown = req.body?.through;
-    if (address) {
-      try {
-        requireWebAddress(address);
-      } catch {
-        return res.status(400).json({ ok: false, message: 'Enter the proxy as a full web address, like http://10.0.0.2:8888.' });
-      }
-    }
-    // The page is shown the address without its login: sent back so, it is the saved one, login and all.
-    const saved = configData.proxyUrl ?? '';
-    if (address && saved && sameAddress(address, saved)) address = saved;
-    else if (address && proxyView().hasLogin && !hasLogin(address)) {
-      return res.status(400).json({ ok: false, message: 'Type the new proxy address with its own username and password, like http://name:password@10.0.0.2:8888. If it has none, turn the proxy off first.' });
-    }
-    const names = getIndexers().map((i) => i.name);
-    const use = new Set(Array.isArray(through) ? through.filter((n): n is string => typeof n === 'string') : names);
-    updateSettings({
-      proxyMode: address ? 'http' : 'disabled',
-      proxyUrl: address,
-      proxyIndexers: Object.fromEntries(names.map((n) => [n, use.has(n)])),
-    });
-    const count = address ? names.filter((n) => use.has(n)).length : 0;
-    res.json({
-      ok: true,
-      message: !address ? 'Saved. The proxy is off.' : `Saved. Searches to ${count === 1 ? '1 indexer go' : `${count} indexers go`} through the proxy.`,
-    });
   });
 
   router.post('/:name/switch', (req, res) => {
@@ -108,9 +76,9 @@ export function createIndexerTableRoutes(deps: { proxyFetch: FetchLike }): Route
       return res.status(400).json({ ok: false, message: url === ix.url ? 'Paste the new API key from the indexer.' : 'Paste the API key too: a new address needs its key again.' });
     }
     const started = Date.now();
-    const tested = await runTestSearch(deps.proxyFetch, url, apiKey, ix.name, userAgent());
+    const tested = await runTestSearch(deps.fetchFromIndexer, url, apiKey, userAgent());
     if (!tested.ok) return res.status(422).json({ ok: false, message: tested.message });
-    const caps = url !== ix.url || !ix.caps ? await fetchIndexerCaps(url, apiKey, ix.name).catch(() => undefined) : undefined;
+    const caps = url !== ix.url || !ix.caps ? await fetchIndexerCaps(url, apiKey).catch(() => undefined) : undefined;
     const saved = saveTestedIndexer(ix.name, { url, apiKey, caps });
     if (!saved.ok) return send(res, saved);
     // The passing test search is the indexer's last search, so the row and Status answer now, not after the next search.

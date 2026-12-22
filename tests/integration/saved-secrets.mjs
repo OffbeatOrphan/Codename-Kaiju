@@ -104,13 +104,9 @@ try {
     'POST /api/indexers/:name/backup': [[200, { on: true }, at('Added') + '/backup']],
     'POST /api/indexers/:name/remove': [[200, {}, at('Login in its address') + '/remove', (j) => { undo = j.undo; }]],
     'POST /api/indexers/restore': [[200, () => ({ undo })], [410, { undo: 'nothing' }]],
-    'POST /api/indexers/proxy': [[200, { address: 'http://10.0.0.2:8888', through: ['Answering'] }], [400, { address: 'not an address' }]],
     'PUT /api/settings': [[200, { play: { whenToResolve: 'on-tile-selection' } }], [400, { play: { whenToResolve: 'never' } }]],
-    'POST /api/settings': [[200, { play: { whenToResolve: 'on-results' } }]],
     'PUT /api/distributor-settings': [[200, {}]],
     'DELETE /api/distributor-settings': [[200]],
-    'POST /api/distributor-settings/reset': [[200, {}]],
-    'POST /api/play/test': [[200, {}], [500, { altmountUrl: 'http://127.0.0.1:9', altmountApiKey: 'typed-now' }]],
     'POST /api/usenet/provider': [[200, provider], [422, { ...provider, password: 'typed-now' }], [400, {}]],
     'POST /api/setup/try': [[200, {}]],
     'POST /api/setup/finish': [[200, {}]],
@@ -154,6 +150,10 @@ try {
       assert.ok(routes.some((r) => nameOf(r) === known), `${known} is in the server's list: ${routes.map(nameOf).join(', ')}`);
     }
     assert.deepEqual(routes.filter((r) => r.method !== 'GET' && !CHANGES[nameOf(r)]).map(nameOf), [], 'a new route: say in CHANGES what it is asked');
+    // No page called these: the old POST save (a page saves with PUT), the Distributor reset's alias (DELETE) and the AltMount test.
+    for (const gone of ['POST /api/settings', 'POST /api/distributor-settings/reset', 'POST /api/play/test']) {
+      assert.ok(!routes.some((r) => nameOf(r) === gone), `${gone} is gone`);
+    }
   });
 
   await check('no route that reads answers with a saved key or password', readAll);
@@ -183,7 +183,7 @@ try {
     const { json: table } = await ask('GET', '/api/indexers/table');
     assert.equal(table.indexers.find((i) => i.name === 'Login in its address').url, refusing.url, 'the address without its login');
     assert.equal(table.indexers.find((i) => i.name === 'Key in its address').url, good.url, 'the address without its key');
-    assert.deepEqual([table.proxy.address, table.proxy.hasLogin], ['http://10.0.0.2:8888', true]);
+    assert.equal(table.proxy, undefined, 'the indexer proxy is gone');
     assert.equal((await ask('GET', '/api/usenet/provider')).json.provider.hasPassword, true);
     assert.deepEqual((await ask('GET', '/api/lookups')).json, { tmdb: { saved: true }, tvdb: { saved: true, hasPin: true } });
   });
@@ -213,28 +213,6 @@ try {
     assert.equal(onDisk().indexers.find((i) => i.name === 'Key in its address').url, `${good.url}?key=${SECRET.inQuery}`);
   });
 
-  await check('testing AltMount at another address needs its key: without it nothing is sent there', async () => {
-    const path = '/api/play/test', saved = onDisk().altmountUrl;
-    for (const altmountUrl of [elsewhere.url, [elsewhere.url], saved.replace('127.0.0.1', 'localhost')]) {
-      for (const altmountApiKey of [undefined, null]) await refused(path, { altmountUrl, altmountApiKey }, /Enter its API key too/);
-    }
-    assert.equal(elsewhere.asked.filter((k) => k !== SECRET.answering).length, 0);
-    for (const altmountUrl of [saved, saved + '/', undefined]) assert.equal((await post(path, { altmountUrl })).status, 200, 'the saved address keeps its key');
-  });
-
-  await check('a proxy\'s new address asks for its login again; a save of the shown address keeps it', async () => {
-    const path = '/api/indexers/proxy';
-    await refused(path, { address: 'http://10.0.0.3:8888' }, /username and password/);
-    await refused(path, { address: 'http://10.0.0.2:8889' }, /username and password/);
-    assert.equal((await post(path, { address: 'http://10.0.0.2:8888/', through: ['Refusing'] })).status, 200);
-    assert.deepEqual([onDisk().proxyUrl, onDisk().proxyIndexers.Refusing, onDisk().proxyIndexers.Answering], [PROXY, true, false]);
-    assert.equal((await post(path, { address: `http://other:${SECRET.proxy}@10.0.0.3:8888` })).status, 200, 'a new login is saved');
-    assert.equal((await post(path, { address: '' })).status, 200);
-    assert.equal((await post(path, { address: 'http://10.0.0.3:8888' })).status, 200, 'turned off first, one with no login is saved');
-    assert.equal(onDisk().proxyUrl, 'http://10.0.0.3:8888');
-    assert.equal((await post(path, { address: PROXY })).status, 200);
-  });
-
   await check('the provider\'s new server or port asks for its password again: without it nothing is sent there', async () => {
     const before = usenet.logins.length;
     await refused('/api/usenet/provider', { ...provider, host: 'localhost' }, /Enter the password/);
@@ -248,7 +226,8 @@ try {
     const c = onDisk();
     const saved = Object.fromEntries(c.indexers.map((i) => [i.name, [i.url, i.apiKey]]));
     assert.deepEqual(saved, { ...Object.fromEntries(indexers.map((i) => [i.name, [i.url, i.apiKey]])), Seeded: [added.url, SECRET.added], Added: [added.url, SECRET.added] });
-    assert.equal(c.proxyUrl, PROXY);
+    assert.deepEqual([c.proxyMode, c.proxyUrl], [undefined, undefined], 'the indexer proxy, removed: its saved address went at startup');
+    assert.ok(!JSON.stringify(c).includes(SECRET.proxy), 'its password with it');
     assert.deepEqual(c.searchConfig, { tmdbApiKey: TMDB_KEY, tvdbApiKey: TVDB_SUBSCRIBER.key, tvdbPin: TVDB_SUBSCRIBER.pin });
     assert.equal(world.savedProviders()[0].password, USENET_LOGIN.password);
     assert.deepEqual([c.altmountApiKey, c.altmountBuiltIn.password, c.distributor.altmountLogin.password], [SECRET.altmount, SECRET.builtIn, SECRET.distributor]);

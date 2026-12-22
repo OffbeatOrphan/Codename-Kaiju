@@ -274,6 +274,6 @@ export function logStrictAlone(log: (fields: Record<string, unknown>) => void, m
 }
 
 /** A Release's Sources as the play side knows them (play/types.ts ReleaseSource); undefined without `sources`. */
-export function releaseSourcesOf(r: { sources?: { link: string; title: string; indexerName?: string; size?: number; searchExitIp?: string }[] }): ReleaseSource[] | undefined {
-  return r.sources?.map(s => ({ nzbUrl: s.link, title: s.title, indexerName: s.indexerName ?? '', size: s.size, searchExitIp: s.searchExitIp }));
+export function releaseSourcesOf(r: { sources?: { link: string; title: string; indexerName?: string; size?: number }[] }): ReleaseSource[] | undefined {
+  return r.sources?.map(s => ({ nzbUrl: s.link, title: s.title, indexerName: s.indexerName ?? '', size: s.size }));
 }

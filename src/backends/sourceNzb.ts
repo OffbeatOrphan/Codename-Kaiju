@@ -2,15 +2,14 @@
  * Shared grab-then-hand-to-Backend step.
  *
  * Every Backend's prepare gets the chosen Source's NZB here, never by calling
- * grabNzb itself. The step grabs (cache, proxy exit-IP check, validation,
+ * grabNzb itself. The step grabs (cache, validation,
  * grab tracking), then Unscrambles a Scrambled RAR set. Unscramble runs
  * after the grab, so the NZB cache shared with health checks keeps the original. Every Backend gets the same NZB.
  */
 
-import { config } from '../config/index.js';
 import { grabNzb } from './nzbGrab.js';
 import { unscrambleNzb, UNSCRAMBLE_TIME_LIMIT_MS, type UnscrambleResult } from '../archive/unscramble.js';
-import { DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../health/nntpConnection.js';
+import { healthCheckConnectionCap } from '../health/nntpConnection.js';
 import { devSwitchOn, logStep, timeStep } from '../utils/stepTiming.js';
 import { sourceFailure, GoesLastError, type BackendSource } from './types.js';
 import { isWantedVideo } from '../health/fileClassifier.js';
@@ -47,7 +46,7 @@ export async function grabSourceNzb(
   // its time doesn't come out of the Backend's wait.
   const nzb = await timeStep(
     { step: 'nzb_fetch', source: source.indexerName, title: source.title },
-    () => grabNzb(source.nzbUrl, source.title, undefined, logPrefix, source.indexerName, source.searchExitIp, stop),
+    () => grabNzb(source.nzbUrl, source.title, undefined, logPrefix, source.indexerName, stop),
   );
   // Work after the grab (Unscramble) comes out of the budget.
   const afterGrab = Date.now();
@@ -97,8 +96,7 @@ async function unscramble(nzb: string, budgetMs: number, logPrefix: string, sour
   const t0 = Date.now();
   const step = { step: 'unscramble', source: source.indexerName, title: source.title, ...(retry ? { retry: true } : {}) } as const;
   try {
-    const hc = config.healthChecks;
-    const connections = hc?.maxTotalConnections ?? DEFAULT_HEALTH_CHECK_CONNECTION_CAP;
+    const connections = healthCheckConnectionCap();
     const providers = enabledHealthCheckProviders();
     const r = await unscrambleNzb(nzb, providers, UNSCRAMBLE_TIME_LIMIT_MS, { connections, budgetMs: budgetMs > 0 ? budgetMs : undefined, stop });
     // With the dev switch on, the line names the read that failed: the part, the provider and its answer.

@@ -4,7 +4,7 @@
 // key but one, as an indexer does after its key was reset. Headless Chromium, signed in, finds the failing indexer
 // first with its reason and fixes its key; switches an indexer off (Saved); makes one a backup, which survives a
 // restart; removes one and undoes it; adds one from
-// the rail's preset list as setup does; reads the title lookups; and sets the indexer proxy under Advanced.
+// the rail's preset list as setup does; reads the title lookups; and finds no indexer proxy (it was removed).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -306,66 +306,24 @@ try {
     await lookups.getByRole('listitem').filter({ hasText: 'TVDB' }).getByText('Key works').waitFor();
   });
 
-  await check('Advanced is closed by default; the indexer proxy saves its address and the indexers that use it', async () => {
-    const trigger = page.getByRole('button', { name: /Indexer proxy/ });
-    assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+  await check('the indexer proxy is gone: no Advanced block, no proxy setting, no "through the proxy"', async () => {
+    assert.equal(await page.getByRole('button', { name: /Indexer proxy/ }).count(), 0);
     assert.equal(await page.getByLabel('Proxy address').count(), 0);
-    await trigger.click();
-    await page.getByLabel('Proxy address').fill('socks5://10.0.0.2:1080');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.getByText('Enter the proxy as a full web address, like http://10.0.0.2:8888.').waitFor();
-    await page.getByLabel('Proxy address').fill('http://127.0.0.1:9');
-    for (const n of ['Limits indexer', 'NZBGeek']) await page.getByRole('checkbox', { name: n }).uncheck();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.getByText('Saved. Searches to 1 indexer go through the proxy.').waitFor();
-    await row('Refusing indexer').getByText('through the proxy', { exact: false }).waitFor();
-    assert.equal(await row('Limits indexer').getByText('through the proxy', { exact: false }).count(), 0);
-    await trigger.click();
-    await trigger.getByText('On for Refusing indexer').waitFor();
-    await trigger.click();
-    await page.getByLabel('Proxy address').fill('');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.getByText('Saved. The proxy is off.').waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Advanced' }).count(), 0);
+    assert.equal(await page.getByText('through the proxy', { exact: false }).count(), 0);
   });
 
-  await check('a proxy with a login: the page says it is saved, never shows it, and a save of another choice keeps it', async () => {
-    const PROXY = 'http://name:synthetic-proxy-password@127.0.0.1:9';
-    const address = page.getByLabel('Proxy address');
-    const save = page.getByRole('button', { name: 'Save', exact: true });
-    await address.fill(PROXY);
-    await save.click();
-    await page.getByText(/^Saved\. Searches to \d indexers? go through the proxy\.$/).waitFor();
-    await page.reload();
-    await row('Limits indexer').waitFor();
-    await page.getByRole('button', { name: /Indexer proxy/ }).click();
-    await page.getByText('Its username and password are saved.', { exact: false }).waitFor();
-    assert.equal(await address.inputValue(), 'http://127.0.0.1:9');
-    assert.ok(!(await page.content()).includes('synthetic-proxy-password'));
-    const box = page.getByRole('checkbox', { name: 'Limits indexer' });
-    const was = await box.isChecked();
-    await box.setChecked(!was);
-    await save.click();
-    await page.getByText(/^Saved\. Searches to \d indexers? go through the proxy\.$/).waitFor();
-    assert.deepEqual([savedConfig().proxyUrl, savedConfig().proxyIndexers['Limits indexer']], [PROXY, !was]);
-    await address.fill('http://127.0.0.2:9');
-    await save.click();
-    await page.getByText('Type the new proxy address with its own username and password', { exact: false }).waitFor();
-    assert.equal(savedConfig().proxyUrl, PROXY);
-    await address.fill('');
-    await save.click();
-    await page.getByText('Saved. The proxy is off.').waitFor();
-  });
-
-  await check('the search box finds an indexer and the indexer proxy, and lands on each', async () => {
+  await check('the search box finds an indexer and lands on it; it finds no indexer proxy', async () => {
     const box = page.getByRole('combobox', { name: /Search/ });
     await box.click();
     await box.fill('limits');
     await page.getByRole('option', { name: /Limits indexer/ }).click();
     await page.waitForFunction(() => document.activeElement?.textContent === 'Limits indexer');
     await box.click();
-    await box.fill('proxy');
-    await page.getByRole('option', { name: /Indexer proxy/ }).click();
-    await page.waitForFunction(() => document.activeElement?.getAttribute('data-search-target') === 'indexer-proxy');
+    await box.fill('indexer proxy');
+    await page.getByText('Nothing matches', { exact: false }).waitFor();
+    assert.equal(await page.getByRole('option', { name: /Indexer proxy/ }).count(), 0);
+    await page.keyboard.press('Escape');
   });
 
   await check('Undo of an unknown removal, and a switch of an unknown indexer, say why in words', async () => {

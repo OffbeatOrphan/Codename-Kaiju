@@ -61,7 +61,9 @@ async function withServer(
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
-    return { status: res.status, text, json: JSON.parse(text) };
+    let json: any;
+    try { json = JSON.parse(text); } catch { json = undefined; }
+    return { status: res.status, text, json };
   };
 
   try {
@@ -359,6 +361,17 @@ function readGoSettings(): {
 
   return { fields, defaults, ranges };
 }
+
+// The reset is DELETE: the POST alias no page called is gone, and asking it changes nothing.
+test('POST /reset is not a route: the overrides stay', async () => {
+  await withServer({ inUse: false }, async ({ call, configureCalls }) => {
+    configData.distributor = { settings: { piece_inflight: 12 } };
+    const r = await call('POST', '/reset', {});
+    assert.equal(r.status, 404);
+    assert.deepEqual(configData.distributor?.settings, { piece_inflight: 12 });
+    assert.equal(configureCalls(), 0);
+  });
+});
 
 test('settings.go fields, defaults, and ranges match src/config/distributorSettings.ts', () => {
   const { fields, defaults, ranges } = readGoSettings();

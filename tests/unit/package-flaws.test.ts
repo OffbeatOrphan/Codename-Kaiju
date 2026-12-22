@@ -100,25 +100,3 @@ for (const lock of ['package-lock.json', 'ui/package-lock.json']) {
     assert.deepEqual(wrong, []);
   });
 }
-
-// What scripts/unreachable-flaws.json says of tmp. When this fails, its reason no longer holds: update the package instead.
-test("tmp is used only by the add-on SDK's command-line starter, which the app never loads", () => {
-  const packages: Record<string, Record<string, Record<string, string> | undefined>> = JSON.parse(readFileSync(join(REPO, 'package-lock.json'), 'utf8')).packages;
-  const usersOf = (name: string) => Object.entries(packages)
-    .filter(([, p]) => ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(kind => p[kind]?.[name]))
-    .map(([path]) => path);
-  assert.deepEqual(usersOf('tmp'), ['node_modules/external-editor']);
-  assert.deepEqual(usersOf('external-editor'), ['node_modules/inquirer']);
-  assert.deepEqual(usersOf('inquirer'), ['node_modules/stremio-addon-sdk']);
-  // The SDK as src/server.ts and src/addon/index.ts load it, with a router made, in a process of its own.
-  const r = spawnSync(process.execPath, ['--input-type=commonjs', '-e', `
-    const { addonBuilder, getRouter } = require('stremio-addon-sdk');
-    const addon = addonBuilder({ id: 'a.b', version: '1.0.0', name: 'a', description: 'a', resources: ['stream'], types: ['movie'], catalogs: [] });
-    addon.defineStreamHandler(async () => ({ streams: [] }));
-    getRouter(addon.getInterface());
-    for (const file of Object.keys(require.cache)) console.log(file);`], { cwd: REPO, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  const loaded = r.stdout.split('\n');
-  assert.ok(loaded.some(file => file.includes('/stremio-addon-sdk/src/getRouter.js')), r.stdout);
-  assert.deepEqual(loaded.filter(file => /\/node_modules\/(tmp|external-editor|inquirer)\//.test(file)), []);
-});

@@ -90,7 +90,7 @@ async function fakeAltmount(media: Buffer, answer: (n: number) => Answer = () =>
 async function codenameKaiju() {
   const app = express();
   app.use('/play', createPlayStreamRoutes({
-    config: configData as any, handleStream: async () => {}, isStreamCached: () => false,
+    config: configData as any, handleStream: async () => {},
     videoProxy: { upstreamQuietMs: QUIET_MS, bufferBytes: 128 * 1024 },
   }));
   const server = http.createServer(app);

@@ -5,12 +5,7 @@
  * bare archive parts (.rar, .r01–.r99, .001–.999), NZB containers, and
  * parity files (.par2). These are never valid releases — they're stray
  * file entries that predate proper title-level indexing.
- *
- * Shared by the backend filter pass and the Index Manager transparency
- * card so the two can never drift out of sync.
  */
-
-export const JUNK_LABELS = ['par2', 'nzb', 'rar', 'r01–r99', '001–999'] as const;
 
 export const JUNK_EMOJI = '🧹';
 

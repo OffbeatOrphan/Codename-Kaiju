@@ -1,10 +1,7 @@
 /**
- * Backend and play routes;
- * the Backend is AltMount.
+ * Play routes; the Backend is AltMount.
  *
- * POST   /api/play/test   — Test the AltMount connection (saved or unsaved settings)
- *
- * Also mounts the key-protected stream and video proxy:
+ * The key-protected stream and video proxy:
  *   GET /:manifestKey/play/stream — stream handler (mounted separately in server.ts)
  *   GET /:manifestKey/play/v      — video proxy (adds the Backend's auth server-side for ExoPlayer compat)
  */
@@ -16,7 +13,6 @@ import path from 'path';
 import { PassThrough } from 'stream';
 import type { Config } from '../types.js';
 import { encodeWebdavPath, WebDav404Error } from '../play/utils.js';
-import { sameAddress } from '../config/savedSecrets.js';
 import { getActiveBackend } from '../backends/index.js';
 import { evictReadyByVideoPath, markVideoPathBroken } from '../play/streamCache.js';
 import { incrementRedirectCounterOnUrl } from '../play/redirectHelpers.js';
@@ -27,32 +23,13 @@ import { videoSending } from '../play/playingFile.js';
 import { logStep } from '../utils/stepTiming.js';
 import { named } from '../utils/appLog.js';
 import { cleanFilePath } from '../utils/cleanFilePath.js';
+import { PLAY_PATHS } from '../addon/playerPaths.js';
 
 interface PlayDeps {
   config: Config;
   handleStream: (req: any, res: any) => Promise<void>;
-  isStreamCached: (nzbUrl: string, title: string) => boolean;
   /** The video proxy's sizes and times, for tests only: a test plays a long film in seconds with them scaled down. */
   videoProxy?: { upstreamQuietMs?: number; bufferBytes?: number };
-}
-
-export function createPlayApiRoutes(deps: PlayDeps): Router {
-  const router = Router();
-
-  // Backend test connection endpoint (dashboard status + settings "test connection").
-  // Fields missing from the body come from the saved settings; the saved key goes only to the saved address.
-  router.post('/test', async (req, res) => {
-    const { altmountUrl, altmountApiKey } = req.body ?? {};
-    if (altmountUrl && altmountApiKey == null && !sameAddress(String(altmountUrl), deps.config.altmountUrl ?? '')) {
-      return res.status(400).json({ message: 'Enter its API key too: the saved key is only for the saved AltMount address.' });
-    }
-    const status = await getActiveBackend().status(req.body ?? {});
-    const reply: { message: string; testPath?: string } = { message: status.message };
-    if (status.testPath !== undefined) reply.testPath = status.testPath;
-    res.status(status.httpStatus).json(reply);
-  });
-
-  return router;
 }
 
 /**
@@ -72,7 +49,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
 
   // Stream endpoint (key-protected)
   // :filename? is cosmetic — external video players display the URL path as the stream name
-  router.get('/stream/:filename?', async (req, res) => {
+  router.get(PLAY_PATHS.stream, async (req, res) => {
     // One-liner for finding an external player's regressions. Throttled so Range
     // probes from an active player don't flood the log.
     const kind = req.params.filename === 'play-entry' ? 'play_entry'
@@ -648,7 +625,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
     }
   }
 
-  router.get('/v', async (req, res) => {
+  router.get(PLAY_PATHS.video, async (req, res) => {
     const asked = req.query.path;
     if (!asked || typeof asked !== 'string') {
       res.status(400).send('Missing path parameter');

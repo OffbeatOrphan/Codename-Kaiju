@@ -399,16 +399,6 @@ export function clearTimeoutEntries(): void {
   for (const [key, entry] of deadMarks) if (isTimeoutMark(entry)) deadMarks.delete(key);
 }
 
-function clearDeadWhere(pick: (e: DeadNzbEntry) => boolean, what: string): number {
-  let count = 0;
-  for (const [key, entry] of deadMarks) if (pick(entry)) { deadMarks.delete(key); count++; }
-  if (count) {
-    console.log(`\u{1F9F9} Cleared ${count} ${what}`);
-    saveCacheToDisk();
-  }
-  return count;
-}
-
 export function clearReadyCache(): number {
   const count = readyCache.size;
   readyCache.clear();
@@ -418,15 +408,15 @@ export function clearReadyCache(): number {
   }
   return count;
 }
-export const forgetDeadSources = (): number => clearDeadWhere(() => true, 'dead marks');
-/** Marks of an episode only available in a combined multi-episode file. */
-export const clearMultiEpisodeDeadEntries = (): number => clearDeadWhere(e => e.error.message === MULTI_EPISODE_BLOCKED_ERROR, 'multi-episode dead marks');
 
-/** Forget one entry by the key the settings page shows. */
-export function forgetEntry(key: string): boolean {
-  const deleted = readyCache.delete(key) || deadMarks.delete(key);
-  if (deleted) saveCacheToDisk();
-  return deleted;
+export function forgetDeadSources(): number {
+  const count = deadMarks.size;
+  deadMarks.clear();
+  if (count) {
+    console.log(`\u{1F9F9} Cleared ${count} dead marks`);
+    saveCacheToDisk();
+  }
+  return count;
 }
 
 /** The entries, for the settings page. */

@@ -2,7 +2,9 @@ name: Package flaws
 # Known flaws in the packages the app ships with and is built with, and in the Go program and its standard library.
 # On every pull request, and once a day, as a flaw can be found in a package that did not change.
 # Fails on a new high or critical one (scripts/package-flaws.mjs; reasons in scripts/unreachable-flaws.json). Go's list
-# gives no severity: any flaw in code the Go program can call fails.
+# gives no severity: any flaw in code the Go program can call fails. Once a day (never on a pull request) it also scans the
+# published image people install, the one the newest published Release's Version file names, with Grype: a high or
+# critical flaw an update can cure fails, which a new Version with the newer base image or package cures.
 on:
   pull_request:
     branches: [main]
@@ -22,18 +24,18 @@ jobs:
     name: Package flaws
     if: github.repository_owner == 'OffbeatOrphan'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20  # the daily image scan builds Grype and loads its list of flaws
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - name: The app's and the settings app's packages
         run: node scripts/package-flaws.mjs
       # The newest Go of go.mod's version, as the image's build takes
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         if: always()
         with:
           go-version-file: distributor/go.mod
@@ -43,3 +45,14 @@ jobs:
         if: always()
         working-directory: distributor
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: The published image (once a day, never on a pull request)
+        if: always() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="$(gh release download --repo OffbeatOrphan/Codename-Kaiju --pattern codename-kaiju-version.json --output - | jq -r .codename_kaiju)"
+          echo "$image"
+          # the whole value, not a line of it: only Codename: Kaiju's image, by its fingerprint
+          [[ "$image" =~ ^ghcr\.io/offbeatorphan/codename-kaiju@sha256:[0-9a-f]{64}$ ]]
+          go run github.com/anchore/grype/cmd/grype@v0.124.0 "registry:$image" --fail-on high --only-fixed

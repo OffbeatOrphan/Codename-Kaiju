@@ -185,19 +185,24 @@ const scenarios = [
     },
   },
   {
-    // The backup fails (an error answer) or times out (no answer within its own timeout, 2 s here): the hunt
+    // The backup fails (an error answer) or times out (no answer within the search timeout, 2 s here): the hunt
     // goes on to the maybe, which plays.
     name: 'the backup fails, or times out: the maybe plays',
     run: async w => {
       for (const how of ['fails', 'timesout']) {
         const { id, first: [, , maybe] } = offerFilm(w, how, failingFirst(how), [{ tag: `${how}-backup` }]);
-        await withIndexers(w, [{ entry: parity(w) }, { entry: { ...w.second.entry, timeoutEnabled: true, timeout: 2 }, backup: true }], async () => {
-          if (how === 'fails') w.second.refuseSearches({ status: 500 }); else w.second.slow(Infinity);
+        const savedTimeout = process.env.SEARCH_TIMEOUT;
+        await withIndexers(w, [{ entry: parity(w) }, { entry: w.second.entry, backup: true }], async () => {
+          if (how === 'fails') w.second.refuseSearches({ status: 500 });
+          else { process.env.SEARCH_TIMEOUT = '2'; w.second.slow(Infinity); }
           try {
             const seen = await listAndPress(w, id, maybe);
             assert.deepEqual(backupSaid(seen.steps), askedLate, `${how}: the backup was asked`);
             assert.equal(askedFor(w, id), 1, `${how}: once`);
-          } finally { w.second.refuseSearches(undefined); w.second.slow(0); }
+          } finally {
+            if (savedTimeout === undefined) delete process.env.SEARCH_TIMEOUT; else process.env.SEARCH_TIMEOUT = savedTimeout;
+            w.second.refuseSearches(undefined); w.second.slow(0);
+          }
         });
       }
     },

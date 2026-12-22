@@ -81,7 +81,7 @@ type Title = ReturnType<typeof movies>;
 
 /** The Play entry's hunt, as a press waits on it. */
 async function hunt({ play, candidates }: Title) {
-  const settings = { ...config.play!, healthCheckIndexers: undefined } as unknown as Parameters<typeof playEntryFromCandidates>[2];
+  const settings = config.play as unknown as Parameters<typeof playEntryFromCandidates>[2];
   const ended = playEntryFromCandidates(play, candidates, settings);
   const video = await getSessionPromise(play.sessionKey)!;
   return { video, ended };

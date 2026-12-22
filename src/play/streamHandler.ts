@@ -30,7 +30,6 @@ import { linkedSource, linkRefsOf } from './streamLinks.js';
 import { encodeTileEnvelope, parseTilePayload } from './redirectHelpers.js';
 import { serveVideo } from './delivery.js';
 import { keepAlive } from './keepAlive.js';
-import { ProxyCircuitAbortError } from '../proxy.js';
 import { resolveBaseUrl } from '../utils/urlHelpers.js';
 import { tuningInt } from '../config/tuning.js';
 import { lookUpOdd, TITLE_LOOKUP_CAP_MS } from '../lookups/nameLookup.js';
@@ -265,12 +264,12 @@ async function grabForWalk(release: PlaySource, walk: WalkLimits | undefined, pl
  * 4. Probe the first byte
  */
 export async function prepareStream(playSource: PlaySource, play?: PlayContext, logPrefix = '', walk?: WalkLimits): Promise<StreamData> {
-  const { nzbUrl, title, isSeasonPack, indexerName, searchExitIp } = playSource;
+  const { nzbUrl, title, isSeasonPack, indexerName } = playSource;
   const contentType = play?.type || undefined;
   // The Backend is sent the file pattern, which for a daily show also finds the file named by its aired date.
   const episodePattern = episodeOf(play).filePattern;
   const backend = getActiveBackend();
-  const source: BackendSource = { nzbUrl, title, contentType, episodePattern, episodesInSeason: play?.episodesInSeason, isSeasonPack, indexerName, searchExitIp };
+  const source: BackendSource = { nzbUrl, title, contentType, episodePattern, episodesInSeason: play?.episodesInSeason, isSeasonPack, indexerName };
   const budgetStart = Date.now();
 
   console.log(`\n${logPrefix}\u{1F3AC} Preparing stream (${backend.label}): ${named(title)}${episodePattern ? ` (selecting ${episodePattern})` : ''} [${contentType || 'unknown'}] \u23F1\uFE0F no limit`);
@@ -312,7 +311,7 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
   let gate: GateCopy | undefined;
   for (;;) {
     const grabbed = await grabForWalk(playSource, walk, play, logPrefix);
-    fetched = { ...source, nzbUrl: grabbed.nzbUrl, indexerName: grabbed.indexerName, searchExitIp: grabbed.searchExitIp ?? searchExitIp };
+    fetched = { ...source, nzbUrl: grabbed.nzbUrl, indexerName: grabbed.indexerName };
     // Play-time check: a Source is checked before the Backend gets it, never handed over unchecked.
     // It is the only health check, so it runs whatever the Regeneration setting.
     try {
@@ -522,11 +521,6 @@ export async function handleStream(
   let tPackUserPick = false;
   let tPackRc: number | undefined;
   let tPackCi: number | undefined;
-  // Search-time exit IP sourced from the FBG candidate (if the group holds the Source)
-  // or the Source the link names. Hydrates the sentinel candidate built below so
-  // verifyProxyCircuit has a baseline when the FBG is missing (the Play entry off, no
-  // `fbg` in URL, or group TTL expired).
-  let tPackSearchExitIp: string | undefined;
   // The clicked Release's Sources on every indexer, from its Regeneration group.
   let clickedSources: ReleaseSource[] | undefined;
   const isPlayEntryPath = req.params.filename === 'play-entry';
@@ -560,7 +554,6 @@ export async function handleStream(
     indexerName = cand?.indexerName ?? linked.indexerName;
     play = group?.context ?? playContextOfTile(payload);
     contentType = group?.context.type ?? payload.ty;
-    tPackSearchExitIp = cand?.searchExitIp ?? linked.searchExitIp;
     clickedSources = cand?.sources;
     tPackSp = payload.seasonpack === 1 ? '1' : undefined;
     tPackUserPick = true;
@@ -589,7 +582,7 @@ export async function handleStream(
   // has expired).
   const candidates: RegenerationCandidate[] = [];
   if (nzbUrl && title) {
-    candidates.push({ nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, searchExitIp: tPackSearchExitIp, sources: clickedSources });
+    candidates.push({ nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, sources: clickedSources });
   }
 
   const regenerationOn = isPlayEntryActive();
@@ -606,7 +599,7 @@ export async function handleStream(
   // turn. Clicked NZB not found in group: the sentinel (skipped for Play entry requests) + all group candidates, so the
   // chain still has something to walk.
   const orderOf = (group: RegenerationGroup) => walkOnOrder(group, { nzbUrl, title },
-    nzbUrl && title ? { nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, searchExitIp: tPackSearchExitIp, sources: clickedSources } : undefined);
+    nzbUrl && title ? { nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, sources: clickedSources } : undefined);
   if (regenerationGroupId && regenerationOn) {
     const group = getRegenerationGroup(regenerationGroupId);
     if (group) {
@@ -868,7 +861,6 @@ export async function handleStream(
 
   // The first Source the first-Source switch left preparing, to go back to if every later one fails.
   let warming: number | undefined;
-  let circuitAborted = false;
 
   // A failed list entry walks on as a Walk: its limits go on across the play's self-redirects
   // and end with it any other way (served, the failure video, the lobby, the player gone).
@@ -1020,15 +1012,6 @@ export async function handleStream(
         console.log(`⏭️ Passed by [${i + 1}/${maxCandidates}] (${error.message}): ${named(candidate.title)}`);
         continue;
       }
-      // Proxy circuit aborted (VPN IP changed / baseline unavailable / etc.) -
-      // every remaining candidate in the local array carries the same stale
-      // searchExitIp hash and would abort identically. Break the walk; the
-      // natural fall-through serves the failure video.
-      if (error instanceof ProxyCircuitAbortError) {
-        console.error(`🔒 🚫 Proxy circuit aborted mid-stream, stopping candidate walk. ${error.message}`);
-        circuitAborted = true;
-        break;
-      }
       if (isClientDisconnect(error)) {
         shouldLogStreamRequest(candidate.title, 'disconnect');
         return;
@@ -1049,7 +1032,7 @@ export async function handleStream(
   // In walk-on mode, every Source after the first-Source switch failed while the clicked Source is still preparing
   // (or became ready meanwhile): go back to it instead of the failure video. Wait for it in this request's time,
   // else a self-redirect resumes at it.
-  if (!circuitAborted && !res.headersSent && !req.socket.destroyed && await goBack('Every later Source failed') === 'stopped') return;
+  if (!res.headersSent && !req.socket.destroyed && await goBack('Every later Source failed') === 'stopped') return;
 
   // All candidates exhausted -- serve the 3-hour failure video. The long duration
   // ensures Stremio never considers the episode "completed", so it won't mark it

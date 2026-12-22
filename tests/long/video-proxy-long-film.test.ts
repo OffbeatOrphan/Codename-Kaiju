@@ -102,7 +102,7 @@ async function fakeAltmount() {
 /** Codename: Kaiju's play routes, mounted as server.ts mounts them, with the proxy's own numbers. */
 async function codenameKaiju() {
   const app = express();
-  app.use('/play', createPlayStreamRoutes({ config: configData as any, handleStream: async () => {}, isStreamCached: () => false }));
+  app.use('/play', createPlayStreamRoutes({ config: configData as any, handleStream: async () => {} }));
   const server = http.createServer(app);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => { server.closeAllConnections(); server.close(); } };

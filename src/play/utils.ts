@@ -69,11 +69,6 @@ export function getDeliveryLog(): Map<string, { at: number }> {
   return lastDeliveryLog;
 }
 
-/** Clear all delivery log entries (called from clearStreamCache) */
-export function clearDeliveryLog(): void {
-  lastDeliveryLog.clear();
-}
-
 /** Error message stored when an episode is only found in a combined multi-episode file */
 export const MULTI_EPISODE_BLOCKED_ERROR = 'Episode only found in combined multi-episode file';
 

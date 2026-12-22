@@ -117,9 +117,9 @@ try {
     assert.equal(saved().altmountBuiltIn.password, user.password, 'Codename: Kaiju keeps the password it made');
     assert.deepEqual(fake.state.providers, [], 'no provider yet: Codename: Kaiju has none');
     token = (await call('POST', '/api/auth/setup', { username: 'synthetic', password: 'synthetic-login' })).json.token;
-    const test = await call('POST', '/api/play/test', {});
+    const test = await call('GET', '/api/usenet/altmount');
     assert.equal(test.status, 200, JSON.stringify(test.json));
-    assert.match(test.json.message, /successful/i);
+    assert.deepEqual([test.json.ok, test.json.state], [true, 'Connected, built in'], JSON.stringify(test.json));
   });
 
   await step('adding the provider in Codename: Kaiju writes it to AltMount', async () => {
@@ -196,12 +196,13 @@ try {
     assert.match(status.detail, /^news3\.synthetic\.invalid: /, 'Status checks the same provider');
   });
 
-  await step('with Codename: Kaiju\'s own check cap set, AltMount gets the plan less that cap, and at least one', async () => {
+  // Codename: Kaiju's own check cap is fixed at 8: an old config's cap of 5 is not it.
+  await step('AltMount gets the plan less Codename: Kaiju\'s own check cap, an old config\'s cap aside, and at least one', async () => {
     await restartWith((cfg) => {
       cfg.healthChecks.maxTotalConnections = 5;
       cfg.healthChecks.providers.find((p) => p.host === 'news3.synthetic.invalid').connections = 40;
     });
-    await until('AltMount to hold 35', () => fake.state.providers[0]?.max_connections === 35, 15_000);
+    await until('AltMount to hold 32', () => fake.state.providers[0]?.max_connections === 32, 15_000);
     await restartWith((cfg) => { cfg.healthChecks.providers.find((p) => p.host === 'news3.synthetic.invalid').connections = 5; });
     await until('AltMount to hold 1', () => fake.state.providers[0]?.max_connections === 1, 15_000);
   });

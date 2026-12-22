@@ -1,5 +1,5 @@
 // The Indexers page's search results: your indexers (group Indexers, read from the server while signed
-// in), the title lookups' keys, Add indexer and the indexer proxy. Each `target` names the `data-search-target` of the
+// in), the title lookups' keys and Add indexer. Each `target` names the `data-search-target` of the
 // control on the page.
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router';
@@ -8,7 +8,6 @@ import { useAuth } from '@/auth/auth';
 import { api } from '@/lib/api';
 
 export const entries: SearchEntry[] = [
-  { id: 'setting-indexer-proxy', group: 'Settings', label: 'Indexer proxy', detail: 'Indexers, Advanced', to: '/indexers', target: 'indexer-proxy' },
   { id: 'setting-tmdb-key', group: 'Settings', label: 'TMDB key', detail: 'Indexers, Finding titles', words: 'title lookups themoviedb api read access token', to: '/indexers', target: 'tmdb-key' },
   { id: 'setting-tvdb-key', group: 'Settings', label: 'TVDB key and PIN', detail: 'Indexers, Finding titles', words: 'title lookups thetvdb subscriber', to: '/indexers', target: 'tvdb-key' },
   { id: 'action-add-indexer', group: 'Actions', label: 'Add indexer', detail: 'Indexers', words: 'newznab preset manual new', to: '/indexers', target: 'add-indexer' },

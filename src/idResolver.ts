@@ -64,7 +64,7 @@ async function findOnTmdb(
   // Detect v4 Read Access Token (JWT format, long) vs v3 API key (short hex)
   const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
 
-  const response = await timeTitleRequest('TMDB', 'title', () => axios.get(`https://api.themoviedb.org/3/find/${imdbId}`, {
+  const response = await timeTitleRequest('TMDB', 'title', () => axios.get(`https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}`, {
     params: {
       external_source: 'imdb_id',
       ...(isReadAccessToken ? {} : { api_key: apiKey }),
@@ -120,7 +120,7 @@ export async function resolveTmdbExternalIds(
   const pathSeg = type === 'movie' ? 'movie' : 'tv';
 
   try {
-    const response = await timeTitleRequest('TMDB', 'other IDs', () => axios.get(`https://api.themoviedb.org/3/${pathSeg}/${tmdbId}/external_ids`, {
+    const response = await timeTitleRequest('TMDB', 'other IDs', () => axios.get(`https://api.themoviedb.org/3/${pathSeg}/${encodeURIComponent(tmdbId)}/external_ids`, {
       params: isReadAccessToken ? {} : { api_key: apiKey },
       headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
       timeout: 5000,
@@ -211,7 +211,7 @@ export async function resolveRuntimeFromTmdb(imdbId: string): Promise<number | u
     if (!tmdbResult) return undefined;
 
     const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
-    const response = await timeTitleRequest('TMDB', 'film', () => axios.get(`https://api.themoviedb.org/3/movie/${tmdbResult.id}`, {
+    const response = await timeTitleRequest('TMDB', 'film', () => axios.get(`https://api.themoviedb.org/3/movie/${encodeURIComponent(tmdbResult.id)}`, {
       params: {
         append_to_response: 'release_dates,alternative_titles',
         ...(isReadAccessToken ? {} : { api_key: apiKey }),
@@ -276,7 +276,7 @@ export async function resolveEpisodeRuntimeFromTmdb(imdbId: string, season: numb
     const id = knownIds(imdbId).tmdb?.idValue;
     if (!id) return undefined;
     const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
-    const response = await timeTitleRequest('TMDB', 'episode length', () => axios.get(`https://api.themoviedb.org/3/tv/${id}/season/${season}/episode/${episode}`, {
+    const response = await timeTitleRequest('TMDB', 'episode length', () => axios.get(`https://api.themoviedb.org/3/tv/${encodeURIComponent(id)}/season/${season}/episode/${episode}`, {
       params: isReadAccessToken ? {} : { api_key: apiKey },
       headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
       timeout: 5000,
@@ -311,7 +311,7 @@ export async function resolveTvAlternativeTitlesFromTmdb(imdbId: string): Promis
   if (!apiKey || !id) return [];
   const isReadAccessToken = apiKey.length > 40 || apiKey.startsWith('eyJ');
   try {
-    const response = await timeTitleRequest('TMDB', 'other names', () => axios.get(`https://api.themoviedb.org/3/tv/${id}/alternative_titles`, {
+    const response = await timeTitleRequest('TMDB', 'other names', () => axios.get(`https://api.themoviedb.org/3/tv/${encodeURIComponent(id)}/alternative_titles`, {
       params: isReadAccessToken ? {} : { api_key: apiKey },
       headers: isReadAccessToken ? { Authorization: `Bearer ${apiKey}` } : {},
       timeout: 5000,
@@ -415,7 +415,7 @@ async function findOnTvdb(
   const tvdbType = type === 'movie' ? 'movie' : 'series';
 
   const doSearch = async (token: string): Promise<{ id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string } | null> => {
-    const response = await timeTitleRequest('TVDB', 'title', () => axios.get(`https://api4.thetvdb.com/v4/search/remoteid/${imdbId}`, {
+    const response = await timeTitleRequest('TVDB', 'title', () => axios.get(`https://api4.thetvdb.com/v4/search/remoteid/${encodeURIComponent(imdbId)}`, {
       headers: { Authorization: `Bearer ${token}` },
       timeout: 5000,
     }));
@@ -440,9 +440,8 @@ async function findOnTvdb(
           // search refreshes the token via the existing retry path.
           const preferEnglish = SEARCH_SWITCHES.tvdbPreferEnglishTitle;
           // When force-English replaces the canonical title, retain the original
-          // (native-language) form so callers can search both translations in
-          // parallel via parallelAlternateTitleSearch. Only set when an actual
-          // substitution occurred and the two strings differ.
+          // (native-language) form so other-names search can use both forms.
+          // Only set when an actual substitution occurred and the two strings differ.
           let nativeTitle: string | undefined;
           if (preferEnglish && title && originalLang && originalLang !== 'eng' && nameTranslations.includes('eng')) {
             const englishTitle = await fetchTvdbTranslation(record.id, tvdbType, 'eng', token);
@@ -529,7 +528,7 @@ async function fetchTvdbTranslation(
   const pathSegment = type === 'movie' ? 'movies' : type === 'episode' ? 'episodes' : 'series';
   try {
     const response = await timeTitleRequest('TVDB', 'translation', () => axios.get(
-      `https://api4.thetvdb.com/v4/${pathSegment}/${id}/translations/${lang}`,
+      `https://api4.thetvdb.com/v4/${pathSegment}/${encodeURIComponent(id)}/translations/${encodeURIComponent(lang)}`,
       { headers: { Authorization: `Bearer ${token}` }, timeout: 5000 },
     ));
     const name = response.data?.data?.name;
@@ -587,7 +586,7 @@ export async function fetchTvdbRecordById(
 
   const promise = (async (): Promise<TvdbRecord | null> => {
     const pathSegment = type === 'movie' ? 'movies' : 'series';
-    const url = `https://api4.thetvdb.com/v4/${pathSegment}/${tvdbId}/extended`;
+    const url = `https://api4.thetvdb.com/v4/${pathSegment}/${encodeURIComponent(tvdbId)}/extended`;
 
     const doFetch = async (token: string): Promise<TvdbRecord | null> => {
       const response = await timeTitleRequest('TVDB', 'title', () => axios.get(url, {
@@ -780,17 +779,6 @@ export async function resolveTitleFromTvdb(
   }
 }
 
-/**
- * Synchronous title lookup from the in-process cache. Returns the cached
- * TVDB title for the given IMDB ID, or the TMDB-cached fallback. Returns
- * undefined on cache miss; never makes API calls. Intended for runtime
- * recovery paths that need a title quickly without blocking on network.
- */
-export function getCachedTitleByImdb(imdbId: string): string | undefined {
-  return idCache.get<string>(`title:${imdbId}`)
-    ?? idCache.get<string>(`title:tmdb:${imdbId}`);
-}
-
 /** How long after a TVDB login its token is renewed, and after a failed one the login is tried again: fixed values, no
  *  settings. */
 const TVDB_RENEW_MS = 20 * 3_600_000;
@@ -942,7 +930,7 @@ async function fetchTvdbSeriesEpisodesByTvdbId(tvdbId: number, logLabel: string)
   const episodes: Record<number, Record<number, { runtime?: number; name?: string; absoluteNumber?: number }>> = {};
   let pageCount = 0;
 
-  const baseUrl = `https://api4.thetvdb.com/v4/series/${tvdbId}/episodes/default`;
+  const baseUrl = `https://api4.thetvdb.com/v4/series/${encodeURIComponent(tvdbId)}/episodes/default`;
   let nextUrl: string | null = `${baseUrl}?page=0`;
 
   while (nextUrl) {

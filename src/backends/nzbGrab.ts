@@ -1,13 +1,13 @@
 /**
  * NZB grab shared by every Backend: the cached copy or an indexer
- * download through the proxy, then validation and grab tracking. The Backend's
+ * download (fetchFromIndexer), then validation and grab tracking. The Backend's
  * prepare gets the NZB through grabSourceNzb (sourceNzb.ts); the Play entry's Walk
  * grabs through walkGrab, which sorts failures the same way.
  */
 
 import { config as globalConfig } from '../config/index.js';
 import { userAgent } from '../userAgent.js';
-import { proxyFetch, verifyProxyCircuit } from '../proxy.js';
+import { fetchFromIndexer } from '../indexerFetch.js';
 import { getCachedNzbContent, cacheNzbContent } from '../health/nzbContentCache.js';
 import { trackGrab } from '../statsTracker.js';
 import { sourceFailure, isSourceFailure } from './types.js';
@@ -26,8 +26,8 @@ export class LinkGoneError extends Error {
 }
 
 /**
- * NZB grab shared by every Backend: cached copy or indexer download through
- * the proxy (exit-IP check), content validation and grab tracking. Returns the
+ * NZB grab shared by every Backend: cached copy or indexer download,
+ * content validation and grab tracking. Returns the
  * NZB text. Throws a Source failure only for bad content (an invalid NZB body,
  * sourceFailure) or a link the indexer says is gone (404 and other 4xx, an
  * error payload with code 300: LinkGoneError). An indexer that is unavailable or refuses us
@@ -43,7 +43,6 @@ export async function grabNzb(
   budgetMs?: number,
   logPrefix = '',
   indexerName?: string,
-  searchExitIp?: string,
   stop?: AbortSignal,
 ): Promise<string> {
   const budgetStart = Date.now();
@@ -61,12 +60,6 @@ export async function grabNzb(
     const downloadUserAgent = userAgent();
     console.log(`${logPrefix}  \u{1F4E5} Downloading NZB from indexer: ${nzbUrl}`);
     const stopped = () => new Error(`NZB download stopped for ${indexerForLog}`);
-    try {
-      await verifyProxyCircuit(nzbUrl, 'nzb-grab', indexerName, searchExitIp, stop);
-    } catch (err) {
-      if (stop?.aborted) throw stopped();
-      throw err;
-    }
     if (stop?.aborted) throw stopped();
     const controller = new AbortController();
     const downloadTimeoutMs = remainingBudget();
@@ -79,11 +72,11 @@ export async function grabNzb(
     downloadStart = Date.now();
     // The limit covers the whole NZB, its body too: an indexer can stop sending halfway.
     try {
-      const nzbResponse = await proxyFetch(nzbUrl, {
+      const nzbResponse = await fetchFromIndexer(nzbUrl, {
         headers: { 'User-Agent': downloadUserAgent },
         signal: controller.signal,
         maxBytes: limits.nzbBytes,
-      }, indexerName);
+      });
       if (nzbResponse.ok) body = await nzbResponse.text();
       else status = { code: nzbResponse.status, text: `${nzbResponse.status} ${nzbResponse.statusText}`.trim() };
     } catch (err) {
@@ -139,12 +132,12 @@ export async function grabNzb(
  * The Walk's grab: grabNzb, keeping the NZB for the check and the prepare. It sorts
  * its answers as grabNzb does: a Source failure (sourceFailure, isBadSource) for a link the indexer says is gone or
  * bad content, a plain error for an indexer that refuses or cannot be reached.
- * `searchExitIp` carries the proxy exit IP that was live when this candidate's search ran; `stop` cuts the grab off.
+ * `stop` cuts the grab off.
  */
-export async function walkGrab(nzbUrl: string, title: string, logPrefix = '', indexerName?: string, searchExitIp?: string, stop?: AbortSignal): Promise<void> {
+export async function walkGrab(nzbUrl: string, title: string, logPrefix = '', indexerName?: string, stop?: AbortSignal): Promise<void> {
   if (getCachedNzbContent(nzbUrl)) return;
   try {
-    cacheNzbContent(nzbUrl, await grabNzb(nzbUrl, title, undefined, logPrefix, indexerName, searchExitIp, stop));
+    cacheNzbContent(nzbUrl, await grabNzb(nzbUrl, title, undefined, logPrefix, indexerName, stop));
   } catch (err) {
     if (isSourceFailure(err)) (err as { badGrab?: boolean }).badGrab = true;
     throw err;

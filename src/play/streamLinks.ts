@@ -23,8 +23,6 @@ export interface LinkedSource {
   nzbUrl: string;
   title: string;
   indexerName: string;
-  /** Proxy exit IP captured at search time (RegenerationCandidate.searchExitIp). */
-  searchExitIp?: string;
 }
 
 interface Kept { source: LinkedSource; at: number }
@@ -41,7 +39,7 @@ const refs = new Map<string, string>();
 let lines = 0;
 let writeWhole = false;
 
-const identity = (s: LinkedSource): string => JSON.stringify([s.nzbUrl, s.title, s.indexerName, s.searchExitIp ?? '']);
+const identity = (s: LinkedSource): string => JSON.stringify([s.nzbUrl, s.title, s.indexerName]);
 
 function keep(ref: string, source: LinkedSource, at: number): void {
   kept.delete(ref);
@@ -93,10 +91,10 @@ function load(): void {
     if (!text) continue;
     lines++;
     try {
-      const { ref, at, nzbUrl, title, indexerName, searchExitIp } = JSON.parse(text) as Line;
+      const { ref, at, nzbUrl, title, indexerName } = JSON.parse(text) as Line;
       if (typeof ref !== 'string' || typeof at !== 'number') continue;
       if (typeof nzbUrl === 'string' && typeof title === 'string') {
-        keep(ref, { nzbUrl, title, indexerName: indexerName ?? '', ...(searchExitIp ? { searchExitIp } : {}) }, at);
+        keep(ref, { nzbUrl, title, indexerName: indexerName ?? '' }, at);
       } else {
         const entry = kept.get(ref);
         if (entry) keep(ref, entry.source, at);
@@ -114,8 +112,8 @@ function load(): void {
 export function linkRefsOf(sources: readonly LinkedSource[]): string[] {
   const now = Date.now();
   const added: string[] = [];
-  const out = sources.map(({ nzbUrl, title, indexerName, searchExitIp }) => {
-    const source: LinkedSource = { nzbUrl, title, indexerName: indexerName ?? '', ...(searchExitIp ? { searchExitIp } : {}) };
+  const out = sources.map(({ nzbUrl, title, indexerName }) => {
+    const source: LinkedSource = { nzbUrl, title, indexerName: indexerName ?? '' };
     const known = refs.get(identity(source));
     if (known) {
       renew(known, now, added);

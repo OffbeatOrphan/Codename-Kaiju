@@ -46,7 +46,7 @@ export interface TryResult {
   played?: { title: string; indexer?: string; place?: number };
   /** Sources above it the hunt skipped: their grab failed, their Health check did not pass, AltMount refused them, or
    *  the hunt passed them by (their indexer refused a grab, or it put them last as clearly too short). A maybe it
-   *  played after, or an opted-out indexer's Source, is not skipped. */
+   *  played after is not skipped. */
   skipped?: number;
   /** Title to video, for a showing that played. */
   seconds?: number;

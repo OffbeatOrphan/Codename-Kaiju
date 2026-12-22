@@ -101,7 +101,7 @@ export async function checkIndexer(ix: { name: string; url: string; apiKey: stri
   const now = new Date().toISOString();
   let state: IndexerState;
   try {
-    await withTimeout(fetchIndexerCaps(ix.url, ix.apiKey, ix.name), LOOKUP_TIMEOUT_MS, ix.name);
+    await withTimeout(fetchIndexerCaps(ix.url, ix.apiKey), LOOKUP_TIMEOUT_MS, ix.name);
     state = { name: ix.name, tone: 'ok', message: 'Answering', checkedAt: now };
   } catch (err) {
     state = { name: ix.name, tone: 'danger', message: indexerWords(words(err)), checkedAt: now };

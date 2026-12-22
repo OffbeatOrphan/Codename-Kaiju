@@ -37,7 +37,7 @@ const GB = 1e9;
 // What the fake indexer finds for the episode; each release's tag is its release group, which its entry shows.
 const FOUND = [
   { title: 'Kelp.Town.S01E01.2160p.WEB-DL.HDR.H265-UHD', size: 12 * GB },
-  { title: 'Kelp.Town.S01E01.1080p.BluRay.REMUX.H264-REMUX', size: 18 * GB },
+  { title: 'Kelp.Town.S01E01.1080p.BluRay.REMUX.H264-RMXGRP', size: 18 * GB },
   { title: 'Kelp.Town.S01E01.1080p.WEB-DL.x265-XGRP', size: 5 * GB },
   { title: 'Kelp.Town.S01E01.1080p.WEB-DL.H264-SMALL', size: 2 * GB },
   { title: 'Kelp.Town.S01E01.720p.WEB-DL.H264-HD', size: 1 * GB },
@@ -107,12 +107,12 @@ try {
     // Biggest first; 720p hidden; at most three 1080p (SMALL is the fourth); the x265 (XGRP) the old rules and encode filter
     // dropped is listed, so is the multi-episode file; the TV override's hidden 1080p and the old size cap don't act;
     // no disc image reaches the list, though each is bigger than all the rest.
-    assert.deepEqual(listed, ['REMUX', 'UHD', 'XGRP', 'DOUBLE']);
+    assert.deepEqual(listed, ['RMXGRP', 'UHD', 'XGRP', 'DOUBLE']);
     const d = diskConfig();
     assert.deepEqual(d.filters, MAIN, 'on disk: the main three only');
     assert.equal('movieFilters' in d, false);
     assert.equal('tvFilters' in d, false);
-    assert.deepEqual(d.searchConfig, { tvdbApiKey: TVDB_KEY }, 'the old remake and multi-episode switches are gone');
+    assert.equal(d.searchConfig.tvdbApiKey, TVDB_KEY, 'the TVDB key stays');
   });
 
   const world = await createUiWorld({ root, config: OLD });

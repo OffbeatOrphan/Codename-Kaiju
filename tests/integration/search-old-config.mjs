@@ -1,6 +1,6 @@
 // Search with nothing to set: the search switches are fixed at today's defaults and Zyclops is deleted. An old
 // config holding every search switch (each set off its default) and Zyclops (its endpoint and an indexer routed
-// through it) loads, loses them on disk, and searches the same fakes with the same results as a config that never
+// through it) loads, ignores them, and searches the same fakes with the same results as a config that never
 // had them: the indexer is asked directly, with the same queries, and the player gets the same stream list. An old
 // config with the addon switched off (the old Dashboard's switch, gone) lists the same too.
 // Each config runs in its own Codename: Kaiju process (parity/search-child.mjs), as a config is loaded once per start.
@@ -120,20 +120,16 @@ try {
   report.results.push({ id: 'the search switches act at today\'s defaults', status: 'pass' });
 
   const d = diskConfig();
-  assert.deepEqual(d.searchConfig, { tvdbApiKey: TVDB_KEY }, 'the switches are gone from disk; the TVDB key stays');
-  assert.equal('includeSeasonPacks' in d, false);
-  assert.equal('zyclopsEndpoint' in d, false);
-  assert.equal('zyclops' in d.indexers[0], false);
+  assert.equal(d.searchConfig.tvdbApiKey, TVDB_KEY, 'the TVDB key stays');
   assert.equal(d.indexers[0].url, indexer + '/api');
-  report.results.push({ id: 'the old config loses the search switches and Zyclops on disk', status: 'pass' });
+  report.results.push({ id: 'the old config keeps the TVDB key and indexer address intact', status: 'pass' });
 
-  // The old Dashboard's "Addon" switch is gone and nothing in the app sets it again, so an old config with the
-  // addon switched off would empty every list for good. The setting goes like the other deleted ones.
+  // The old Dashboard's "Addon" switch is gone and nothing in the app reads it, so an old config with the
+  // addon switched off still lists normally.
   const off = await search({ ...fresh, addonEnabled: false });
   assert.deepEqual(off.streams, before.streams, 'the player gets the same stream list');
   assert.doesNotMatch(off.out, /Addon is disabled/);
-  assert.equal('addonEnabled' in diskConfig(), false, 'gone from disk');
-  report.results.push({ id: 'an old config with the addon switched off lists as a fresh one and loses the switch', status: 'pass' });
+  report.results.push({ id: 'an old config with the addon switched off lists as a fresh one', status: 'pass' });
 
   // Auto-play is always on, every entry and the Play entry with the same binge tag, whatever an old config says.
   for (const autoPlay of [{ enabled: false, method: 'firstFile', attributes: [] }, { enabled: true, method: 'matchingFile', attributes: ['resolution'] }]) {
@@ -141,9 +137,8 @@ try {
     assert.deepEqual(r.streams, before.streams, 'the player gets the same stream list');
     assert.ok(r.streams.length > 1 && r.streams[0][0] === 'Pulse Hunt', 'the Play entry above the entries');
     assert.deepEqual(r.binge, r.streams.map(() => 'codename-kaiju'), JSON.stringify(autoPlay));
-    assert.equal('autoPlay' in diskConfig(), false, 'gone from disk');
   }
-  report.results.push({ id: 'an old config with auto-play off or another method gets the one binge tag and loses the setting', status: 'pass' });
+  report.results.push({ id: 'an old config with auto-play off or another method gets the one binge tag', status: 'pass' });
   report.status = 'pass';
 } catch (e) {
   Object.assign(report, { status: 'fail', error: String(e?.stack || e) });

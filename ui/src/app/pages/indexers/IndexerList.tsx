@@ -184,7 +184,6 @@ export function IndexerItem({
         </h3>
         <p className={cn('m-0 break-words', muted)}>
           {ix.host}
-          {ix.viaProxy && ', through the proxy'}
         </p>
         <p className={cn('m-0', muted)}>{ix.askedBy}</p>
         <BackupSwitch ix={ix} onBackup={onBackup} />

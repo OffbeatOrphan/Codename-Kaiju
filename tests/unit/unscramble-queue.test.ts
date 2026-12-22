@@ -7,6 +7,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { unscrambleNzb } from '../../src/archive/unscramble.ts';
 import { configData } from '../../src/config/index.ts';
+import { bindHealthCheckConnectionCap, DEFAULT_HEALTH_CHECK_CONNECTION_CAP } from '../../src/health/nntpConnection.ts';
 import { cacheNzbContent } from '../../src/health/nzbContentCache.ts';
 import { grabSourceNzb } from '../../src/backends/sourceNzb.ts';
 import { parseStepLine } from '../../src/utils/stepTiming.ts';
@@ -17,6 +18,7 @@ const servers: Array<{ close(): Promise<void> }> = [];
 const savedHealthChecks = configData.healthChecks;
 after(async () => {
   configData.healthChecks = savedHealthChecks;
+  bindHealthCheckConnectionCap(() => DEFAULT_HEALTH_CHECK_CONNECTION_CAP);
   for (const s of servers) await s.close();
 });
 
@@ -38,7 +40,7 @@ test('three sets prepared at once: the first one started is Unscrambled inside i
   const second = scrambledRarSet({ base: 'second', parts: 197, startAt: 1, width: 3, seed: 4 });
   const notRar = scrambledRarSet({ base: 'third', parts: 545, startAt: 1, width: 3, firstArticle: () => sevenZip });
   const n = await news({ articles: new Map([...top.articles, ...second.articles, ...notRar.articles]), delayMs: 40 });
-  configData.healthChecks = { ...savedHealthChecks, maxTotalConnections: 12 } as typeof savedHealthChecks;
+  bindHealthCheckConnectionCap(() => 12);
 
   const [a, b, c] = await Promise.all([top, second, notRar].map(set => unscrambleNzb(set.nzb, [n.provider()], LIMIT_MS, { connections: 12 })));
 
@@ -52,6 +54,7 @@ test('three sets prepared at once: the first one started is Unscrambled inside i
   assert.equal(c.reason, 'not-rar5');
   assert.ok(c.waitMs >= b.ms - b.waitMs, 'the third waits for the second too, first come first served');
   assert.ok(n.state.peak <= 12, `peak ${n.state.peak} connections, cap 12`);
+  bindHealthCheckConnectionCap(() => DEFAULT_HEALTH_CHECK_CONNECTION_CAP);
 });
 
 let n = 0;

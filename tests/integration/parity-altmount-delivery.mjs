@@ -1,6 +1,6 @@
 // The one delivery against fake AltMount: Codename: Kaiju serves the video itself. Pipe and direct are deleted:
 // an old config that chose one of them, with its buffer sizes, User-Agents and cache and Source memory settings,
-// loads without them and plays through the one delivery, and so does an old env naming a delivery. The Play entry has
+// ignores them and plays through the one delivery, and so does an old env naming a delivery. The Play entry has
 // no switch, so the delivery answers a list entry with a 302 to its video route (/v), which a player follows
 // (playThrough). Application modules are real; the Backend is fake. Checks what the player receives, and that seeking works.
 // Every Source is checked when it is played: the fake news server holds their articles.
@@ -34,7 +34,6 @@ try {
   process.env.PLAY_DELIVERY_METHOD = 'direct';
   const backend = await createFakeAltmount(listen);
   const { config, configData } = await load('config/index');
-  const loaded = { ...configData };
   backend.configure(configData);
   backend.useNews(await useFakeNews(configData, config));
   const { default: express } = await import(root + '/node_modules/express/index.js');
@@ -63,10 +62,8 @@ try {
     return get(loc.href, range);
   };
 
-  await check('an-old-config-loses-the-delivery-buffer-user-agent-and-cache-settings', async () => {
-    for (const k of Object.keys(OLD)) assert.equal(k in loaded, false, `${k} loaded`);
-    const disk = JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8'));
-    for (const k of Object.keys(OLD)) assert.equal(k in disk, false, `${k} on disk`);
+  await check('an-old-config-ignores-the-delivery-buffer-user-agent-and-cache-settings', async () => {
+    for (const k of Object.keys(OLD)) assert.equal(k in config, false, `${k} is not exposed on config`);
   });
 
   await check('the-one-delivery-plays-seeks-hides-key', async () => {

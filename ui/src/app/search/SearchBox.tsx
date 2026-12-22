@@ -175,7 +175,7 @@ export function SearchBox() {
         <div className="absolute top-[calc(100%+8px)] left-0 z-50 w-full min-w-[min(380px,calc(100vw-32px))] overflow-hidden rounded-md border border-border bg-surface shadow-pop">
           {list.length === 0 ? (
             <p role="status" className="m-0 px-4 py-3 text-text-muted">
-              Nothing matches “{q.trim()}”. Try a page or a setting’s name, such as Indexers or proxy.
+              Nothing matches “{q.trim()}”. Try a page or a setting’s name, such as Indexers or TMDB.
             </p>
           ) : (
             <div id="app-search-list" role="listbox" aria-label="Search results" className="max-h-[60vh] overflow-y-auto py-2">

@@ -226,11 +226,11 @@ export async function createPlayTimeWorld({ root, listen, anime }) {
   const { createSetupRoutes } = await load('routes/setup');
   const { tryIt } = await load('setup/tryIt');
   app.use('/api/setup', createSetupRoutes({ getSetupState: () => ({ installUnlocked: true }), tryIt, finish: () => {} }));
-  const { default: addon } = await load('addon/index');
+  const { streamsFor } = await load('addon/index');
   const { requestContext } = await load('requestContext');
   /** The stream list a player gets for a title (Stremio id, e.g. tt0000001 or tt0000002:1:2). */
   const list = async (type, id) => {
-    const out = await requestContext.run({ baseUrl: kaiju, pathPrefix: '/stremio', manifestKey: 'synthetic-manifest' }, () => addon.get('stream', type, id));
+    const out = await requestContext.run({ baseUrl: kaiju, pathPrefix: '/stremio', manifestKey: 'synthetic-manifest' }, () => streamsFor(type, id));
     return out.streams;
   };
   // Codename: Kaiju's stats (config/stats.json): a scenario that sets which indexer's NZB downloads were fastest starts them fresh.

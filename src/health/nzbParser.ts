@@ -7,56 +7,33 @@
  */
 
 import { parseStringPromise } from 'xml2js';
-import { proxyFetch, verifyProxyCircuit, ProxyCircuitAbortError } from '../proxy.js';
+import { fetchFromIndexer } from '../indexerFetch.js';
 import type { NzbFile, NzbParseResult, NzbPassword } from './types.js';
 import { BodyTooLargeError, limits } from '../limits.js';
 import { sourceFailure } from '../backends/types.js';
 import { cacheNzbContent, getCachedNzbContent } from './nzbContentCache.js';
 
-/** Thrown when proxy IP changed between search and grab — grab must be skipped */
-export class CircuitChangedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'CircuitChangedError';
-  }
-}
-
 /**
  * Download and parse an NZB file.
  * Extracts file list and optional password from NZB metadata.
- * `searchExitIp` is the proxy exit IP that was live when this candidate's
- * search ran. verifyProxyCircuit compares against it to detect search/grab
- * IP mismatch.
  */
-export async function downloadAndParseNzb(nzbUrl: string, userAgent: string, indexerName?: string, searchExitIp?: string): Promise<NzbParseResult> {
+export async function downloadAndParseNzb(nzbUrl: string, userAgent: string): Promise<NzbParseResult> {
   // Use cached NZB XML if available (populated by walkGrab or a prior health check)
   let nzbXml = getCachedNzbContent(nzbUrl);
 
   if (!nzbXml) {
-    // Circuit verification: if the circuit changed since search, skip this
-    // health check entirely rather than hitting the indexer with a mismatched IP.
-    // Throws a tagged error so callers can distinguish it from real failures.
     try {
-      await verifyProxyCircuit(nzbUrl, 'health-check', indexerName, searchExitIp);
-    } catch (err) {
-      if (err instanceof ProxyCircuitAbortError) {
-        console.warn(`🔒 [health-check] Skipping health check: ${err.message} (${new URL(nzbUrl).hostname})`);
-        throw new CircuitChangedError(err.message);
-      }
-      throw err;
-    }
-    try {
-      const response = await proxyFetch(nzbUrl, {
+      const response = await fetchFromIndexer(nzbUrl, {
         headers: { 'User-Agent': userAgent },
         maxBytes: limits.nzbBytes,
-      }, indexerName);
+      });
 
       if (!response.ok) {
         throw new Error(`Failed to download NZB: ${response.status}`);
       }
       nzbXml = await response.text();
     } catch (err) {
-      // Past the limit, with a proxy (proxyFetch itself throws) or without (reading the text does).
+      // Past the limit: reading the text throws.
       if (err instanceof BodyTooLargeError) throw sourceFailure(`NZB is larger than the limit (${limits.nzbBytes} bytes), skipped`);
       throw err;
     }

@@ -149,7 +149,7 @@ interface CinemetaFacts { title: string; year?: string; country?: string; genres
 
 /** Cinemeta's meta for a title (Stremio's own, no key), or null when it has none. */
 async function fetchCinemetaMeta(type: string, imdbId: string): Promise<any | null> {
-  const response = await timeTitleRequest('Cinemeta', 'title', () => axios.get(`https://v3-cinemeta.strem.io/meta/${type}/${imdbId}.json`, { timeout: 5000 }));
+  const response = await timeTitleRequest('Cinemeta', 'title', () => axios.get(`https://v3-cinemeta.strem.io/meta/${encodeURIComponent(type)}/${encodeURIComponent(imdbId)}.json`, { timeout: 5000 }));
   const meta = response.data?.meta;
   return meta?.name ? meta : null;
 }

@@ -34,10 +34,10 @@ One setting, `devDiagnostics` in `config/config.json`, turns on what only develo
 - the extra log lines and fields: with it on, every step line ends with `dev: true`, so a log made without it is never read as complete;
 - the tuning numbers below.
 
-It is off by default, so it is off in a Version. It has no switch in the settings app; set it in `config.json`:
+It is off by default, so it is off in a Version. It has no switch in the settings app; add `"devDiagnostics": true` as a top-level key inside the existing JSON object in `config/config.json` without replacing the other keys:
 
 ```json
-{ "devDiagnostics": true }
+"devDiagnostics": true
 ```
 
 ## The log
@@ -60,4 +60,4 @@ The tuning numbers are env-only values that change how Codename: Kaiju plays. Th
 | `PLAY_STREAM_MAX_RECONNECTS` | The reconnect limit of a play: how many reconnects in a row with no film between them Codename: Kaiju makes to the Backend before it gives up a stream (one after film came through does not count; `STREAM_MAX_RECONNECTS` works too) | 30 |
 | `PLAY_MAX_SELF_REDIRECTS` | The self-redirect limit of a play: how often Codename: Kaiju answers a waiting player with a redirect to itself before it stops redirecting | 500 |
 
-The settings env can set for a user are not tuning numbers and work with the dev switch off: the indexers' search timeout (`SEARCH_TIMEOUT`), the proxy (`PROXY_MODE`, `PROXY_URL`), AltMount's address (`ALTMOUNT_URL`, `ALTMOUNT_API_KEY`, `ALTMOUNT_CATEGORY`) and the User-Agent override (`CODENAME_KAIJU_USER_AGENT`). They are in [.env.example](.env.example).
+The settings env can set for a user are not tuning numbers and work with the dev switch off: the indexers' search timeout (`SEARCH_TIMEOUT`), AltMount's address (`ALTMOUNT_URL`, `ALTMOUNT_API_KEY`, `ALTMOUNT_CATEGORY`) and the User-Agent override (`CODENAME_KAIJU_USER_AGENT`). They are in [.env.example](.env.example).

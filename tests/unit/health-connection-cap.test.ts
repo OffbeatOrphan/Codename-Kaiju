@@ -2,13 +2,14 @@
 // once than the total cap, across all checks and providers combined. The checks
 // run in parallel on one shared pool, as the Play entry checks its Sources, through
 // the Play-time check's call (checkSource), which a clicked list entry makes too.
-// The cap is the setting (healthChecks.maxTotalConnections): nothing sets it
-// before a check.
+// The cap is Codename: Kaiju's own, fixed (DEFAULT_HEALTH_CHECK_CONNECTION_CAP): no setting changes it, an old
+// config's healthChecks.maxTotalConnections included. These tests bind a lower one (bindHealthCheckConnectionCap).
 // Run: npm run test:unit
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { NntpConnectionPool } from '../../src/health/index.ts';
+import { bindHealthCheckConnectionCap, DEFAULT_HEALTH_CHECK_CONNECTION_CAP, healthCheckConnectionCap } from '../../src/health/nntpConnection.ts';
 import { configData } from '../../src/config/index.ts';
 import { checkSource } from '../../src/play/playTimeCheck.ts';
 import { cacheNzbContent } from '../../src/health/nzbContentCache.ts';
@@ -83,14 +84,16 @@ const providers: UsenetProvider[] = servers.map((s, i) => ({
 const savedHealthChecks = configData.healthChecks;
 after(() => {
   configData.healthChecks = savedHealthChecks;
+  bindHealthCheckConnectionCap(() => DEFAULT_HEALTH_CHECK_CONNECTION_CAP);
   for (const s of sockets) s.destroy();
   for (const s of servers) s.close();
 });
 
-/** Check all 8 Sources at once on one shared pool, with the connection cap setting at `cap`. */
+/** Check all 8 Sources at once on one shared pool, with the connection cap bound at `cap`. */
 async function runChecks(cap: number) {
   for (let i = 0; i < names.length; i++) cacheNzbContent(urls[i], nzbXml(names[i]));
-  configData.healthChecks = { ...savedHealthChecks, providers, maxTotalConnections: cap } as typeof savedHealthChecks;
+  configData.healthChecks = { ...savedHealthChecks, providers } as typeof savedHealthChecks;
+  bindHealthCheckConnectionCap(() => cap);
   open = 0;
   peak = 0;
   const pool = new NntpConnectionPool();
@@ -105,6 +108,11 @@ async function runChecks(cap: number) {
   const playable = Object.fromEntries(results.map((r, i) => [urls[i], r.playable]));
   return { playable, peak };
 }
+
+test('an old config\'s connection cap is not the cap: Codename: Kaiju\'s own is', () => {
+  configData.healthChecks = { ...savedHealthChecks, providers, maxTotalConnections: 2 } as typeof savedHealthChecks;
+  assert.equal(healthCheckConnectionCap(), DEFAULT_HEALTH_CHECK_CONNECTION_CAP);
+});
 
 test('without a tight cap, 8 checks x 2 providers open far more than 3 connections', async () => {
   const { playable, peak } = await runChecks(100);

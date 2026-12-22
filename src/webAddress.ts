@@ -1,7 +1,7 @@
 /**
- * The one check that an address is a web address (http or https). Asked where an address is typed (AltMount's, the
- * proxy's, an indexer's as it is added or edited, the install address), by every request to AltMount's setup API, and by
- * `proxyFetch` (src/proxy.ts) for the address it is given and each redirect it follows.
+ * The one check that an address is a web address (http or https). Asked where an address is typed (AltMount's, an
+ * indexer's as it is added or edited, the install address), by every request to AltMount's setup API, and by every
+ * request to an indexer (src/indexerFetch.ts) for the address it is given and each redirect it follows.
  */
 
 /** The address as a URL when it is a web address (http or https), else null. */

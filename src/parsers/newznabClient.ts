@@ -10,8 +10,9 @@ import { parseStringPromise } from 'xml2js';
 import { NZBSearchResult, IndexerCaps } from '../types.js';
 import { config } from '../config/index.js';
 import { userAgent } from '../userAgent.js';
-import { getAxiosProxyConfig } from '../proxy.js';
+import { indexerAxiosOptions } from '../indexerFetch.js';
 import { CAPS_VERSION } from '../config/capsMigration.js';
+import { capReleaseName } from './metadataParsers.js';
 
 // Parsed response with pagination metadata
 export interface NewznabParsedResponse {
@@ -99,7 +100,8 @@ export async function parseNewznabXmlWithMeta(xmlData: string): Promise<NewznabP
     const size = parseInt(attrs.size || enclosureLength || '0', 10);
 
     return {
-      title: (() => { const raw = item.title?.[0] || ''; if (!raw.includes('%')) return raw; try { return decodeURIComponent(raw); } catch { return raw; } })(),
+      // Cut where it is read, so every reader after this (Search Flow, the matcher, the parser) gets a short name.
+      title: capReleaseName((() => { const raw = item.title?.[0] || ''; if (!raw.includes('%')) return raw; try { return decodeURIComponent(raw); } catch { return raw; } })()),
       link: item.link?.[0] || item.guid?.[0]?._ || item.guid?.[0] || '',
       size,
       pubDate: item.pubDate?.[0] || '',
@@ -109,13 +111,6 @@ export async function parseNewznabXmlWithMeta(xmlData: string): Promise<NewznabP
   });
 
   return { results, total, offset, apiLimits };
-}
-
-// Backward-compatible wrapper — extracts NZBSearchResult[] only
-// For consumers that don't need pagination
-export async function parseNewznabXml(xmlData: string): Promise<NZBSearchResult[]> {
-  const { results } = await parseNewznabXmlWithMeta(xmlData);
-  return results;
 }
 
 /** One kind of search on a caps reply's <searching> line: its params; [] when it says available="no"; undefined when
@@ -145,7 +140,6 @@ export function capsOfReply(parsed: any): IndexerCaps | undefined {
 export async function fetchIndexerCaps(
   url: string,
   apiKey: string,
-  indexerName?: string,
 ): Promise<IndexerCaps> {
   const ua = userAgent();
 
@@ -153,7 +147,7 @@ export async function fetchIndexerCaps(
     params: { t: 'caps', apikey: apiKey },
     timeout: 10000,
     headers: { 'User-Agent': ua },
-    ...getAxiosProxyConfig(url, indexerName),
+    ...indexerAxiosOptions(url),
   });
 
   const parsed = await parseStringPromise(response.data);

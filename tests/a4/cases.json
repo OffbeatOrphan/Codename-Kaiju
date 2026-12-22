@@ -24,8 +24,8 @@
     },
     {
       "id": "A4-SDK-002",
-      "goal": "Stremio 1.6.10 getRouter dynamic route/mount behavior",
-      "stub": "stremio-sdk",
+      "goal": "The add-on router (addonRouter) dynamic route/mount behavior",
+      "stub": "synthetic-stream-list",
       "assertion": "both prefixes, resource extra, manifest, CORS",
       "requires": [
         "A4-ISO-000"

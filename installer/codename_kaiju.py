@@ -108,13 +108,22 @@ class Laptop:
     def which(self, name):
         return shutil.which(name)
 
+    def machine(self):
+        """The processor's kind, as `uname -m` says it: x86_64 on a 64-bit Intel or AMD computer."""
+        return os.uname().machine
+
+    def has_systemd(self):
+        """Whether systemd runs the computer, as sd_booted(3) tells it."""
+        return os.path.isdir('/run/systemd/system')
+
     run_limit = 600  # seconds a program may take
 
     def run(self, argv, cwd=None, limit=None):
         """(exit code, output, errors) of a program; a program that cannot start answers 127, one stopped at the limit
         (run_limit, or `limit` seconds) TIMED_OUT."""
         try:
-            r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=limit or self.run_limit)
+            # errors='replace': a program's output may hold any bytes (Docker's log holds what a container wrote)
+            r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, errors='replace', timeout=limit or self.run_limit)
         except subprocess.TimeoutExpired as e:
             return TIMED_OUT, '', str(e)
         except OSError as e:
@@ -256,6 +265,7 @@ class Laptop:
 def install(laptop, tag):
     owner = owner_behind_sudo(laptop, 'installs')
     folder = owner.folder
+    check_computer(laptop)
     check_docker(laptop)
     not_running_already(laptop, folder)
     no_other_copy(laptop)
@@ -306,6 +316,21 @@ def owner_behind_sudo(laptop, does):
     return Owner(name, *found)
 
 
+# --- 0. The computer: one the Version's image runs on (it is built for linux/amd64 only), and one systemd runs, as
+# the helper and the rescue program are its services. Asked before Docker, so nothing is downloaded or made.
+CPUS = ('x86_64',)  # as Linux's uname -m names 64-bit Intel and AMD processors
+
+
+def check_computer(laptop):
+    cpu = laptop.machine()
+    if cpu not in CPUS:
+        raise Stop(f'Codename: Kaiju runs only on 64-bit Intel or AMD computers (x86_64), and this computer has a {cpu} processor.\n'
+                   'Nothing was changed.')
+    if not laptop.has_systemd():
+        raise Stop('Codename: Kaiju needs a Linux that systemd runs, such as Ubuntu: its helper is a systemd service, and this\n'
+                   'computer does not run systemd. Nothing was changed.')
+
+
 # --- 1. Docker checks: worded as upstream's auto-installers worded them, for Linux. Docker is never installed or changed.
 def check_docker(laptop):
     print('Checking Docker')
@@ -346,8 +371,10 @@ def no_other_copy(laptop):
 # --- 2. The Version's files, from the Version's own Release (the tag is in the line): the Version file, and the compose
 # file, the rescue program and this program itself held against it, before anything changes. The first install
 # trusts GitHub, so the signature is kept for the Updater when the Release has one, and not asked for.
-def download_version(laptop, tag, own=True):
-    """{name: bytes} of the Version's files. Its program is this one, or with own=False downloaded too."""
+def download_version(laptop, tag, own=True, signed=False):
+    """{name: bytes} of the Version's files. Its program is this one, or with own=False downloaded too. `signed`: the
+    Version file and its signature come first, and nothing else is downloaded unless the rescue program on the computer
+    finds the owner's signature right (the repair line)."""
     print(f'Downloading Codename: Kaiju {tag}')
     files = {VERSION_FILE: download_file(laptop, tag, VERSION_FILE, 'Version file')}
     try:
@@ -357,6 +384,12 @@ def download_version(laptop, tag, own=True):
     if not isinstance(version, dict) or version.get('version') != tag[1:]:
         raise Stop(f"Codename: Kaiju {tag}'s Version file cannot be used: it does not name Version {tag[1:]}. Nothing was changed.\n"
                    'Copy the line again from the Release page.')
+    signature = download_file(laptop, tag, SIGNATURE_FILE, 'signature')
+    if signed and not (signature is not None and owner_signed(laptop, {VERSION_FILE: files[VERSION_FILE], SIGNATURE_FILE: signature},
+                                                              (RESCUE_FILE, f'{NOW}/{RESCUE_FILE}'))):
+        raise Stop(f"Codename: Kaiju {tag} was not found to be signed by the owner, by the keys on this computer. Nothing was changed.\n"
+                   "If the helper still needs repairing, copy the removal line and then the install line on Codename: Kaiju's\n"
+                   f'Release page, which keep your settings:\n  {PAGES}')
     if own:
         with open(os.path.abspath(__file__), 'rb') as f:
             files[PROGRAM_FILE] = f.read()
@@ -368,8 +401,19 @@ def download_version(laptop, tag, own=True):
         if not is_named(version, files, name):
             raise Stop(f"Codename: Kaiju {tag}'s {what} is not the one its Version file names. Nothing was changed.\n"
                        'Copy the line again; if it says the same, do not install this Version.')
-    signature = download_file(laptop, tag, SIGNATURE_FILE, 'signature')
     return files if signature is None else {**files, SIGNATURE_FILE: signature}
+
+
+def owner_signed(laptop, files, rescues=(RESCUE_FILE,)):
+    """Whether a rescue program on the computer (`rescues`, in the helper's own folder, root's alone) finds the signature
+    right for the Version file, both given as bytes by name. Its keys are the computer's, never a download's."""
+    with tempfile.TemporaryDirectory(prefix='codename-kaiju-') as place:  # root's alone
+        paths = [os.path.join(place, name) for name in (VERSION_FILE, SIGNATURE_FILE)]
+        for path, name in zip(paths, (VERSION_FILE, SIGNATURE_FILE)):
+            with open(path, 'wb') as f:
+                f.write(files[name])
+        return any(laptop.run([PYTHON, '-I', os.path.join(laptop.system_path(HELPER_PLACE), rescue), 'check', *paths])[0] == 0
+                   for rescue in rescues)
 
 
 def download_file(laptop, tag, name, what):
@@ -809,7 +853,9 @@ def update_rescue(laptop, folder, program, version_file, signature):
 
 # repair: the line Codename: Kaiju's pages show when the helper cannot be repaired by itself. It is the newest Version's
 # program, so now/, the files of the Version that runs, stays as it is; one that cannot be read is filled again with that
-# Version's files, as without it no Version is found and no helper handed over to. Like the install it trusts GitHub.
+# Version's files, as without it no Version is found and no helper handed over to. It runs as root on a computer that
+# has the owner's keys already, in the rescue program: a Version they did not sign is refused before anything but its
+# Version file and signature is downloaded, and before any helper is put in or started.
 def repair(laptop, tag):
     owner = owner_behind_sudo(laptop, 'repairs its helper')
     if not all(os.path.isfile(os.path.join(owner.folder, f)) for f in (COMPOSE_FILE, '.env')) or \
@@ -823,7 +869,7 @@ def repair(laptop, tag):
     if runs and number(tag[1:]) < number(runs):
         raise Stop(f'Codename: Kaiju {tag[1:]} is older than Codename: Kaiju {runs}, which runs. Nothing was changed.\n'
                    "Copy the line again from Codename: Kaiju's page.")
-    files = download_version(laptop, tag)
+    files = download_version(laptop, tag, signed=True)
     lost = now is None and not os.path.lexists(os.path.join(laptop.system_path(HELPER_PLACE), BEGUN))
     old = files if runs == tag[1:] else lost and runs and files_of(laptop, runs)
     try:
@@ -846,7 +892,7 @@ def repair(laptop, tag):
 def files_of(laptop, version):
     """The files of a Version that is not this program's, or None: the helper is repaired without them too."""
     try:
-        return download_version(laptop, f'v{version}', own=False)
+        return download_version(laptop, f'v{version}', own=False, signed=True)
     except Stop as e:
         print(f"Codename: Kaiju {version}'s files are not all there: {str(e).splitlines()[0]}")
         return None
@@ -987,8 +1033,10 @@ def answers(laptop, port):
 
 
 def compose(folder):
-    """Docker Compose, on the folder's compose project."""
-    return ['docker', 'compose', '--project-directory', folder]
+    """Docker Compose, on the folder's compose project: the project and its one compose file named, so Compose never reads a
+    docker-compose.override.yml or another file left in the folder, which could start other images or give a container more
+    of the computer. The folder's .env is still read, from the project's folder."""
+    return ['docker', 'compose', '--project-directory', folder, '-p', PROJECT, '-f', os.path.join(folder, COMPOSE_FILE)]
 
 
 def not_running(laptop, folder):
@@ -1112,9 +1160,10 @@ def remove(laptop):
                     'Docker and copy the removal line again:\n  sudo systemctl start docker')
     else:
         left += remove_containers(laptop)
-        left += remove_images(laptop, folder)
+        left += remove_images(laptop, owner)
     remove_icon(owner)
     remove_helper(laptop)
+    remove_helper_marks(owner)
     done = 'Codename: Kaiju is partly removed (what is left is said below).' if left else 'Codename: Kaiju is removed.'
     if os.path.isdir(folder):
         print(f'\n{done} Kept {folder}, with your settings: copy the install line on a Release page to\n'
@@ -1155,24 +1204,43 @@ def docker_remove(laptop, rm, names, what, was):
     return []
 
 
-def remove_images(laptop, folder):
+COMPOSE_LIMIT = 1 << 20  # bytes of a compose file read for its images; the published one is a few hundred
+
+
+def remove_images(laptop, owner):
     """Removes the images named by fingerprint in the folder's compose file and in those the helper keeps: the Version
     before's, and those of an update that was under way."""
     kept = [f'{dot}{name}{end}' for name in (NOW, BEFORE) for dot, end in (('', ''), ('.', '.new'), ('.', '.old'))]
     refs, found = {}, False
-    for place in (folder, *(os.path.join(laptop.system_path(HELPER_PLACE), name) for name in kept)):
-        with contextlib.suppress(OSError), open(os.path.join(place, COMPOSE_FILE), errors='replace') as f:
-            for ref in image_refs(f.read()):
+    for top, names in ((owner.home, (FOLDER,)), *((laptop.system_path(HELPER_PLACE), (name,)) for name in kept)):
+        text = compose_text(top, names)
+        if text is not None:
+            for ref in image_refs(text):
                 refs.setdefault(ref.split('@')[1], ref)
             found = True
     if not found:
-        print(f'There is no compose file in {folder} naming Codename: Kaiju\'s images, so no image was removed')
+        print(f'There is no compose file in {owner.folder} naming Codename: Kaiju\'s images, so no image was removed')
     return remove_these_images(laptop, refs.values())
 
 
+def compose_text(top, names):
+    """The compose file in <top>/<names...> as text, or None: none there, or a link, a folder or a pipe in its place (a
+    link is never followed, the folders' names neither), or one past COMPOSE_LIMIT."""
+    try:
+        with folder_fd(top, names) as folder, open_entry(folder, COMPOSE_FILE) as fd:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            with open(fd, 'rb', closefd=False) as f:
+                data = f.read(COMPOSE_LIMIT + 1)
+    except OSError:
+        return None
+    return None if len(data) > COMPOSE_LIMIT else data.decode(errors='replace')
+
+
 def image_refs(compose_text):
-    """The images a compose file names by fingerprint."""
-    return re.findall(r'^\s+image:\s*["\']?(\S+?@sha256:[0-9a-f]{64})', compose_text, re.M)
+    """The images a compose file names by fingerprint. The indent is spaces and tabs only, so blank lines are not tried
+    from every start."""
+    return re.findall(r'^[ \t]+image:\s*["\']?(\S+?@sha256:[0-9a-f]{64})', compose_text, re.M)
 
 
 def remove_these_images(laptop, refs):
@@ -1199,34 +1267,61 @@ def remove_these_images(laptop, refs):
 def remove_icon(owner):
     found = False
     for names in (DESKTOP_ENTRY, ICON):
-        try:
-            with folder_fd(owner.home, names[:-1]) as folder:
-                os.unlink(names[-1], dir_fd=folder)  # a link there is taken off itself, never what it points at
-            found = True
-        except (FileNotFoundError, NotADirectoryError):
-            pass
-        except OSError as e:
-            if e.errno != errno.ELOOP:  # a folder on the way that is a link: not Codename: Kaiju's to touch
-                raise
+        for name in (names[-1], f'.{names[-1]}.new'):  # and what a write cut off left beside it (swap_in)
+            try:
+                with folder_fd(owner.home, names[:-1]) as folder:
+                    os.unlink(name, dir_fd=folder)  # a link there is taken off itself, never what it points at
+                found |= name == names[-1]
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            except OSError as e:
+                if e.errno != errno.ELOOP:  # a folder on the way that is a link: not Codename: Kaiju's to touch
+                    raise
     print('Removed the Codename: Kaiju icon' if found else 'The Codename: Kaiju icon was already gone')
 
 
+# Where `systemctl enable` links each service that starts by itself; disable takes the link off, and the removal does too.
+WANTS = {HELPER_UNIT: 'multi-user.target.wants', RESCUE_TIMER: 'timers.target.wants'}
+
+
 def remove_helper(laptop):
-    """The rescue program goes first, so it cannot put the helper back."""
-    units = [u for u in (RESCUE_TIMER, RESCUE_UNIT, HELPER_UNIT)
-             if os.path.lexists(os.path.join(laptop.system_path(UNIT_PLACE), u))]
+    """The rescue program goes first, so it cannot put the helper back. With them go their start links and what a write cut
+    off left beside them, also when the services themselves are gone already."""
+    units_place = laptop.system_path(UNIT_PLACE)
+    units = [u for u in (RESCUE_TIMER, RESCUE_UNIT, HELPER_UNIT) if os.path.lexists(os.path.join(units_place, u))]
+
+    def leftovers():
+        return [p for p in (*(os.path.join(units_place, f'.{u}.new') for u in (RESCUE_TIMER, RESCUE_UNIT, HELPER_UNIT)),
+                            *(os.path.join(units_place, wants, u) for u, wants in WANTS.items())) if os.path.lexists(p)]
     place = laptop.system_path(HELPER_PLACE)
-    if not units and not os.path.lexists(place):
+    if not units and not leftovers() and not os.path.lexists(place):
+        shutil.rmtree(laptop.system_path(RUN_PLACE), ignore_errors=True)  # its sign of life, which a restart would empty too
         print("Codename: Kaiju's helper was already gone")
         return
     for unit in units:
         laptop.run(['systemctl', 'stop', unit] if unit == RESCUE_UNIT else ['systemctl', 'disable', '--now', unit])
-        os.remove(os.path.join(laptop.system_path(UNIT_PLACE), unit))
-    if units:
-        laptop.run(['systemctl', 'daemon-reload'])
+        os.remove(os.path.join(units_place, unit))
+    for left in leftovers():
+        os.remove(left)  # a link goes itself, never what it points at
+    laptop.run(['systemctl', 'daemon-reload'])
     shutil.rmtree(place, ignore_errors=True)
     shutil.rmtree(laptop.system_path(RUN_PLACE), ignore_errors=True)
     print("Removed Codename: Kaiju's helper and its rescue program")
+
+
+def remove_helper_marks(owner):
+    """The helper's own files in the settings folder, which are no settings: its sign of life (Codename: Kaiju would look for
+    a helper that is not there), a helper Codename: Kaiju fetched for the rescue program, whole or half, and a request to
+    update. Everything else there stays. A settings folder that is a link is not followed."""
+    try:
+        with folder_fd(owner.home, (FOLDER, 'config')) as config:
+            for name in (ALIVE_FILE, NEW_HELPER, f'.{NEW_HELPER}.part', REQUEST_FILE):
+                take_away(config, name)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as e:
+        if e.errno != errno.ELOOP:
+            raise
 
 
 # --- run: the helper's loop, run as root by its service. It reads only fixed files, as data, and never runs
@@ -1535,13 +1630,7 @@ class Looking:
 
     def owner_signed(self, files):
         """Whether the rescue program finds the signature right for the Version file, both given as bytes by name."""
-        with tempfile.TemporaryDirectory(prefix='codename-kaiju-') as place:  # root's alone
-            paths = [os.path.join(place, name) for name in (VERSION_FILE, SIGNATURE_FILE)]
-            for path, name in zip(paths, (VERSION_FILE, SIGNATURE_FILE)):
-                with open(path, 'wb') as f:
-                    f.write(files[name])
-            rescue = os.path.join(self.laptop.system_path(HELPER_PLACE), RESCUE_FILE)
-            return self.laptop.run([PYTHON, '-I', rescue, 'check', *paths])[0] == 0
+        return owner_signed(self.laptop, files)
 
     def hear_installed(self, installed):
         """The Version that runs says where to look too: it may have come from a new place by hand, or have been put in
@@ -2405,8 +2494,7 @@ class Update:
                                 raise
                             os.replace(f'.{name}.old', name, src_dir_fd=folder, dst_dir_fd=folder)
                             os.fsync(folder)
-            this = [*compose(self.folder), '-p', PROJECT, '-f', os.path.join(self.folder, COMPOSE_FILE)]
-            code, _, errors = self.laptop.run([*this, 'up', '-d', '--remove-orphans'], cwd=self.folder, limit=START_LIMIT)
+            code, _, errors = self.laptop.run([*compose(self.folder), 'up', '-d', '--remove-orphans'], cwd=self.folder, limit=START_LIMIT)
         if code != 0:
             raise Stop(f'Codename: Kaiju {number} did not start: {one_line(errors)}')
 

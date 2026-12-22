@@ -165,25 +165,6 @@ const scenarios = [
     },
   },
   {
-    id: 'a Health check opt-out above the Source it played: Poke the Beast names its place in the Player\'s list (the 2nd)',
-    async run(w) {
-      const [optedOut] = offerMario({ backend: w.backend, indexer: w.second }, [{ kind: 'healthy' }], { top: 41 });
-      const [played] = offerMario(w, [{ kind: 'healthy' }]);
-      const saved = w.configData.play;
-      w.configData.play = { ...saved, healthCheckIndexers: { Second: false } };
-      try {
-        await withIndexers(w, [{ entry: parity(w) }, { entry: w.second.entry }], async () => {
-          const r = await w.tryIt();
-          assert.equal(r.json.ok, true, JSON.stringify(r.json));
-          assert.equal(r.json.found, 2, JSON.stringify(r.json));
-          assert.equal(r.json.played?.title, played.title, JSON.stringify(r.json));
-          assert.equal(r.json.played?.place, 2, `the opted-out ${optedOut.title} is the top of the list: ` + JSON.stringify(r.json));
-          assert.equal(r.json.skipped, 0, JSON.stringify(r.json));
-        });
-      } finally { w.configData.play = saved; }
-    },
-  },
-  {
     id: 'a refusing indexer\'s two Sources above the Source it played, one passed by after the refusal: both count as skipped',
     async run(w) {
       const refused = offerMario({ backend: w.backend, indexer: w.refusing }, [{ kind: 'refused' }, { kind: 'refused' }], { top: 60 });

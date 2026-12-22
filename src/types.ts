@@ -26,9 +26,8 @@ import type { EntryStyle } from './config/entryStyle.js';
 export interface Stream {
   name?: string;           // Addon name shown in stream list
   title?: string;          // Stream description (quality, size, etc)
-  url?: string;            // Direct video URL (we won't use this)
-  externalUrl?: string;    // NZB download link (what we'll use!)
-  infoHash?: string;       // For torrents (not needed for us)
+  url?: string;            // Play URL served by Codename: Kaiju
+  externalUrl?: string;    // Optional external URL per Stremio Stream spec
   behaviorHints?: {
     notWebReady?: boolean; // True = can't play in browser
     bingeGroup?: string;   // Groups streams for Stremio auto-play/binge watching
@@ -46,8 +45,6 @@ export interface UsenetIndexer {
   caps?: IndexerCaps;  // Discovered capabilities from ?t=caps: the IDs Kaiju Search asks it by
   pagination?: boolean; // Enable paginated search (default false)
   maxPages?: number;    // Max extra pages to fetch when pagination enabled (1-10, default 3)
-  timeoutEnabled?: boolean; // Enable request timeout (default true)
-  timeout?: number;         // Request timeout in seconds, 0.5s steps (1-120, default 8)
   /** A backup indexer: Kaiju Search asks it for a title only when the others found no sure Source the
    *  list keeps. Off when absent. */
   backup?: boolean;
@@ -62,36 +59,11 @@ export interface IndexerCaps {
 
 // Default timeout for indexer search requests (seconds). 15s balances
 // responsiveness on fast networks with headroom for slower indexers;
-// users can raise the per-indexer value (max 45s).
+// SEARCH_TIMEOUT overrides every indexer (1-45s).
 export const DEFAULT_INDEXER_TIMEOUT_SECONDS = 15;
 
 /** The AltMount category new imports go under when none is set: the one home of the default. */
 export const DEFAULT_ALTMOUNT_CATEGORY = 'codename-kaiju';
-
-// Raw result origin discriminator.
-export type ResultOrigin = 'indexer';
-
-// Shape used by dedup, sort, score, and stream-builder. The indexer searchers
-// return loosely-typed objects today; this interface documents the contract.
-export interface RawResult {
-  origin: ResultOrigin;
-  title: string;
-  link: string;          // dedup key — see src/addon/dedup.ts
-  nzbUrl: string;        // same as link
-  size: number;
-  indexerName: string;
-  pubDate?: string;
-  quality?: string;
-  codec?: string;
-  source?: string;
-  audioTag?: string;
-  visualTag?: string;
-  edition?: string;
-  releaseGroup?: string;
-  language?: string;
-  isSeasonPack?: boolean;
-  duration?: string;
-}
 
 // The title lookups' keys. The search switches that sat beside them are fixed (config/searchSwitches.ts).
 export interface SearchConfig {
@@ -108,9 +80,6 @@ export interface Config {
   /** Field Notes: titles, release names and usernames are written to the log too (src/utils/appLog.ts). */
   detailedLog: boolean;
   indexers: UsenetIndexer[];
-  proxyMode?: 'disabled' | 'http';  // Proxy mode for indexer requests
-  proxyUrl?: string;           // HTTP proxy URL (e.g. http://localhost:8888)
-  proxyIndexers?: Record<string, boolean>;  // Per-indexer proxy toggle
   searchConfig?: SearchConfig; // The title lookups' keys
   filters?: FilterConfig;       // Sorting and filtering options (default/fallback)
   healthChecks?: HealthCheckConfig; // Health check settings for NZB verification
@@ -151,17 +120,15 @@ export interface UsenetProvider {
 // Source is played (Play-time check); the list-time Smart and Fixed settings were deleted.
 export interface HealthCheckConfig {
   providers: UsenetProvider[];   // Usenet providers for article checking
-  maxTotalConnections: number;   // Total Usenet connections health checks may hold at once, all checks and providers combined
   verifyTlsCertificates: boolean; // Reject NNTP servers with invalid TLS certificates (default on)
 }
 
-/** How the Play entry, the Ambush and walking on play (always on). Only `whenToResolve`, `healthCheckIndexers`
- *  and `oddNamesLookedUp` are saved settings; the rest is env only, for tuning. */
+/** How the Play entry, the Ambush and walking on play (always on). Only `whenToResolve` and `oddNamesLookedUp` are
+ *  saved settings; the rest is env only, for tuning. */
 export interface PlayConfig {
   whenToResolve: 'on-results' | 'on-tile-selection';   // When the Play entry's Walk begins — on the list request (the Ambush, the default) or on a press of the Play entry
   candidateCount: number;              // Sources the Play-time check checks at once, top down (1-10, default 3; env only)
   waitTimes: { movies: number; tv: number; seasonPack: number };  // Backend prepare wait times (0-90s, 0 = wait forever; env only)
-  healthCheckIndexers?: Record<string, boolean>;
   /** When an odd name is looked up (the name lookup): before the list goes out, the list waiting for the answers
    *  (the default), or when the Hunt is about to grab the Source, the list going out at once. */
   oddNamesLookedUp: 'before-list' | 'at-play';
@@ -226,5 +193,4 @@ export interface NZBSearchResult {
     files?: string;     // Number of files
   };
   duration?: number;                   // Duration in seconds, when a searcher gives one (none does today)
-  searchExitIp?: string;               // Proxy exit IP at search time. Used by verifyProxyCircuit to detect search/grab IP mismatch. In-memory only, never persisted.
 }

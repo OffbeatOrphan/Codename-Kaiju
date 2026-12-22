@@ -121,6 +121,73 @@ class TheInstall(SetUp):
 
 
 class TheRepairLine(SetUp):
+    """The Versions here are signed by a throwaway key, which the rescue program the install put in holds."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.key, cls.stranger = ThrowawayKey(), ThrowawayKey()
+        cls.rescue = rescue_program(cls.key.public).encode()
+
+    def setUp(self):
+        super().setUp()
+        self.laptop.downloads = self.release(TAG)
+
+    def release(self, tag, **more):
+        return release_files(tag, version_compose(), **{'rescue': self.rescue, 'key': self.key, **more})
+
+    def refused_before_any_other_download(self, tag, words):
+        """The repair line refuses, having downloaded only the Version file and its signature and changed nothing."""
+        before = tree(self.laptop.root), tree(self.home)
+        self.laptop.ran.clear()
+        self.laptop.asked.clear()
+        code, out = self.run_program('repair', tag)
+        self.assertEqual(code, 1, out)
+        for said in (words, 'Nothing was changed'):
+            self.assertIn(said, out)
+        self.assertNotIn('Traceback', out)
+        release = RELEASE.replace(TAG, tag)
+        self.assertEqual(self.laptop.asked, [release + 'codename-kaiju-version.json', release + 'codename-kaiju-version.json.sig'])
+        self.assertEqual([a for a in self.laptop.ran if a[0] != '/usr/bin/python3'], [], 'something but the check ran')
+        self.assertEqual((tree(self.laptop.root), tree(self.home)), before)
+        return out
+
+    def test_a_version_the_keys_on_the_computer_did_not_sign_is_refused_before_its_programs_are_downloaded(self):
+        self.installed()
+        stranger = rescue_program(self.stranger.public).encode()
+        for why, release in (
+                ('no signature', self.release(TAG, key=None)),
+                ('a cut signature', self.release(TAG, key=None, signature=b'x' * 10)),
+                ("a stranger's signature", self.release(TAG, key=self.stranger)),
+                # the Release's own rescue program holds the stranger's key: only the one on the computer counts
+                ('a rescue program of its own', self.release(TAG, key=self.stranger, rescue=stranger))):
+            with self.subTest(why):
+                self.laptop.downloads = release
+                self.refused_before_any_other_download(TAG, 'not found to be signed by the owner')
+
+    def test_without_a_rescue_program_on_the_computer_to_check_it_nothing_is_taken(self):
+        self.installed()
+        for broken in ('rescue.py', 'now/rescue.py'):
+            self.put(f'{PLACE}/{broken}', b'broken')
+        out = self.refused_before_any_other_download(TAG, 'not found to be signed by the owner')
+        self.assertIn('removal line', out)
+
+    def test_a_signed_version_goes_in_though_the_rescue_program_beside_the_helper_is_broken(self):
+        self.installed()
+        self.put(f'{PLACE}/rescue.py', b'broken')
+        code, out = self.run_program('repair', TAG)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read(f'{PLACE}/rescue.py'), self.rescue)
+
+    def test_by_a_newer_versions_line_the_files_of_the_one_that_runs_are_taken_only_signed(self):
+        self.installed()
+        os.remove(self.at(f'{PLACE}/now/codename-kaiju-version.json'))
+        self.laptop.downloads = {**self.release(TAG, key=self.stranger), **self.release('v0.1.1')}
+        code, out = self.run_program('repair', 'v0.1.1')
+        self.assertEqual(code, 0, out)
+        self.assertIn('offers no newer Version', out)
+        self.assertNotIn(RELEASE + 'codename_kaiju.py', self.laptop.asked)
+        self.assertFalse(os.path.exists(self.at(f'{PLACE}/now/codename-kaiju-version.json')))
+
     def test_it_sets_up_both_programs_again_and_touches_no_setting_and_no_container(self):
         self.laptop.listening = {1337}  # so Codename: Kaiju is on 1338
         self.installed()
@@ -136,7 +203,7 @@ class TheRepairLine(SetUp):
         self.assertEqual(self.read(f'{PLACE}/rescue.py'), self.read(f'{PLACE}/now/rescue.py'))
         self.assertTrue(self.unit('codename-kaiju-helper.service')['Service']['ExecStart'].endswith(f'run "{self.folder}" 1338'))
         self.assertEqual((tree(self.folder), self.laptop.containers), (settings, containers))
-        self.assertFalse([a for a in self.laptop.ran if a[0] != 'systemctl'])
+        self.assertFalse([a for a in self.laptop.ran if a[0] != 'systemctl' and a[3:4] != ['check']])  # the signature's check, else only services
         self.assertIn(['restart', 'codename-kaiju-helper.service'], self.services())
         self.assertIn('settings were not touched', out)
 
@@ -178,7 +245,7 @@ class TheRepairLine(SetUp):
                 self.installed()
                 whole = tree(self.at(f'{PLACE}/now'))
                 os.remove(self.at(f'{PLACE}/now/codename-kaiju-version.json'))
-                self.laptop.downloads.update(release_files('v0.1.1', version_compose()))
+                self.laptop.downloads.update(self.release('v0.1.1'))
                 if not there:
                     del self.laptop.downloads[RELEASE + 'rescue.py']
                 self.put(f'{PLACE}/codename_kaiju.py', b'broken')

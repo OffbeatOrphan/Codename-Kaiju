@@ -22,9 +22,9 @@ jobs:
     name: 'Small tests: app'
     if: github.repository_owner == 'OffbeatOrphan'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -35,23 +35,29 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
             needed="$(node scripts/small-test.mjs needed app HEAD^1 HEAD)"
+            docker_needed="$(node scripts/small-test.mjs needed docker HEAD^1 HEAD)"
           else
             needed=yes
+            docker_needed=yes
           fi
           echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
+          echo "docker_needed=$docker_needed" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.scope.outputs.needed != 'no'
         with:
           node-version: 24
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.scope.outputs.needed != 'no'
       - name: Install the settings app's dependencies
         if: steps.scope.outputs.needed != 'no'
-        run: npm ci --prefix ui --no-audit --no-fund
+        run: npm ci --prefix ui --ignore-scripts --no-audit --no-fund
       - name: Build, upstream guard on built files, unit tests and type-check
         if: steps.scope.outputs.needed != 'no'
         run: npm run build && npm run build:ui && node scripts/upstream-guard.mjs --built && npm run test:unit && npm run typecheck:tests
+      - name: Build and smoke-check container image
+        if: steps.scope.outputs.docker_needed == 'yes'
+        run: bash scripts/verify-container.sh
       - name: Working tree is clean after build and tests
         run: |
           git status --porcelain
@@ -63,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 2

@@ -300,8 +300,8 @@ export function createAltmountBackend(settings: AltmountSettings): Backend {
       const isCancelled = () => opts.isCancelled?.() === true || stop?.aborted === true;
       if (!settings.apiKey) throw configError('API key');
       const apiKey = settings.apiKey;
-      // Codename: Kaiju grabs the NZB itself (proxy exit-IP check, validation, grab
-      // tracking) through the shared step, and uploads it.
+      // Codename: Kaiju grabs the NZB itself (size and redirect limits, validation,
+      // grab tracking) through the shared step, and uploads it.
       let grabbed: Awaited<ReturnType<typeof grabSourceNzb>>;
       try {
         grabbed = await grabSourceNzb(source, { budgetMs: timeoutMs, logPrefix, stopChecks, stop, goesLast });

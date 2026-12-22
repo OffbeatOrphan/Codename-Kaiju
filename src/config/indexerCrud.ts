@@ -12,10 +12,6 @@ export function getIndexers(): UsenetIndexer[] {
   return [...configData.indexers];
 }
 
-export function getIndexer(name: string): UsenetIndexer | undefined {
-  return configData.indexers.find(i => i.name === name);
-}
-
 export function addIndexer(indexer: Omit<UsenetIndexer, 'enabled'>): UsenetIndexer {
   return changeConfig(() => {
     const newIndexer: UsenetIndexer = {
@@ -68,9 +64,6 @@ export function deleteIndexer(name: string): void {
     }
 
     configData.indexers.splice(index, 1);
-
-    // Clean up the orphaned proxy entry for the deleted indexer
-    if (configData.proxyIndexers) delete configData.proxyIndexers[name];
 
     saveConfigFile(configData);
   });

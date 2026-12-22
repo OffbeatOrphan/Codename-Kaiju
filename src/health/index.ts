@@ -12,7 +12,7 @@ export type { HealthStatus, HealthCheckResult, NzbFile, NzbParseResult, HealthCh
 export { cacheNzbContent, getCachedNzbContent } from './nzbContentCache.js';
 
 // NZB parsing
-export { CircuitChangedError, downloadAndParseNzb } from './nzbParser.js';
+export { downloadAndParseNzb } from './nzbParser.js';
 
 // File classification
 export { extractFilename, isVideoFile, isCompressedArchive } from './fileClassifier.js';

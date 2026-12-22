@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { configData } from '../../src/config/index.ts';
-import addon, { clearSearchCache } from '../../src/addon/index.ts';
+import { clearSearchCache, streamsFor } from '../../src/addon/index.ts';
 import { kaijuSearch, type SearchContext } from '../../src/addon/searchOrchestrator.ts';
 import { requestContext } from '../../src/requestContext.ts';
 import { listRuleOf } from './list-rule-of.ts';
@@ -188,8 +188,6 @@ async function makeFakeIndexer(name: string) {
         url: `${baseUrl}/api`,
         apiKey: `key-${name.toLowerCase()}`,
         enabled: true,
-        timeoutEnabled: true,
-        timeout: 1,
         ...(backup ? { backup: true } : {}),
         caps: { version: 2, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q', 'imdbid', 'season', 'ep'] },
       };
@@ -305,12 +303,15 @@ const saved = {
   devDiagnostics: configData.devDiagnostics,
   play: configData.play,
 };
+const savedSearchTimeout = process.env.SEARCH_TIMEOUT;
 
 const alpha = await makeFakeIndexer('Alpha');
 const beta = await makeFakeIndexer('Beta');
 const gamma = await makeFakeIndexer('Gamma');
 
 after(() => {
+  if (savedSearchTimeout === undefined) delete process.env.SEARCH_TIMEOUT;
+  else process.env.SEARCH_TIMEOUT = savedSearchTimeout;
   console.log = origConsoleLog;
   console.error = origConsoleError;
   console.warn = origConsoleWarn;
@@ -327,6 +328,7 @@ after(() => {
 });
 
 beforeEach(() => {
+  process.env.SEARCH_TIMEOUT = '1';
   lateDone.clear();
   clearSearchCache();
   configData.searchConfig = {};
@@ -361,7 +363,7 @@ async function askStreams(type: 'movie' | 'series', id: string) {
   const logs = await captureLogs(async () => {
     out = await requestContext.run(
       { baseUrl: 'http://127.0.0.1:7000', pathPrefix: '', manifestKey: 'unit-test-manifest' },
-      () => addon.get('stream', type, id),
+      () => streamsFor(type, id),
     );
   });
   for (const line of logs.split('\n')) observeLateLine(line);

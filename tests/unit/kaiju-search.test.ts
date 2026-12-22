@@ -181,10 +181,10 @@ const serve = (body: string) => listen(http.createServer((_req, res) => {
 }));
 
 test("caps read from an indexer's reply list the IDs each kind of search takes", async () => {
-  const fromDs = await quiet(() => serve(DS_CAPS).then(url => fetchIndexerCaps(url, 'k', 'DrunkenSlug')));
+  const fromDs = await quiet(() => serve(DS_CAPS).then(url => fetchIndexerCaps(url, 'k')));
   assert.deepEqual(fromDs, { version: CAPS_VERSION, movieSearchParams: ['q', 'imdbid'],
     tvSearchParams: ['q', 'vid', 'tvdbid', 'traktid', 'rid', 'tvmazeid', 'imdbid', 'tmdbid', 'season', 'ep'] });
-  const fromNinja = await quiet(() => serve(NINJA_CAPS).then(url => fetchIndexerCaps(url, 'k', 'NinjaCentral')));
+  const fromNinja = await quiet(() => serve(NINJA_CAPS).then(url => fetchIndexerCaps(url, 'k')));
   assert.deepEqual(fromNinja, { version: CAPS_VERSION, movieSearchParams: ['q', 'imdbid', 'genre'],
     tvSearchParams: ['q', 'rid', 'tvdbid', 'imdbid', 'tvmazeid', 'season', 'ep'] });
 });
@@ -194,7 +194,7 @@ test('an indexer whose caps say a kind of search is not available (available="no
   const noIds = await listen(fakeIndexer('NoIds', [], {}, [NAME_ONLY], asked)); // it refuses every ID query
   const reply = DS_CAPS.replace('<movie-search available="yes" supportedParams="q,imdbid"/>',
     '<movie-search available="no" supportedParams=""/>'); // the shape of its own audio-search line
-  const fetched = await quiet(() => serve(reply).then(url => fetchIndexerCaps(url, 'k', 'NoIds')));
+  const fetched = await quiet(() => serve(reply).then(url => fetchIndexerCaps(url, 'k')));
   assert.deepEqual(fetched.movieSearchParams, []);
   assert.equal(fetched.version, CAPS_VERSION, 'marked as read by this reader: its empty list means not available');
   configData.indexers = [{ name: 'NoIds', url: noIds, apiKey: 'k', enabled: true, caps: fetched }];
@@ -216,11 +216,11 @@ test('caps saved before caps were marked read (legacy, no version) read an empty
 
 test('caps that cannot be read stay unknown, so the indexer is still asked by IMDb', async () => {
   // a Newznab <error> sent with HTTP 200 (a wrong key, a reached limit) holds no caps: the fetch fails, nothing is kept
-  await assert.rejects(quiet(() => serve(WRONG_KEY).then(url => fetchIndexerCaps(url, 'k', 'DrunkenSlug'))),
+  await assert.rejects(quiet(() => serve(WRONG_KEY).then(url => fetchIndexerCaps(url, 'k'))),
     /error 403: Incorrect user credentials \(wrong API key\)/);
   // a kind whose line names no supportedParams is unknown, not "no ID"
   const noParams = DS_CAPS.replace('<movie-search available="yes" supportedParams="q,imdbid"/>', '<movie-search available="yes"/>');
-  const fetched = await quiet(() => serve(noParams).then(url => fetchIndexerCaps(url, 'k', 'DrunkenSlug')));
+  const fetched = await quiet(() => serve(noParams).then(url => fetchIndexerCaps(url, 'k')));
   assert.equal(fetched.movieSearchParams, undefined);
 
   const asked: Asked[] = [];

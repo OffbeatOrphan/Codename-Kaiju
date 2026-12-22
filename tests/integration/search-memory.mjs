@@ -233,16 +233,19 @@ const scenarios = [
     name: 'an indexer that does not answer leaves Search memory as it is',
     run: async w => withKeys(w, async () => {
       const saved = w.configData.indexers;
+      const savedTimeout = process.env.SEARCH_TIMEOUT;
       const refusing = await listen(req => req.socket.destroy());
       const asked = [];
       try {
         w.configData.indexers = [{ ...saved[0], url: refusing }];
         asked.push(await listOnly(w, 6, HEIST));
-        w.configData.indexers = [{ ...saved[0], timeoutEnabled: true, timeout: 1 }];
+        w.configData.indexers = saved;
+        process.env.SEARCH_TIMEOUT = '1';
         w.indexer.slow(3000);
         asked.push(await listOnly(w, 7, HEIST));
       } finally {
         w.configData.indexers = saved;
+        if (savedTimeout === undefined) delete process.env.SEARCH_TIMEOUT; else process.env.SEARCH_TIMEOUT = savedTimeout;
         w.indexer.slow(0);
       }
       assert.ok(asked[1].queries.includes(`${HEIST_QUERY} S01E07`), `episode 7 asked the remembered way: ${JSON.stringify(asked[1].queries)}`);

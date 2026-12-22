@@ -1,6 +1,5 @@
 // Zyclops is deleted entirely: no code, route, setting or mark is left in Codename: Kaiju's server, its
-// settings app or the env example. It may still be named by the drop list, which removes its settings from an old
-// config (src/config/deletedSettingsMigration.ts), and by a line that notes its deletion. How a search works
+// settings app or the env example (only comments noting its deletion). How a search works
 // without it: search-old-config.mjs.
 // The search switches went with it: none is read from the config any more (src/config/searchSwitches.ts holds them).
 // Run: npm run test:unit
@@ -16,12 +15,9 @@ function files(dir: string): string[] {
   });
 }
 
-const DROP_LIST = path.join('src', 'config', 'deletedSettingsMigration.ts');
-
 test('no Zyclops code, route, setting or mark is left in the server, the settings app or the env example', () => {
   const found: string[] = [];
   for (const file of [...files('src'), ...files(path.join('ui', 'src')), '.env.example']) {
-    if (file === DROP_LIST) continue;
     fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
       if (/zyclops/i.test(line) && !/\b(deleted|removed|dropped)\b/i.test(line)) found.push(`${file}:${i + 1}: ${line.trim()}`);
     });

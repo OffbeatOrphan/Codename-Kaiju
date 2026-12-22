@@ -46,21 +46,21 @@ try {
   const groups = (page) => results(page).getByRole('group').evaluateAll((gs) => gs.map((g) => [g.getAttribute('aria-label'),
     [...g.querySelectorAll('[role=option]')].map((o) => o.querySelector('[data-label]')?.textContent)]));
 
-  await check('/ focuses the search; "proxy" and Enter land on the indexer proxy setting', async () => {
+  await check('/ focuses the search; "subscriber" and Enter land on the TVDB key setting', async () => {
     const { ctx, page } = await open();
     await page.goto(base + '/status');
     await heading(page).filter({ hasText: 'Status' }).waitFor();
     await page.keyboard.press('/');
     assert.equal(await box(page).evaluate((e) => e === document.activeElement), true, '/ focuses the search box');
     assert.equal(await box(page).inputValue(), '', 'the / is not typed into the box');
-    await page.keyboard.type('proxy');
+    await page.keyboard.type('subscriber');
     await results(page).waitFor();
-    assert.deepEqual(await groups(page), [['Settings', ['Indexer proxy']]]);
+    assert.deepEqual(await groups(page), [['Settings', ['TVDB key and PIN']]]);
     await page.keyboard.press('Enter');
     await heading(page).filter({ hasText: 'Indexers' }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/indexers');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-search-target="indexer-proxy"]'));
-    assert.equal((await focused(page)).target, 'indexer-proxy', 'focus is on the indexer proxy setting');
+    await page.waitForFunction(() => document.activeElement?.closest('[data-search-target="tvdb-key"]'));
+    assert.equal((await focused(page)).target, 'tvdb-key', 'focus is on the TVDB key setting');
     assert.equal(await results(page).count(), 0, 'the results closed');
     assert.equal(await box(page).inputValue(), '', 'the box is empty again');
     await ctx.close();
@@ -115,17 +115,17 @@ try {
     await page.keyboard.type('index');
     await results(page).waitFor();
     // The Indexers page has entries of its own; their detail ("Indexers, Title lookups") counts as words.
-    assert.deepEqual(await groups(page), [['Pages', ['Indexers']], ['Settings', ['Indexer proxy', 'TMDB key', 'TVDB key and PIN']], ['Actions', ['Add indexer']]]);
+    assert.deepEqual(await groups(page), [['Pages', ['Indexers']], ['Settings', ['TMDB key', 'TVDB key and PIN']], ['Actions', ['Add indexer']]]);
     const selected = () => results(page).locator('[role=option][aria-selected=true] [data-label]').textContent();
     assert.equal(await selected(), 'Indexers', 'the first result is chosen');
     await page.keyboard.press('ArrowDown');
-    assert.equal(await selected(), 'Indexer proxy');
+    assert.equal(await selected(), 'TMDB key');
     assert.equal(await box(page).getAttribute('aria-activedescendant'),
       await results(page).locator('[role=option][aria-selected=true]').getAttribute('id'), 'the box names the chosen result');
     await page.keyboard.press('ArrowUp');
     assert.equal(await selected(), 'Indexers');
     await box(page).fill('zzzz nothing');
-    await page.getByRole('status').filter({ hasText: 'Nothing matches “zzzz nothing”. Try a page or a setting’s name, such as Indexers or proxy.' }).waitFor();
+    await page.getByRole('status').filter({ hasText: 'Nothing matches “zzzz nothing”. Try a page or a setting’s name, such as Indexers or TMDB.' }).waitFor();
     assert.equal(await results(page).count(), 0, 'no empty list');
     await page.keyboard.press('Enter');
     assert.equal(new URL(page.url()).pathname, '/status', 'Enter with nothing found stays put');

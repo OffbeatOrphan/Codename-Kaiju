@@ -378,7 +378,6 @@ try {
         }
         await page.reload();
         await page.getByRole('button', { name: /Update API key/ }).waitFor();
-        await page.getByRole('button', { name: /Indexer proxy/ }).click();
       },
       edit: async (page) => {
         await page.getByRole('button', { name: /Update API key/ }).click();

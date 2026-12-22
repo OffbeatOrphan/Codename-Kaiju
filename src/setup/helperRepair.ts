@@ -70,7 +70,7 @@ export class HelperRepair {
 
   /**
    * The newest Version's program with `repair <tag>`: the last one fetched or the one being updated to (`to`),
-   * whichever is higher, but never older than the one that runs. Only a tag and a repo name of the right form go into it, as it runs with sudo. It trusts GitHub, as the install does.
+   * whichever is higher, but never older than the one that runs. Only a tag and a repo name of the right form go into it, as it runs with sudo. The program it fetches is GitHub's, as the install's is; it checks the Version's signature with the rescue program on the laptop before it downloads or puts in anything else (installer/codename_kaiju.py, repair).
    */
   repairLine(to?: string): string {
     const { tag } = this.tried;
