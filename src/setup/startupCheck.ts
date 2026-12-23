@@ -26,7 +26,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { LoginResult, UsenetLogin } from '../health/usenetLoginTest.js';
+import type { LoginResult, UsenetLogin } from './loginResult.js';
 import { replaceFile } from '../utils/replaceFile.js';
 
 export const STARTUP_CHECK_FILE_NAME = 'startup-check.json';
@@ -36,6 +36,19 @@ export const ATTEMPT_FOR_MS = 5 * 60_000;
 const REJECTED_AGAIN_MS = 60_000;
 const FIRST_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 15_000;
+
+export type StartupBackendId = 'altmount' | 'kaiju';
+
+export interface StartupBackendCheckResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface ReactorHealthLike {
+  configured: boolean;
+  open: number;
+  loginError?: string;
+}
 
 export interface StartupCheckFile {
   version: string;
@@ -53,10 +66,14 @@ export interface StartupCheckDeps {
   /** Codename: Kaiju's settings folder. */
   configDir: string;
   version: string;
+  /** The Backend serves video over its own socket (`socketStream`): then `reactor` is probed and `altmount: 'reached'` is kept for installer compatibility. */
+  reactorServes?: boolean;
   /** Why Codename: Kaiju does not have its settings, in words, or null when it has them. */
   settingsLost: () => string | null;
   /** AltMount's reachability check, as the Usenet page's status line asks it. */
-  altmount: () => Promise<{ ok: boolean; message: string }>;
+  altmount?: () => Promise<StartupBackendCheckResult>;
+  /** Yamata Reactor readiness check used when `reactorServes` (no AltMount container). */
+  reactor?: () => Promise<StartupBackendCheckResult>;
   /** Codename: Kaiju's provider as a login, or null when none is set up. */
   providerLogin: () => UsenetLogin | null;
   /** The Usenet page's Save and test login. */
@@ -64,6 +81,28 @@ export interface StartupCheckDeps {
 }
 
 const words = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Maps any engine readiness check to startup-check.json's `altmount` compatibility field for the helper. */
+export function startupBackendFields(
+  check: StartupBackendCheckResult,
+): Pick<StartupCheckFile, 'altmount' | 'altmountDetail'> {
+  return check.ok
+    ? { altmount: 'reached' }
+    : { altmount: 'not reached', altmountDetail: check.message };
+}
+
+/** Checks whether the Yamata Reactor answers its health probe (with or without a saved provider). */
+export async function checkYamataReactorReadiness(
+  probeHealth: () => Promise<ReactorHealthLike | null>,
+): Promise<StartupBackendCheckResult> {
+  try {
+    const health = await probeHealth();
+    if (health) return { ok: true, message: 'Yamata Reactor is ready.' };
+    return { ok: false, message: 'Codename: Kaiju could not reach the Yamata Reactor.' };
+  } catch (err) {
+    return { ok: false, message: `Codename: Kaiju could not reach the Yamata Reactor: ${words(err)}` };
+  }
+}
 
 /** Removes an earlier start's file at once, then checks and writes in the background. Never throws. */
 export function startStartupCheck(deps: StartupCheckDeps): Promise<void> {
@@ -74,8 +113,20 @@ export function startStartupCheck(deps: StartupCheckDeps): Promise<void> {
     console.warn(`⚠️  Start-up check: an earlier start's ${STARTUP_CHECK_FILE_NAME} could not be removed: ${words(err)}`);
   }
   const startedAt = new Date();
+  const isKaiju = deps.reactorServes === true;
 
-  const askAltmount = () => deps.altmount().catch(err => ({ ok: false, message: words(err) }));
+  const askEngine = (): Promise<StartupBackendCheckResult> => {
+    const probe = isKaiju ? (deps.reactor ?? deps.altmount) : deps.altmount;
+    if (!probe) {
+      return Promise.resolve({
+        ok: false,
+        message: isKaiju
+          ? 'Codename: Kaiju could not reach the Yamata Reactor.'
+          : 'Codename: Kaiju could not reach AltMount.',
+      });
+    }
+    return probe().catch(err => ({ ok: false, message: words(err) }));
+  };
   let rejectedBefore = false;
   /** One login: what the file says of it, whether it stands (no later try changes it), and when it may be tried again. */
   const tryProvider = async (): Promise<{ stands: boolean; notBefore: number; part: Pick<StartupCheckFile, 'provider' | 'providerDetail' | 'config' | 'configDetail'> }> => {
@@ -103,24 +154,24 @@ export function startStartupCheck(deps: StartupCheckDeps): Promise<void> {
 
   return (async () => {
     let wait = FIRST_RETRY_MS;
-    let [altmount, provider] = await Promise.all([askAltmount(), tryProvider()]);
+    let [engine, provider] = await Promise.all([askEngine(), tryProvider()]);
     for (;;) {
       const content: StartupCheckFile = {
         version: deps.version,
         startedAt: startedAt.toISOString(),
         checkedAt: new Date().toISOString(),
-        altmount: altmount.ok ? 'reached' : 'not reached',
-        ...(altmount.ok ? {} : { altmountDetail: altmount.message }),
+        ...startupBackendFields(engine),
         ...provider.part,
       };
       write(content);
-      if ((altmount.ok && provider.stands) || Date.now() - startedAt.getTime() >= ATTEMPT_FOR_MS) {
-        console.log(`🩺 Start-up check: AltMount ${content.altmount}, the Usenet provider ${content.provider}`);
+      if ((engine.ok && provider.stands) || Date.now() - startedAt.getTime() >= ATTEMPT_FOR_MS) {
+        const engineLabel = isKaiju ? 'Yamata Reactor' : 'AltMount';
+        console.log(`🩺 Start-up check: ${engineLabel} ${content.altmount}, the Usenet provider ${content.provider}`);
         return;
       }
       await new Promise(r => setTimeout(r, wait).unref());
       wait = Math.min(MAX_RETRY_MS, wait * 2);
-      [altmount, provider] = await Promise.all([altmount.ok ? altmount : askAltmount(), provider.stands || Date.now() < provider.notBefore ? provider : tryProvider()]);
+      [engine, provider] = await Promise.all([engine.ok ? engine : askEngine(), provider.stands || Date.now() < provider.notBefore ? provider : tryProvider()]);
     }
   })();
 }

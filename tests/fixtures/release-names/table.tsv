@@ -84,3 +84,5 @@ Aquaman.2023.1080p.WEB-DL.H264-GRP	movie	Aquaman and the Lost Kingdom	2023-12-20
 제로.A.D.새로운.시대.2026.1080p.WEB-DL.H264-GRP	movie	Zero A.D.: The Birth of Christ	2026-04-03	제로 A.D.: 새로운 시대	yes	pass	keep
 카3.새로운.도전.2017.1080p.BluRay.x264-GRP	movie	Cars 3	2017-06-16	카3: 새로운 도전	yes	pass	keep
 Aquaman.Το.Χαμένο.Βασίλειο.2023.1080p.WEB-DL.H264-GRP	movie	Aquaman and the Lost Kingdom	2023-12-20	Aquaman: Το Χαμένο Βασίλειο	yes	pass	keep
+The.Wire.S0407.1080p.BluRay.DD5.1.x264-CtrlHD	series	The Wire S04E07	2006-10-22		yes	pass	drop
+The.Wire.S0407.1080p.BluRay.DD5.1.x264-CtrlHD	series	The Wire S04E08	2006-10-29		no	it is S04E07, not S04E08	drop

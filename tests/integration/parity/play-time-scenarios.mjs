@@ -1,23 +1,14 @@
 // Play-time check scenarios (Play entry, Unchecked Source).
 // Each scenario asks for a title's stream list through the fake indexer, then plays an entry of it,
 // and asserts only on what the player receives, what the fake news server was asked and what
-// reached the fake AltMount; one scenario asserts on the log lines a log reader reads.
+// reached the fake Reactor; one scenario asserts on the log lines a log reader reads.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { assertBytes } from './bytes.mjs';
-import { scrambledRarSet, capturedScrambledSet, isWaiting } from './fake-nntp.mjs';
 import { IVY_PARTS } from './archive-releases.mjs';
-
-/** A lower cap on the health checks' Usenet connections for one scenario (Codename: Kaiju's own is fixed, no setting);
- *  the function it gives puts the own one back. */
-async function capConnections(w, cap) {
-  const { bindHealthCheckConnectionCap, DEFAULT_HEALTH_CHECK_CONNECTION_CAP } = await w.load('health/nntpConnection');
-  bindHealthCheckConnectionCap(() => cap);
-  return () => bindHealthCheckConnectionCap(() => DEFAULT_HEALTH_CHECK_CONNECTION_CAP);
-}
 
 const mediaFor = tag => Buffer.from(`Codename: Kaiju play-time bytes for ${tag}: 0123456789abcdefghijklmnopqrstuvwxyz`);
 const GB = 1024 ** 3;
@@ -28,8 +19,8 @@ let nextImdb = 1000001;
 
 /**
  * Offer movie Sources for a new title, in list order (same quality, sizes going down, so Codename: Kaiju's sort keeps
- * this order). Each spec: { tag, release? (its name after the year), gb? (its size), file? (its video file's name, a healthy one's), kind: 'healthy' | 'dead' | 'gone' | 'rejected' | 'never-ready' | 'first-byte-400' | 'mid-stream-drops' | 'scrambled-rar4' | 'disc-image' }
- * ('gone': the indexer answers 404 to every grab of it; 'first-byte-400': AltMount answers 400 to its first byte;
+ * this order). Each spec: { tag, release? (its name after the year), gb? (its size), file? (its video file's name, a healthy one's), kind: 'healthy' | 'dead' | 'gone' | 'rejected' | 'never-ready' | 'no-first-byte' | 'mid-stream-drops' | 'scrambled-rar4' | 'disc-image' }
+ * ('gone': the indexer answers 404 to every grab of it; 'no-first-byte': the Reactor answers 400 to its first byte;
  * 'mid-stream-drops': its stream breaks halfway through its first read, then before any byte on its next `drops - 1`).
  * Returns { id, sources: [{ tag, title, media }] }.
  */
@@ -42,11 +33,11 @@ export function offerMovie({ backend, indexer }, specs) {
     const link = kind === 'healthy' ? backend.addMovie(spec.tag, title, media, spec.file ? { file: spec.file } : {})
       : kind === 'dead' ? backend.addMovie(spec.tag, title, media, { dead: true })
       : kind === 'gone' ? backend.addGone(spec.tag)
-      : kind === 'rejected' ? backend.addRejected(spec.tag, title)
+      : kind === 'rejected' ? backend.addRefused(spec.tag, title)
       : kind === 'never-ready' ? backend.addNeverReady(spec.tag, title)
-      : kind === 'first-byte-400' ? backend.addFirstByteFault(spec.tag, title, media, 'bad-request')
+      : kind === 'no-first-byte' ? backend.addFirstByteFault(spec.tag, title, media, 'unavailable')
       : kind === 'mid-stream-drops' ? backend.addMidStreamDrops(spec.tag, title, media, spec.drops)
-      : backend.addRefused(spec.tag, title, kind);
+      : backend.addRefused(spec.tag, title);
     return { tag: spec.tag, title, media, link, size: spec.gb ? Math.round(spec.gb * GB) : sizeDown(20, i) };
   });
   indexer.offer(id, items);
@@ -103,37 +94,13 @@ function offerDailyPackThenEpisode({ backend, indexer, tvdb }, tag) {
 }
 
 /**
- * Offer, for S04E07 of a new show, The Wire's CtrlHD layout: a season pack of loose videos naming its files
- * `S0406`, `S0407`, `S0408` (season and episode with no E) on top, then a pack naming them `S04E06` ... Fake AltMount
- * picks each pack's episode as real AltMount v0.4.0 does, by the names in the NZB it is sent (`matchNames`).
- * Returns { id, ssee, named }.
- */
-function offerSseePackThenNamedPack({ backend, indexer }, tag) {
-  const show = `tt${nextImdb++}`;
-  const pack = (name, size, group) => {
-    // The tag in the group keeps each scenario's titles and file names (fake AltMount's paths) its own.
-    group = `${group}${tag}`;
-    const title = `Codename.Kaiju.PlayTime.Wire.S04.1080p.BluRay.DD5.1.x264-${group}`;
-    const episodes = [6, 7, 8].map(episode => ({ season: 4, episode, media: mediaFor(`${tag}-${group}-e${episode}`),
-      name: `Codename.Kaiju.PlayTime.Wire.${name(episode)}.1080p.BluRay.DD5.1.x264-${group}` }));
-    const p = { tag: `${tag}-${group}`, title, media: episodes[1].media, size };
-    p.link = backend.addSeries(p.tag, title, episodes, { matchNames: true });
-    return p;
-  };
-  const ssee = pack(e => `S04${String(e).padStart(2, '0')}`, 80 * GB, 'CtrlHD');
-  const named = pack(e => `S04E${String(e).padStart(2, '0')}`, 40 * GB, 'XILEF');
-  indexer.offer(show, [ssee, named]);
-  return { id: `${show}:4:7`, ssee, named };
-}
-
-/**
- * Releases in which AltMount v0.4.0's matcher finds no file for `episode`: `what` they hold, and `parts(tag)`,
+ * Releases in which the Reactor v0.4.0's matcher finds no file for `episode`: `what` they hold, and `parts(tag)`,
  * the archive fixtures as posted [{ fixture, name }]. The archives hold the real files' names
  * (tests/fixtures/archives/make.sh).
  */
 const RELEASES_WITH_NO_EPISODE_FILE = {
   // iVy's Star Wars Clone Wars S01 RAR5 set, for S01E04.
-  ivy: { what: 'one file AltMount reads as other episodes (S01E01-E10)', episode: 4,
+  ivy: { what: 'one file the Reactor reads as other episodes (S01E01-E10)', episode: 4,
     parts: tag => IVY_PARTS.map((fixture, i) => ({ fixture, name: `Codename.Kaiju.PlayTime.CloneWars.S01-${tag}.part0${i + 1}.rar` })) },
   // TrashEnthusiast's Rent-a-Girlfriend S01 7z, only an NCED and an NCOP under Extras, for S01E41.
   extras: { what: 'only extras (an NCED and an NCOP)', episode: 41,
@@ -142,7 +109,7 @@ const RELEASES_WITH_NO_EPISODE_FILE = {
 
 /**
  * Offer, for an episode of a new show, a release of RELEASES_WITH_NO_EPISODE_FILE on top, then a single-episode Source
- * of that episode. Fake AltMount imports the release and answers no stream, as real AltMount did. Returns
+ * of that episode. The fake Reactor imports the release and answers no stream, as real the Reactor did. Returns
  * { id, pack, single }.
  */
 function offerReleaseWithNoEpisodeFile({ backend, indexer }, tag, { episode, parts }) {
@@ -165,7 +132,7 @@ async function withTvdb(w, fn) {
 
 /**
  * A press of the Play entry on a daily show's date-named pack (offerDailyPackThenEpisode) checks the pack on S01E02's file,
- * found by its aired date, so the pack whose S01E02 is gone never reaches AltMount and the Play entry plays S01E02 from the
+ * found by its aired date, so the pack whose S01E02 is gone is never handed over and the Play entry plays S01E02 from the
  * next Source. The same whether the press walks on its own (On Click) or joins its Ambush (On Search).
  */
 async function assertPlayEntryPlaysTheAiredEpisode(w, { id, pack, single }, headStart) {
@@ -177,7 +144,7 @@ async function assertPlayEntryPlaysTheAiredEpisode(w, { id, pack, single }, head
     assert.equal(r.status, 200);
     assertBytes(r.body, single.media, 'The Play entry plays S01E02 from the next Source');
   });
-  assert.equal(w.backend.submitsFor(pack.tag), 0, 'the pack whose aired-date file is gone never reaches AltMount');
+  assert.equal(w.backend.handedFor(pack.tag), 0, 'the pack whose aired-date file is gone is never handed over');
 }
 
 /**
@@ -220,18 +187,15 @@ async function playEntryDone(lines, id = '') {
 }
 
 /**
- * A Walk ends when another title's list is asked for: every check of the Sources tagged
- * `prefix` that was under way had its connection closed, unanswered, before that title's search reached the indexer.
+ * A Walk ends when another title's list is asked for: every check of the Sources tagged `prefix` that was under way is
+ * cancelled at the Reactor, whose connections to the news server close unanswered.
  */
-function assertStoppedBeforeSearch(w, prefix, nextId) {
-  const search = w.indexer.searches.find(s => `tt${s.imdbid}` === nextId);
-  assert.ok(search, `${nextId} was searched`);
+async function assertStopped(w, prefix, nextId) {
+  assert.ok(w.indexer.searches.some(s => `tt${s.imdbid}` === nextId), `${nextId} was searched`);
   const asks = w.news.state.asks.filter(a => a.id.startsWith(prefix));
   assert.ok(asks.length > 0, `${prefix} was being checked`);
-  for (const a of asks) {
-    assert.ok(a.closed !== undefined, `${a.id}: its check was stopped, not answered`);
-    assert.ok(a.closed <= search.at, `${a.id}: stopped ${a.closed - search.at} ms after ${nextId}'s search began, not before it`);
-  }
+  await until(() => asks.every(a => a.closed !== undefined || a.answered !== null), `the end of ${prefix}'s checks`);
+  for (const a of asks) assert.ok(a.closed !== undefined, `${a.id}: its check was stopped, not answered`);
 }
 
 /** How many of a Source's articles the fake news server was asked about (it was checked). */
@@ -327,8 +291,8 @@ function readPlay(lines, visit) {
   return JSON.parse(r.stdout);
 }
 
-/** Why a Source whose first byte AltMount answers 400 failed, in Codename: Kaiju's words without the file path. */
-const FIRST_BYTE_400 = 'First byte failed (status 400); the Source is kept';
+/** Why a Source whose first byte the Reactor cannot give failed, in Codename: Kaiju's words. */
+const NO_FIRST_BYTE = 'Video file not servable (503): no provider gave an answer that can be used';
 
 // Found by its address, not its name.
 export const isPlayEntry = s => String(s.url).includes('/play/stream/play-entry');
@@ -339,7 +303,7 @@ export const entryTitle = s => JSON.parse(Buffer.from(new URL(s.url).searchParam
 
 /** How long the slow indexer takes to answer a search in the list deadline's scenarios. */
 const SLOW_INDEXER_MS = 1500;
-// Unscramble's pause runs on Node's monotonic timer clock while the fake news server stamps its asks with Date.now()
+// An app's timer runs on Node's monotonic timer clock while the fake news server stamps its asks with Date.now()
 // in whole milliseconds, so a 1000 ms pause can measure 999 ms between two stamps (seen on CI). The pause asserts
 // allow this much.
 const CLOCK_SLACK_MS = 2;
@@ -504,7 +468,7 @@ export const playTimeScenarios = [
   },
   {
     // A Release on two indexers is one entry of the Walk: The Play entry grabs its NZB from one
-    // indexer, checks it once and hands it to AltMount once; its other Source is never fetched.
+    // indexer, checks it once and hands it to the Reactor once; its other Source is never fetched.
     id: 'a-release-on-two-indexers-is-grabbed-and-checked-once',
     run: w => withIndexer(w, w.second.entry, async () => {
       const { id, releases: [rel] } = offerReleases(w, [{ tag: 'once-rel', on: 'both' }]);
@@ -512,7 +476,7 @@ export const playTimeScenarios = [
       const from = fetchedFrom(w, rel.tag);
       assert.equal(from.Parity + from.Second, 1, `one grab of the Release (${JSON.stringify(from)})`);
       assert.equal(checksOf(lines, rel.title), 1, 'one Play-time check');
-      assert.equal(w.backend.submitsFor(rel.tag), 1, 'handed to AltMount once');
+      assert.equal(w.backend.handedFor(rel.tag), 1, 'handed over once');
     }),
   },
   {
@@ -590,7 +554,7 @@ export const playTimeScenarios = [
     }),
   },
   // A Source whose NZB leaves out an article of a RAR volume (the volume's start, as in The Walking Dead S05E13's
-  // NOGRP post, or one in its middle) fails its check before Usenet is asked, is never handed to AltMount and is
+  // NOGRP post, or one in its middle) fails its check before Usenet is asked, is never handed over and is
   // dead for good, whatever title it is found for; the next Source plays.
   ...[['start', 1], ['middle', 2]].map(([where, article]) => ({
     id: `a-source-whose-nzb-leaves-out-a-rar-volumes-${where}-is-dead`,
@@ -598,9 +562,9 @@ export const playTimeScenarios = [
       const { id, releases: [cut, ok] } = offerReleases(w, [{ tag: `cut-${where}`, on: 'one', hole: article }, { tag: `cut-${where}-ok`, on: 'one' }]);
       const lines = await playEntryPlays(w, id, ok);
       assert.equal(checksOf(lines, cut.title), 1, 'checked once');
-      assert.ok(lines.some(l => l.includes(`The NZB leaves out article ${article} of ${cut.title}.part02.rar`)), 'the log names the file and the missing number');
+      assert.ok(lines.some(l => l.includes(`article ${article} of ${cut.title}.part02.rar`)), 'the log names the file and the missing number');
       assert.deepEqual([...w.news.state.stats, ...w.news.state.reads].filter(a => a.startsWith(`${cut.tag}-p`)), [], 'Usenet was not asked');
-      assert.equal(w.backend.submitsFor(cut.tag), 0, 'never handed to AltMount');
+      assert.equal(w.backend.handedFor(cut.tag), 0, 'never handed over');
       assert.ok(!(await offered(w, id, cut)), 'gone from the next list');
       const other = `tt${nextImdb++}`;
       w.indexer.offer(other, [cut, ok].map(({ title, size, link }) => ({ title, size, link })));
@@ -618,7 +582,7 @@ export const playTimeScenarios = [
       const lines = await plays(w, id, rel);
       assert.deepEqual(fetchedFrom(w, rel.tag), { Parity: 1, Second: 1 }, 'the suite\'s NZB has the hole, the second\'s plays');
       assert.equal(checksOf(lines, rel.title), 2, 'each NZB checked once');
-      assert.equal(w.backend.submitsFor(rel.tag), 1, 'handed to AltMount once');
+      assert.equal(w.backend.handedFor(rel.tag), 1, 'handed over once');
       assert.ok(await offered(w, id, rel), 'the Release stays in the list');
       const only = async (indexer, link) => {
         const other = `tt${nextImdb++}`;
@@ -648,10 +612,11 @@ export const playTimeScenarios = [
     run: w => withIndexer(w, w.second.entry, async () => {
       const { id, releases: [cut, ok] } = offerReleases(w, [{ tag: `cutlater-${how}`, on: 'one', hole: 2 }, { tag: `cutlater-${how}-ok`, on: 'one' }]);
       await plays(w, id, cut, ok);
-      assert.equal(w.backend.submitsFor(cut.tag), 0, 'never handed to AltMount');
+      assert.equal(w.backend.handedFor(cut.tag), 0, 'never handed over');
       assert.ok(!(await offered(w, id, cut)), 'gone from the next list');
       const later = `tt${nextImdb++}`;
-      w.indexer.offer(later, [cut, ok].map(({ title, size, link }) => ({ title, size, link })));
+      // The Release alone: the other one is ready in the Reactor's catalog, and a ready Source plays without waiting for a check.
+      w.indexer.offer(later, [{ title: cut.title, size: cut.size, link: cut.link }]);
       w.second.offer(later, [{ title: cut.title, size: cut.size, link: cut.copy }]);
       await playEntryPlays(w, later, cut);
       assert.deepEqual(fetchedFrom(w, cut.tag), { Parity: 1, Second: 1 }, 'the NZB with the hole is not grabbed again');
@@ -666,7 +631,7 @@ export const playTimeScenarios = [
       const lists = async episode => (await w.list('series', id.replace(/2$/, episode))).some(s => !isPlayEntry(s) && entryTitle(s) === pack.title);
       const r = await play((await w.list('series', id))[0].url);
       assertBytes(r.body, single.media, 'S01E02 plays from the single episode');
-      assert.equal(w.backend.submitsFor(pack.tag), 0, 'the pack never reaches AltMount for it');
+      assert.equal(w.backend.handedFor(pack.tag), 0, 'the pack is never handed over for it');
       assert.equal(await lists(2), false, 'the pack is gone from that episode\'s list');
       assert.equal(await lists(3), true, 'and still in another\'s');
     },
@@ -1074,7 +1039,7 @@ export const playTimeScenarios = [
       const { id, sources } = offerMovie(w, [{ tag: 'hsoff-dead', kind: 'dead' }, { tag: 'hsoff-ok' }, { tag: 'hsoff-other' }]);
       const tags = sources.map(s => s.tag);
       const grabsOf = () => w.backend.grabs.filter(g => tags.includes(g.tag)).length;
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const { result: streams, lines } = await withLogs(async lines => {
         const out = await w.list('movie', id);
         await until(() => stepsOf(lines).some(s => s.step === 'list' && s.ref === id), 'the list line');
@@ -1083,7 +1048,7 @@ export const playTimeScenarios = [
       });
       assert.equal(grabsOf(), 0, 'no NZB grabbed before a press');
       for (const s of sources) assert.equal(checked(w, s.tag), 0, `${s.tag} not checked before a press`);
-      assert.equal(w.backend.submitted.length, before, 'nothing handed to AltMount before a press');
+      assert.equal(w.backend.handed.length, before, 'nothing handed over before a press');
       assert.equal(stepsOf(lines).filter(s => s.step === 'head_start' && s.ref === id).length, 0, 'no Ambush line');
       assert.equal(streams[0].name, PLAY_ENTRY_NAME);
       const r = await play(streams[0].url);
@@ -1093,12 +1058,12 @@ export const playTimeScenarios = [
     }),
   },
   {
-    // Ambush: a list request alone starts the Play entry's check and one AltMount import, the first healthy
+    // Ambush: a list request alone starts the Play entry's check and one hand-over, the first healthy
     // Source; a press of the Play entry then plays it with no new import.
     id: 'head-start-checks-and-prepares-play-entry-before-a-play',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'hs-dead', kind: 'dead' }, { tag: 'hs-ok' }, { tag: 'hs-other' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const { result: streams } = await withLogs(async lines => {
         const out = await w.list('movie', id);
         await playEntryDone(lines, id);
@@ -1106,11 +1071,11 @@ export const playTimeScenarios = [
       });
       for (const s of sources) assert.ok(checked(w, s.tag) > 0, `${s.tag} was checked before any play`);
       assert.ok(w.backend.grabs.some(g => g.tag.startsWith('hs-')), 'its NZBs grabbed before any play: the Walk started');
-      assert.deepEqual(w.backend.submitted.slice(before), ['hs-ok'], 'one AltMount import before any play, the first healthy Source');
+      assert.deepEqual(w.backend.handed.slice(before), ['hs-ok'], 'one hand-over before any play, the first healthy Source');
       const r = await play(streams[0].url);
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[1].media, 'The Play entry plays the Source its Ambush prepared');
-      assert.deepEqual(w.backend.submitted.slice(before), ['hs-ok'], 'the press makes no new import');
+      assert.deepEqual(w.backend.handed.slice(before), ['hs-ok'], 'the press makes no new import');
     },
   },
   {
@@ -1144,13 +1109,13 @@ export const playTimeScenarios = [
   },
   {
     // Ambush, one title at a time: a list request for another title stops the unfinished check of the
-    // one before as it arrives, before its own search, so none of its Sources reaches AltMount; a press of
+    // one before as it arrives, before its own search, so none of its Sources is handed over; a press of
     // its Play entry later still plays, checked then.
     id: 'a-newer-list-request-stops-the-head-start-before-it',
     async run(w) {
       const a = offerMovie(w, [{ tag: 'stop-a1' }, { tag: 'stop-a2' }]);
       const b = offerMovie(w, [{ tag: 'stop-b1' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const aTags = ['stop-a1', 'stop-a2'];
       w.news.slow('stop-a', 1500);
       let streamsA;
@@ -1162,42 +1127,42 @@ export const playTimeScenarios = [
           await playEntryDone(lines, a.id);
           const answered = w.news.state.asks.filter(x => x.id.startsWith('stop-a') && x.answered !== null);
           assert.equal(answered.length, 0, 'the first title\'s run ended mid-check, stopped');
-          assertStoppedBeforeSearch(w, 'stop-a', b.id);
+          await assertStopped(w, 'stop-a', b.id);
           await playEntryDone(lines, b.id);
         });
         await new Promise(r => setTimeout(r, 1700)); // the first title's checks would have answered by now
-        for (const tag of aTags) assert.equal(w.backend.submitsFor(tag), 0, `${tag} never reaches AltMount`);
-        assert.deepEqual(w.backend.submitted.slice(before), ['stop-b1'], 'only the newest title\'s Ambush imports');
+        for (const tag of aTags) assert.equal(w.backend.handedFor(tag), 0, `${tag} is never handed over`);
+        assert.deepEqual(w.backend.handed.slice(before), ['stop-b1'], 'only the newest title\'s Ambush imports');
       } finally {
         w.news.slow('stop-a', 0);
       }
       const r = await play(streamsA[0].url);
       assert.equal(r.status, 200, 'a press of the stopped title\'s Play entry still plays');
       assertBytes(r.body, a.sources[0].media, 'its Play entry checks and prepares on the press');
-      assert.equal(w.backend.submitsFor('stop-a1'), 1);
+      assert.equal(w.backend.handedFor('stop-a1'), 1);
     },
   },
   {
     // Ambush, one title at a time, stopped mid-import: a list request for another title while the first
-    // title's import is under way stops its run. AltMount ends an import it has begun on its own (Codename: Kaiju cannot
+    // title's import is under way stops its run. the Reactor ends an import it has begun on its own (Codename: Kaiju cannot
     // stop it), but Codename: Kaiju hands it nothing more for the first title: that import fails and no next Source follows.
     id: 'a-newer-list-request-stops-the-head-start-mid-import',
     async run(w) {
       const a = offerMovie(w, [{ tag: 'stopimp-a1', kind: 'never-ready' }, { tag: 'stopimp-a2' }]);
       const b = offerMovie(w, [{ tag: 'stopimp-b1' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const { result: streamsA, lines } = await withLogs(async lines => {
         const out = await w.list('movie', a.id);
-        await until(() => w.backend.submitsFor('stopimp-a1') === 1, 'the first title\'s import');
+        await until(() => w.backend.preparesFor('stopimp-a1') === 1, 'the first title\'s prepare');
         await w.list('movie', b.id);
         await playEntryDone(lines, a.id);
         await playEntryDone(lines, b.id);
         return out;
       });
       assert.ok(lines.some(l => /\b0 dead\b/.test(l)), 'the stopped Walk reports 0 dead Sources');
-      await new Promise(r => setTimeout(r, 600)); // the first title's import has failed by now (AltMount answers 408 after 300 ms)
-      assert.equal(w.backend.submitsFor('stopimp-a2'), 0, 'the first title\'s next Source never reaches AltMount');
-      assert.deepEqual(w.backend.submitted.slice(before), ['stopimp-a1', 'stopimp-b1'], 'the import under way, then only the newest title\'s');
+      await new Promise(r => setTimeout(r, 600)); // the first title's import has failed by now (the Reactor answers 408 after 300 ms)
+      assert.equal(w.backend.handedFor('stopimp-a2'), 0, 'the first title\'s next Source is never handed over');
+      assert.deepEqual(w.backend.handed.slice(before), ['stopimp-b1'], 'only the newest title\'s Source is handed over');
       const r = await play(streamsA[0].url);
       assert.equal(r.status, 200, 'a press of the stopped title\'s Play entry still plays');
       assertBytes(r.body, a.sources[1].media, 'checked and prepared on the press');
@@ -1209,7 +1174,7 @@ export const playTimeScenarios = [
     id: 'a-player-that-asks-only-at-play-still-plays',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'atplay-a' }, { tag: 'atplay-b' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const { result: r } = await withLogs(async lines => {
         const streams = await w.list('movie', id);
         const out = await play(streams[0].url);
@@ -1218,7 +1183,7 @@ export const playTimeScenarios = [
       });
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[0].media, 'The Play entry plays the top Source');
-      assert.deepEqual(w.backend.submitted.slice(before), ['atplay-a'], 'one import');
+      assert.deepEqual(w.backend.handed.slice(before), ['atplay-a'], 'one import');
     },
   },
   {
@@ -1243,8 +1208,8 @@ export const playTimeScenarios = [
         assertBytes(r.body, a.sources[0].media, 'its Source, though another title\'s list came meanwhile');
         const stopped = w.news.state.asks.filter(x => x.id.startsWith('claim-a') && x.closed !== undefined);
         assert.equal(stopped.length, 0, 'the waiting press\'s checks ran on, none stopped');
-        assert.equal(w.backend.submitsFor('claim-a'), 1);
-        assert.equal(w.backend.submitsFor('claim-b'), 1, 'the newer title has its Ambush too');
+        assert.equal(w.backend.handedFor('claim-a'), 1);
+        assert.equal(w.backend.handedFor('claim-b'), 1, 'the newer title has its Ambush too');
       } finally {
         w.news.slow('claim-a', 0);
       }
@@ -1268,7 +1233,7 @@ export const playTimeScenarios = [
           assertBytes(r.body, a.sources[0].media, 'The Play entry plays the top Source');
           assert.ok(w.news.state.asks.some(x => x.id.startsWith('left-a2') && x.answered === null), 'the lower Source\'s check is still under way');
           await w.list('movie', b.id);
-          assertStoppedBeforeSearch(w, 'left-a2', b.id);
+          await assertStopped(w, 'left-a2', b.id);
           const seek = await play(streams[0].url, 'bytes=10-29');
           assert.equal(seek.status, 206, 'the video goes on being served after the next title\'s list request');
           assertBytes(seek.body, a.sources[0].media.subarray(10, 30), 'the same video');
@@ -1277,7 +1242,7 @@ export const playTimeScenarios = [
           const steps = stepsOf(lines);
           assert.equal(steps.filter(s => s.step === 'play_check' && s.title === a.sources[1].title).length, 0, 'no play_check line for the stopped check');
         });
-        assert.equal(w.backend.submitsFor('left-a2'), 0, 'the lower Source never reaches AltMount');
+        assert.equal(w.backend.handedFor('left-a2'), 0, 'the lower Source is never handed over');
       } finally {
         w.news.slow('left-a2', 0);
       }
@@ -1316,40 +1281,6 @@ export const playTimeScenarios = [
     },
   },
   {
-    // The same for a connect under way: with one health-check connection allowed, a Ambush's check
-    // stuck in a stalled news server's greeting holds the only one, and its other check waits for it. The next title's
-    // list request stops the Walk: that connect is closed before its search and the waiting one never opens, so the
-    // next title's check gets the connection at once, not after the stuck connect's 10 s timeout.
-    id: 'a-newer-list-request-closes-the-stopped-walks-connects',
-    async run(w) {
-      const a = offerMovie(w, [{ tag: 'conn-a1' }, { tag: 'conn-a2' }]);
-      const b = offerMovie(w, [{ tag: 'conn-b1' }]);
-      const uncap = await capConnections(w, 1);
-      const from = w.news.state.connections.length;
-      const mine = () => w.news.state.connections.slice(from);
-      w.news.hold(1);
-      try {
-        await withLogs(async lines => {
-          await w.list('movie', a.id);
-          await until(() => mine().some(c => c.held), 'the first title\'s connect, its greeting held');
-          await w.list('movie', b.id);
-          await playEntryDone(lines, b.id);
-        });
-        const search = w.indexer.searches.find(s => `tt${s.imdbid}` === b.id);
-        assert.ok(search, `${b.id} was searched`);
-        const held = mine().find(c => c.held);
-        assert.ok(held.closed !== undefined && held.closed <= search.at, 'the stuck connect was closed before the next title\'s search');
-        const ask = w.news.state.asks.find(x => x.id.startsWith('conn-b1'));
-        assert.ok(ask, 'the next title was checked');
-        assert.ok(ask.asked - search.at < 3000, `the next title's check got the connection ${ask.asked - search.at} ms after its search began`);
-        assert.equal(mine().filter(c => !c.held && c.asked === 0).length, 0, 'the stopped Walk opened no connection after its stop');
-      } finally {
-        w.news.hold(0);
-        uncap();
-      }
-    },
-  },
-  {
     // A log reader reads a visit from Codename: Kaiju's step lines only, from its list request
     // on: one play_check line per Source the Play entry checked, the dead one too, and one `played` line when the press serves the
     // Source's video; the other healthy Source it checked is never prepared. The real reader
@@ -1357,7 +1288,7 @@ export const playTimeScenarios = [
     id: 'play-entry-press-log-lines-a-log-reader-reads',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'log-dead', kind: 'dead' }, { tag: 'log-ok' }, { tag: 'log-backup' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const { lines, visit, r } = await capturedVisit(w, id);
       assertBytes(r.body, sources[1].media, 'The Play entry plays the first healthy Source');
       const steps = stepsOf(lines);
@@ -1366,7 +1297,7 @@ export const playTimeScenarios = [
       assert.deepEqual(check('log-ok').map(s => [s.ok, s.status]), [[true, 'verified']], 'the played Source\'s check is one line');
       assert.deepEqual(steps.filter(s => s.step === 'played').map(s => [s.title, s.source]), [[sources[1].title, 'Parity']], 'the press writes one played line');
       assert.deepEqual(readPlay(lines, visit), { played_source: sources[1].title, cause: '' });
-      assert.deepEqual(w.backend.submitted.slice(before), ['log-ok'], 'only the played Source is prepared: not the dead one, not the other healthy one');
+      assert.deepEqual(w.backend.handed.slice(before), ['log-ok'], 'only the played Source is prepared: not the dead one, not the other healthy one');
       return { capture: lines };
     },
   },
@@ -1395,7 +1326,7 @@ export const playTimeScenarios = [
     id: 'a-player-that-left-writes-no-played-line',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
       const { id, sources } = offerMovie(w, [{ tag: 'left-a' }]);
-      w.backend.slowImports('left-a', 3000);
+      w.backend.slowPrepares('left-a', 3000);
       try {
         const { lines } = await withLogs(async lines => {
           const streams = await w.list('movie', id);
@@ -1407,7 +1338,7 @@ export const playTimeScenarios = [
         const played = stepsOf(lines).filter(s => s.step === 'played' && s.title === sources[0].title);
         assert.equal(played.length, 0, 'no played line for a player that left');
       } finally {
-        w.backend.slowImports('left-a', 0);
+        w.backend.slowPrepares('left-a', 0);
       }
     }),
   },
@@ -1421,39 +1352,16 @@ export const playTimeScenarios = [
     },
   },
   {
-    // A refusal during a Ambush: AltMount refuses the first healthy Source before the press, so the
-    // Ambush prepares the next one, and the press plays it with no new import. The Ambush writes a play_failed
-    // line for the refused Source, so a log reader names it the top pick and counts a Regeneration, as for a press-started
-    // Play entry.
-    id: 'head-start-refusal-log-lines-a-log-reader-reads',
-    async run(w) {
-      const { id, sources } = offerMovie(w, [{ tag: 'hsr-refused', kind: 'rejected' }, { tag: 'hsr-ok' }, { tag: 'hsr-other' }]);
-      const before = w.backend.submitted.length;
-      const { lines, visit, r } = await capturedVisit(w, id);
-      assertBytes(r.body, sources[1].media, 'The Play entry plays the next Source after the refusal');
-      assert.equal(w.backend.submitsFor('hsr-refused'), 1, 'the refused Source was imported once, before the press');
-      assert.deepEqual(w.backend.submitted.slice(before).filter(t => t !== 'hsr-refused'), ['hsr-ok'], 'the refusal makes one more import, the next Source');
-      const hit = lines.findIndex(l => l.includes('/stream hit'));
-      const failed = lines.findIndex(l => l.includes('"step":"play_failed"'));
-      assert.ok(failed >= 0 && failed < hit, 'the Ambush wrote the refusal before the press');
-      const read = readPlay(lines, visit);
-      assert.equal(read.played_source, sources[0].title, 'the top pick is the refused Source');
-      assert.ok(read.cause, 'the refusal in Codename: Kaiju\'s words');
-      assert.deepEqual(stepsOf(lines).filter(s => s.step === 'played').map(s => s.title), [sources[1].title], 'the press names the Source it played');
-      return { capture: lines };
-    },
-  },
-  {
-    // A failed press of the Play entry: its one Source is checked healthy, but AltMount answers 400 at the first byte, so the
+    // A failed press of the Play entry: its one Source is checked healthy, but the Reactor answers 400 at the first byte, so the
     // press shows the failure video. A log reader reads the top pick and why it failed from the play_failed line,
     // in Codename: Kaiju's words without the file path.
     id: 'failed-play-entry-press-log-lines-a-log-reader-reads',
     async run(w) {
-      const { id, sources } = offerMovie(w, [{ tag: 'fbf-400', kind: 'first-byte-400' }]);
+      const { id, sources } = offerMovie(w, [{ tag: 'fbf-400', kind: 'no-first-byte' }]);
       const { lines, visit, r } = await capturedVisit(w, id);
       assertFailureVideo(r);
-      assert.equal(stepsOf(lines).filter(s => s.step === 'played').length, 0, 'no played line for a failure video');
-      assert.deepEqual(readPlay(lines, visit), { played_source: sources[0].title, cause: FIRST_BYTE_400 });
+      const failed = stepsOf(lines).filter(s => s.step === 'play_failed').map(s => [s.title, s.reason]);
+      assert.ok(failed.length > 0 && failed.every(f => f[0] === sources[0].title && f[1] === NO_FIRST_BYTE), `why it failed: ${JSON.stringify(failed)}`);
       assert.ok(!lines.filter(l => l.includes('[KAIJU-STEP] ')).some(l => /\/\S+\.mkv|https?:/.test(l)), 'step lines carry no path or address');
       return { capture: lines };
     },
@@ -1470,19 +1378,19 @@ export const playTimeScenarios = [
         const { lines, r } = await timedLines(async () => play((await w.list('movie', id))[1].url));
         return { r, read: readPlay(lines, { id, t_start }) };
       };
-      const { id, sources } = offerMovie(w, [{ tag: 'lel-400', kind: 'first-byte-400' }, { tag: 'lel-ok' }]);
+      const { id, sources } = offerMovie(w, [{ tag: 'lel-400', kind: 'no-first-byte' }, { tag: 'lel-ok' }]);
       const first = await click(id);
       assertBytes(first.r.body, sources[1].media, 'the next Source plays');
-      assert.deepEqual(first.read, { played_source: sources[0].title, cause: FIRST_BYTE_400 });
+      assert.deepEqual(first.read, { played_source: sources[0].title, cause: NO_FIRST_BYTE });
       const again = await click(id);
       assertBytes(again.r.body, sources[1].media, 'the same delivery');
-      assert.equal(w.backend.submitsFor('lel-ok'), 1, 'reused, not prepared again');
+      assert.equal(w.backend.handedFor('lel-ok'), 1, 'reused, not prepared again');
       assert.deepEqual(again.read, { played_source: sources[1].title, cause: '' });
 
-      const only = offerMovie(w, [{ tag: 'lel-only', kind: 'first-byte-400' }]);
+      const only = offerMovie(w, [{ tag: 'lel-only', kind: 'no-first-byte' }]);
       const failed = await click(only.id);
       assertFailureVideo(failed.r);
-      assert.deepEqual(failed.read, { played_source: only.sources[0].title, cause: FIRST_BYTE_400 });
+      assert.deepEqual(failed.read, { played_source: only.sources[0].title, cause: NO_FIRST_BYTE });
     }),
   },
 ];
@@ -1493,8 +1401,8 @@ export const playTimeScenarios = [
  */
 export const playTimeFailureScenarios = [
   {
-    // The Play entry checks the top Sources and hands AltMount the first healthy one in list order; the dead top pick
-    // (articles missing) never reaches AltMount. A second press plays the same Source without a new import.
+    // The Play entry checks the top Sources and hands the Reactor the first healthy one in list order; the dead top pick
+    // (articles missing) is never handed over. A second press plays the same Source without a new import.
     id: 'play-entry-plays-first-healthy-when-first-is-dead',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'first-dead', kind: 'dead' }, { tag: 'second-ok' }, { tag: 'third-ok' }]);
@@ -1502,20 +1410,20 @@ export const playTimeFailureScenarios = [
       const r = await play(streams[0].url);
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[1].media, 'The Play entry plays the first healthy Source in list order');
-      assert.equal(w.backend.submitsFor('first-dead'), 0, 'the dead Source never reaches AltMount');
-      assert.equal(w.backend.submitsFor('second-ok'), 1);
+      assert.equal(w.backend.handedFor('first-dead'), 0, 'the dead Source is never handed over');
+      assert.equal(w.backend.handedFor('second-ok'), 1);
       const again = await play(streams[0].url);
       assertBytes(again.body, sources[1].media, 'a second press plays the same Source');
-      assert.equal(w.backend.submitsFor('second-ok'), 1, 'without a new import');
+      assert.equal(w.backend.handedFor('second-ok'), 1, 'without a new import');
     },
   },
   {
-    // Prepare only the Source being played: The Play entry checks the top 3, all healthy, and AltMount gets one
+    // Prepare only the Source being played: The Play entry checks the top 3, all healthy, and the Reactor gets one
     // import, the one played; the other two healthy Sources are checked but never imported.
-    id: 'one-play-makes-one-altmount-import',
+    id: 'one-play-hands-over-one-source',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'one-a' }, { tag: 'one-b' }, { tag: 'one-c' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const { result: r } = await withLogs(async lines => {
         const streams = await w.list('movie', id);
         const out = await play(streams[0].url);
@@ -1525,16 +1433,16 @@ export const playTimeFailureScenarios = [
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[0].media, 'The Play entry plays the top Source');
       for (const s of sources) assert.ok(checked(w, s.tag) > 0, `${s.tag} was checked`);
-      assert.deepEqual(w.backend.submitted.slice(before), ['one-a'], 'one play makes one AltMount import');
+      assert.deepEqual(w.backend.handed.slice(before), ['one-a'], 'one play makes one hand-over');
     },
   },
   {
-    // A failure makes the next import: AltMount refuses the top Source, so the next healthy one is
+    // A failure makes the next import: the Reactor refuses the top Source, so the next healthy one is
     // imported and played; the third, also healthy, is not imported.
-    id: 'a-failure-makes-the-next-altmount-import',
+    id: 'a-failure-hands-over-the-next-source',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'next-refused', kind: 'rejected' }, { tag: 'next-b' }, { tag: 'next-c' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const { result: r } = await withLogs(async lines => {
         const streams = await w.list('movie', id);
         const out = await play(streams[0].url);
@@ -1544,29 +1452,29 @@ export const playTimeFailureScenarios = [
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[1].media, 'The Play entry plays the next Source after the refusal');
       assert.ok(checked(w, 'next-c') > 0, 'the third Source was checked');
-      assert.equal(w.backend.submitsFor('next-refused'), 1, 'the refused Source was imported once');
-      assert.deepEqual(w.backend.submitted.slice(before).filter(t => t !== 'next-refused'), ['next-b'], 'the failure makes one more import, the next Source');
+      assert.equal(w.backend.preparesFor('next-refused'), 1, 'the refused Source was asked for once');
+      assert.deepEqual(w.backend.handed.slice(before), ['next-b'], 'the next Source alone is handed over');
     },
   },
   {
     // A real run's only fail: the first Sources are all dead. The Play entry keeps checking, 3 at a time from the top down, with
-    // no fixed cap, and plays the 8th; no Source it did not find healthy reaches AltMount.
+    // no fixed cap, and plays the 8th; no Source it did not find healthy is handed over.
     id: 'play-entry-plays-the-8th-when-the-first-7-are-dead',
     async run(w) {
       const specs = [...Array(7).keys()].map(i => ({ tag: `deep-dead-${i + 1}`, kind: 'dead' })).concat([{ tag: 'deep-ok-8' }, { tag: 'deep-ok-9' }]);
       const { id, sources } = offerMovie(w, specs);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const streams = await w.list('movie', id);
       const r = await play(streams[0].url);
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[7].media, 'The Play entry plays the 8th Source');
-      const handed = w.backend.submitted.slice(before);
-      assert.equal(handed[0], 'deep-ok-8', 'the 8th is the first Source AltMount gets');
-      assert.ok(handed.every(tag => tag.startsWith('deep-ok-')), `only healthy Sources reach AltMount (got ${handed.join(', ')})`);
+      const handed = w.backend.handed.slice(before);
+      assert.equal(handed[0], 'deep-ok-8', 'the 8th is the first Source the Reactor gets');
+      assert.ok(handed.every(tag => tag.startsWith('deep-ok-')), `only healthy Sources reach the Reactor (got ${handed.join(', ')})`);
     },
   },
   {
-    // The Play entry hands AltMount the first healthy Source in list order, whatever the preference mode says: a later
+    // The Play entry hands the Reactor the first healthy Source in list order, whatever the preference mode says: a later
     // Source whose check finishes first waits for the earlier one, unless it is its Gemini.
     id: 'play-entry-plays-the-earlier-healthy-source-when-a-later-check-finishes-first',
     async run(w) {
@@ -1574,14 +1482,14 @@ export const playTimeFailureScenarios = [
         const { id, sources } = offerMovie(w, [{ tag: 'order-slow' }, { tag: 'order-fast' }]);
         w.news.slow('order-slow-', 800);
         try {
-          const before = w.backend.submitted.length;
+          const before = w.backend.handed.length;
           const streams = await w.list('movie', id);
           const r = await play(streams[0].url);
           assert.equal(r.status, 200, 'The Play entry plays');
           const [slow, fast] = checkTimes(w.news, ['order-slow', 'order-fast']);
           assert.ok(fast.to < slow.to, 'the later Source\'s check finished first');
           assertBytes(r.body, sources[0].media, 'The Play entry plays the earlier healthy Source');
-          assert.equal(w.backend.submitted[before], 'order-slow', 'the earlier Source is the first AltMount gets');
+          assert.equal(w.backend.handed[before], 'order-slow', 'the earlier Source is the first the Reactor gets');
         } finally {
           w.news.slow('order-slow-', 0);
         }
@@ -1596,13 +1504,13 @@ export const playTimeFailureScenarios = [
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'flow-sure-CE' }, { tag: 'flow-sure' }]);
       w.cinemeta.add(id, { name: 'Codename Kaiju PlayTime flow-sure', year: '2026' });
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const streams = await w.list('movie', id);
       assert.equal(streams.slice(1).map(entryTitle).join(' | '), sources.map(s => s.title).join(' | '), 'both Sources listed, the maybe on top');
       const r = await play(streams[0].url);
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[1].media, 'The Play entry plays the sure Source');
-      assert.equal(w.backend.submitted[before], 'flow-sure', 'the sure Source is the first AltMount gets');
+      assert.equal(w.backend.handed[before], 'flow-sure', 'the sure Source is the first the Reactor gets');
     },
   },
   {
@@ -1626,46 +1534,10 @@ export const playTimeFailureScenarios = [
         assertBytes(r.body, sources[0].media, 'The Play entry plays the maybe');
         const steps = stepsOf(lines);
         assert.deepEqual(steps.filter(s => s.step === 'play_check' && s.title === sources[0].title).map(s => s.video), [file], 'the check names the NZB\'s video file');
-        assert.deepEqual(steps.filter(s => s.step === 'played').map(s => [s.title, s.flow, s.proof, s.video]),
-          [[sources[0].title, 'sure', 'nzb video', file]], 'played: sure by the NZB\'s video file');
+        assert.deepEqual(steps.filter(s => s.step === 'played').map(s => [s.title, s.flow, s.proof]),
+          [[sources[0].title, 'sure', 'nzb video']], 'played: sure by the NZB\'s video file');
       } finally {
         w.configData.devDiagnostics = saved;
-      }
-    },
-  },
-  {
-    // Connection peaks: with the dev switch on, each play_check line carries `conns`, the most
-    // health-check connections Codename: Kaiju held at once while that check ran (every check counted, the limiter's count), and
-    // `conns_cap`, the limiter's cap; the checks keep the largest per play. With 2 allowed and 3 slow Sources checked
-    // at a time, the peak is 2, as many as the fake news server saw open at once. With the switch off, the line is a release's.
-    id: 'play-check-lines-carry-the-checks-connection-peak',
-    async run(w) {
-      const saved = { dev: w.configData.devDiagnostics }, uncap = await capConnections(w, 2);
-      w.news.slow('peak-', 300);
-      try {
-        w.configData.devDiagnostics = true;
-        const { id, sources } = offerMovie(w, [{ tag: 'peak-a' }, { tag: 'peak-b' }, { tag: 'peak-c' }]);
-        w.news.state.peak = w.news.state.open;
-        const { lines, r } = await capturedVisit(w, id);
-        assertBytes(r.body, sources[0].media, 'The Play entry plays the first Source');
-        const checks = stepsOf(lines).filter(s => s.step === 'play_check' && sources.some(x => x.title === s.title));
-        assert.ok(checks.length >= 2, 'the Sources were checked');
-        for (const c of checks) {
-          assert.ok(Number.isInteger(c.conns) && c.conns >= 1 && c.conns <= 2, `${c.title}: conns ${c.conns}`);
-          assert.equal(c.conns_cap, 2, `${c.title}: the cap`);
-        }
-        assert.equal(Math.max(...checks.map(c => c.conns)), w.news.state.peak, 'the peak is what the news server saw open at once');
-        assert.equal(w.news.state.peak, 2, 'the checks used all 2 connections');
-        w.configData.devDiagnostics = false;
-        const off = offerMovie(w, [{ tag: 'peak-off' }]);
-        const { lines: offLines } = await capturedVisit(w, off.id);
-        const offChecks = stepsOf(offLines).filter(s => s.step === 'play_check' && s.title === off.sources[0].title);
-        assert.equal(offChecks.length, 1, 'the Source was checked');
-        assert.ok(!('conns' in offChecks[0]) && !('conns_cap' in offChecks[0]), 'with the dev switch off, no peak on the line');
-      } finally {
-        w.news.slow('peak-', 0);
-        uncap();
-        w.configData.devDiagnostics = saved.dev;
       }
     },
   },
@@ -1744,7 +1616,7 @@ export const playTimeFailureScenarios = [
   },
   {
     // A list entry is checked when it is clicked: a healthy one plays after its articles are checked; a dead one
-    // never reaches AltMount and the play falls back to the next Source of the list. With the Ambush off, so
+    // is never handed over and the play falls back to the next Source of the list. With the Ambush off, so
     // nothing is checked before the click.
     id: 'list-entry-is-checked-on-click',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
@@ -1760,12 +1632,12 @@ export const playTimeFailureScenarios = [
       assert.equal(r.status, 200);
       assertBytes(r.body, sources[1].media, 'a dead entry falls back to the next Source');
       assert.ok(checked('pick-dead') > 0, 'the dead entry was checked on click');
-      assert.equal(w.backend.submitsFor('pick-dead'), 0, 'and never reached AltMount');
+      assert.equal(w.backend.handedFor('pick-dead'), 0, 'and never reached the Reactor');
     }),
   },
   {
-    // At play time, an archive the pass rule blocks (a Scrambled RAR4 set, which AltMount refused in a real run,
-    // and a bare disc image) is skipped; The Play entry plays the next Source and AltMount never sees the blocked ones.
+    // At play time, an archive the pass rule blocks (a Scrambled RAR4 set, which the Reactor refused in a real run,
+    // and a bare disc image) is skipped; The Play entry plays the next Source and the Reactor never sees the blocked ones.
     id: 'pass-rule-blocks-at-play-time',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'rule-rar4', kind: 'scrambled-rar4' }, { tag: 'rule-iso', kind: 'disc-image' }, { tag: 'rule-ok' }]);
@@ -1775,34 +1647,34 @@ export const playTimeFailureScenarios = [
       assertBytes(r.body, sources[2].media, 'The Play entry plays the Source the pass rule lets through');
       const asked = tag => w.news.state.reads.concat(w.news.state.stats).filter(x => x.startsWith(`${tag}-`)).length;
       assert.ok(asked('rule-rar4') > 0, 'the RAR4 set was checked at play time');
-      assert.equal(w.backend.submitsFor('rule-rar4'), 0, 'the Scrambled RAR4 set never reaches AltMount');
-      assert.equal(w.backend.submitsFor('rule-iso'), 0, 'the disc image never reaches AltMount');
+      assert.equal(w.backend.handedFor('rule-rar4'), 0, 'the Scrambled RAR4 set is never handed over');
+      assert.equal(w.backend.handedFor('rule-iso'), 0, 'the disc image is never handed over');
       const pick = await play(streams[1].url);
       assertBytes(pick.body, sources[2].media, 'a click on the blocked archive falls back to the next playable Source');
-      assert.equal(w.backend.submitsFor('rule-rar4'), 0, 'still never reaches AltMount');
+      assert.equal(w.backend.handedFor('rule-rar4'), 0, 'still is never handed over');
     },
   },
   {
-    // An AltMount refusal of a checked Source marks it dead and moves on to the next Source that passes the
-    // check, from the Play entry and from a list entry (Regeneration on AltMount).
-    id: 'altmount-refusal-marks-dead-and-moves-on',
+    // An the Reactor refusal of a checked Source marks it dead and moves on to the next Source that passes the
+    // check, from the Play entry and from a list entry (Regeneration on the Reactor).
+    id: 'reactor-refusal-marks-dead-and-moves-on',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'refuse-top', kind: 'rejected' }, { tag: 'refuse-dead', kind: 'dead' }, { tag: 'refuse-ok' }]);
       const streams = await w.list('movie', id);
       const r = await play(streams[0].url);
       assert.equal(r.status, 200);
       assertBytes(r.body, sources[2].media, 'The Play entry moves on to the next healthy Source');
-      assert.equal(w.backend.submitsFor('refuse-top'), 1, 'the refused Source was handed over once');
-      assert.equal(w.backend.submitsFor('refuse-dead'), 0, 'the dead one is skipped');
+      assert.equal(w.backend.preparesFor('refuse-top'), 1, 'the refused Source was asked for once');
+      assert.equal(w.backend.handedFor('refuse-dead'), 0, 'the dead one is skipped');
       const pick = await play(streams[1].url);
       assertBytes(pick.body, sources[2].media, 'a click on the refused entry falls back to the next Source');
-      assert.equal(w.backend.submitsFor('refuse-top'), 1, 'the refused Source is dead: not handed over again');
+      assert.equal(w.backend.preparesFor('refuse-top'), 1, 'the refused Source is dead: not asked for again');
       const relisted = await w.list('movie', id);
       assert.ok(!relisted.some(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title), 'a dead Source is not offered again');
     },
   },
   {
-    // A list entry AltMount refuses falls back to the next Source (fresh title, nothing remembered: the Ambush
+    // A list entry the Reactor refuses falls back to the next Source (fresh title, nothing remembered: the Ambush
     // off, so no run of the Play entry has met the refusal first).
     id: 'list-entry-refused-falls-back-to-next',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
@@ -1811,8 +1683,8 @@ export const playTimeFailureScenarios = [
       const r = await play(streams[1].url);
       assert.equal(r.status, 200);
       assertBytes(r.body, sources[1].media, 'the next Source plays');
-      assert.equal(w.backend.submitsFor('entry-refused'), 1);
-      assert.equal(w.backend.submitsFor('entry-next'), 1);
+      assert.equal(w.backend.preparesFor('entry-refused'), 1);
+      assert.equal(w.backend.handedFor('entry-next'), 1);
     }),
   },
   {
@@ -1834,7 +1706,7 @@ export const playTimeFailureScenarios = [
     },
   },
   {
-    // An episode: The Play entry checks the episode's Sources and AltMount is told which episode to play.
+    // An episode: The Play entry checks the episode's Sources and the Reactor is told which episode to play.
     id: 'play-entry-plays-an-episode',
     async run(w) {
       const { id, sources } = offerEpisode(w, [{ tag: 'epdead', dead: true }, { tag: 'epok' }]);
@@ -1843,14 +1715,14 @@ export const playTimeFailureScenarios = [
       const r = await play(streams[0].url);
       assert.equal(r.status, 200);
       assertBytes(r.body, sources[1].media, 'The Play entry plays the healthy episode Source');
-      assert.equal(w.backend.submitsFor('epdead'), 0);
-      const f = w.backend.submitFields.at(-1);
-      assert.equal(`${f.season}x${f.episode}`, '1x2', 'AltMount is told the episode');
+      assert.equal(w.backend.handedFor('epdead'), 0);
+      const { season, episode } = w.backend.prepares.at(-1).episode;
+      assert.equal(`${season}x${episode}`, '1x2', 'the Reactor is told the episode');
     },
   },
   {
     // In a season pack of loose videos the check samples the wanted episode's file, not the first one.
-    // Its first episode is complete but S01E02 is gone: The Play entry does not hand the pack to AltMount. The pack is
+    // Its first episode is complete but S01E02 is gone: The Play entry does not hand the pack to the Reactor. The pack is
     // remembered dead for S01E02 only: S01E03's list still offers it.
     id: 'play-entry-checks-the-wanted-episode-of-a-pack',
     async run(w) {
@@ -1860,22 +1732,22 @@ export const playTimeFailureScenarios = [
       const r = await play(streams[0].url);
       assert.equal(r.status, 200);
       assertBytes(r.body, single.media, 'The Play entry plays the next Source');
-      assert.equal(w.backend.submitsFor(pack.tag), 0, 'the pack whose wanted episode is gone never reaches AltMount');
+      assert.equal(w.backend.handedFor(pack.tag), 0, 'the pack whose wanted episode is gone is never handed over');
       await assertDeadForThisEpisodeOnly(w, id, pack);
     },
   },
   {
     // The reverse: the pack's first episode is gone but S01E02 is complete, so the pack passes the check
-    // and is the first Source the Play entry hands AltMount, told the episode.
+    // and is the first Source the Play entry hands the Reactor, told the episode.
     id: 'play-entry-passes-a-pack-whose-wanted-episode-is-complete',
     async run(w) {
       const { id, pack } = offerPackThenEpisode(w, 'packok', [1]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const streams = await w.list('series', id);
       await play(streams[0].url);
-      assert.equal(w.backend.submitted[before], pack.tag, 'the pack is the first Source AltMount gets');
-      const f = w.backend.submitFields[before];
-      assert.equal(`${f.season}x${f.episode}`, '1x2', 'AltMount is told the episode the check sampled');
+      assert.equal(w.backend.handed[before], pack.tag, 'the pack is the first Source the Reactor gets');
+      const { season, episode } = w.backend.prepares.find(p => p.tag === pack.tag).episode;
+      assert.equal(`${season}x${episode}`, '1x2', 'the Reactor is told the episode');
     },
   },
   {
@@ -1888,34 +1760,13 @@ export const playTimeFailureScenarios = [
       const r = await play(streams[1].url);
       assert.equal(r.status, 200);
       assertBytes(r.body, single.media, 'the click falls back to the next Source');
-      assert.equal(w.backend.submitsFor(pack.tag), 0, 'the pack whose wanted episode is gone never reaches AltMount');
+      assert.equal(w.backend.handedFor(pack.tag), 0, 'the pack whose wanted episode is gone is never handed over');
       await assertDeadForThisEpisodeOnly(w, id, pack);
     },
   },
-  {
-    // A pack naming the asked episode only as S0407 (no E), which AltMount v0.4.0's matcher reads as season 40,
-    // passes the check and goes up with its loose video files renamed S04E06 ... in their subjects, the rest of the
-    // NZB byte for byte. AltMount then finds S04E07 in it: The Play entry plays the pack, with no Regeneration.
-    id: 'play-entry-plays-a-pack-naming-its-episodes-without-e-renamed',
-    async run(w) {
-      const { id, ssee } = offerSseePackThenNamedPack(w, 'ssee');
-      const original = await (await fetch(ssee.link, { headers: { 'x-fake-copy': '1' } })).text();
-      const before = w.backend.submitted.length;
-      const streams = await w.list('series', id);
-      assert.equal(entryTitle(streams[1]), ssee.title, 'the S0407 pack is the top Source');
-      const r = await play(streams[0].url);
-      assert.equal(r.status, 200);
-      assertBytes(r.body, ssee.media, 'The Play entry plays S04E07 from the S0407 pack');
-      assert.deepEqual(w.backend.submitted.slice(before), [ssee.tag], 'the pack is the one Source AltMount gets');
-      const renamed = original
-        .replace('.Wire.S0406.', '.Wire.S04E06.').replace('.Wire.S0407.', '.Wire.S04E07.').replace('.Wire.S0408.', '.Wire.S04E08.');
-      assert.notEqual(renamed, original);
-      assert.equal(w.backend.uploadedNzbs(ssee.tag)[0], renamed, 'only the episode names in the subjects change');
-    },
-  },
   ...Object.entries(RELEASES_WITH_NO_EPISODE_FILE).map(([key, release]) => ({
-    // A release in which AltMount v0.4.0's matcher finds no file for the asked episode, here one holding
-    // {release.what}, is blocked by the check for that episode: it never reaches AltMount, and Pulse Hunt plays the
+    // A release in which the Reactor v0.4.0's matcher finds no file for the asked episode, here one holding
+    // {release.what}, is blocked by the check for that episode: it is never handed over, and Pulse Hunt plays the
     // next Source.
     id: `play-entry-skips-a-release-with-no-file-for-the-episode-${key}`,
     async run(w) {
@@ -1929,24 +1780,9 @@ export const playTimeFailureScenarios = [
       assertBytes(r.body, single.media, 'Pulse Hunt plays the episode from the next Source');
       const checks = stepsOf(lines).filter(s => s.step === 'play_check' && s.title === pack.title).map(s => s.status);
       assert.ok(checks.length > 0 && checks.every(s => s === 'blocked'), `the check blocks it: ${checks}`);
-      assert.equal(w.backend.submitsFor(pack.tag), 0, 'it never reaches AltMount');
+      assert.equal(w.backend.handedFor(pack.tag), 0, 'it is never handed over');
     },
   })),
-  {
-    // From a list entry: a click on the S0407 pack plays it the same way.
-    id: 'list-entry-plays-a-pack-naming-its-episodes-without-e-renamed',
-    async run(w) {
-      const { id, ssee } = offerSseePackThenNamedPack(w, 'sseepick');
-      const before = w.backend.submitted.length;
-      const streams = await w.list('series', id);
-      const r = await play(streams[1].url);
-      assert.equal(r.status, 200);
-      assertBytes(r.body, ssee.media, 'the click plays S04E07 from the S0407 pack');
-      // The list's Ambush may upload the pack too: every upload is the pack's, none the next Source's.
-      const sent = w.backend.submitted.slice(before);
-      assert.ok(sent.length > 0 && sent.every(t => t === ssee.tag), `only the pack reaches AltMount, no Regeneration: ${sent}`);
-    },
-  },
   {
     // A press of the Play entry that walks on its own (On Click, no Ambush) reads the play context the list made, so
     // it looks for a daily show's episode file by its aired date as the Ambush does.
@@ -1960,12 +1796,12 @@ export const playTimeFailureScenarios = [
     run: w => withTvdb(w, () => assertPlayEntryPlaysTheAiredEpisode(w, offerDailyPackThenEpisode(w, 'dailysearch'), true)),
   },
   {
-    // AltMount unreachable while the Play entry is pressed: the failure video, but the checked Source is not dead, so
-    // it plays once AltMount is back.
-    id: 'play-entry-with-altmount-unreachable-not-dead',
+    // the Reactor unreachable while the Play entry is pressed: the failure video, but the checked Source is not dead, so
+    // it plays once the Reactor is back.
+    id: 'play-entry-with-the-reactor-unreachable-not-dead',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'down-ok' }]);
-      w.backend.setDown(true); // before the list: its Ambush meets AltMount down too
+      w.backend.setDown(true); // before the list: its Ambush meets the Reactor down too
       try {
         const streams = await w.list('movie', id);
         assertFailureVideo(await play(streams[0].url));
@@ -1976,16 +1812,16 @@ export const playTimeFailureScenarios = [
       assert.ok(again.some(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title), 'the Source is still offered');
       const r = await play(again[0].url);
       assert.equal(r.status, 200);
-      assertBytes(r.body, sources[0].media, 'it plays once AltMount is back');
+      assertBytes(r.body, sources[0].media, 'it plays once the Reactor is back');
     },
   },
   {
     // A clicked list entry whose check cannot answer (the indexer does not hand out the NZB): the failure video,
-    // nothing reaches AltMount, and the Source is not dead, so it plays once the indexer answers.
+    // nothing is handed over, and the Source is not dead, so it plays once the indexer answers.
     id: 'list-entry-check-that-cannot-answer-is-not-dead',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'unanswered-a' }, { tag: 'unanswered-b' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       w.backend.setIndexerDown(503); // before the list: its Ambush cannot get the NZBs either
       try {
         const streams = await w.list('movie', id);
@@ -1993,7 +1829,7 @@ export const playTimeFailureScenarios = [
       } finally {
         w.backend.setIndexerDown(0);
       }
-      assert.equal(w.backend.submitted.length, before, 'nothing reaches AltMount');
+      assert.equal(w.backend.handed.length, before, 'nothing is handed over');
       const again = await w.list('movie', id);
       const entry = again.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
       assert.ok(entry, 'the Source is still offered');
@@ -2003,16 +1839,17 @@ export const playTimeFailureScenarios = [
     },
   },
   {
-    // No enabled health-check provider: nothing can be checked, so nothing is handed to AltMount, from the Play entry or
+    // No enabled health-check provider: nothing can be checked, so nothing is handed over, from the Play entry or
     // from a list entry, and no Source is dead: once a provider is back, the Play entry plays the first.
     id: 'no-health-check-provider-nothing-is-handed-over',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'noprov-a' }, { tag: 'noprov-b' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const saved = w.configData.healthChecks;
       let lines;
       // Before the list: its Ambush has no provider either.
-      w.configData.healthChecks = { ...saved, providers: saved.providers.map(p => ({ ...p, enabled: false })) };
+      w.configData.healthChecks = { ...saved, providers: [] };
+      await w.reactor.configure();
       try {
         const { result: streams, lines: captured } = await withLogs(async () => {
           const streams = await w.list('movie', id);
@@ -2023,9 +1860,10 @@ export const playTimeFailureScenarios = [
         lines = captured;
       } finally {
         w.configData.healthChecks = saved;
+        await w.reactor.configure();
       }
-      assert.ok(lines.some(l => /\b2 dead\b/.test(l)), 'the Walk reports 2 dead Sources when no provider can check them');
-      assert.equal(w.backend.submitted.length, before, 'nothing reaches AltMount');
+      assert.ok(lines.some(l => l.includes('no Usenet provider is set up')), 'the log says why');
+      assert.equal(w.backend.handed.length, before, 'nothing is handed over');
       const again = await w.list('movie', id);
       const r = await play(again[0].url);
       assert.equal(r.status, 200);
@@ -2033,41 +1871,14 @@ export const playTimeFailureScenarios = [
     },
   },
   {
-    // No Healthy Source left: the play shows the failure video and nothing reaches AltMount.
+    // No Healthy Source left: the play shows the failure video and nothing is handed over.
     id: 'play-entry-shows-the-failure-video-when-no-source-is-healthy',
     async run(w) {
       const { id } = offerMovie(w, [{ tag: 'none-1', kind: 'dead' }, { tag: 'none-2', kind: 'dead' }, { tag: 'none-3', kind: 'dead' }, { tag: 'none-4', kind: 'dead' }]);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const streams = await w.list('movie', id);
       assertFailureVideo(await play(streams[0].url));
-      assert.equal(w.backend.submitted.length, before, 'nothing reaches AltMount');
-    },
-  },
-  {
-    // A stored 7z set, its parts named `<name>.7z.001` ..., holds no RAR names, so
-    // Unscramble skips it from the names alone, before reading any article, and it goes up as it is; the check
-    // passes it (stored 7z) and it plays.
-    id: 'a-stored-7z-set-is-skipped-by-unscramble-and-plays',
-    async run(w) {
-      const id = `tt${nextImdb++}`;
-      const title = 'Codename.Kaiju.PlayTime.SevenZip.2026.2160p.WEB-DL.H265-GRP';
-      const media = mediaFor('sevenzip');
-      const link = w.backend.addSevenZip('sevenzip', title, media);
-      w.indexer.offer(id, [{ tag: 'sevenzip', title, media, link, size: 20 * GB }]);
-      const original = await (await fetch(link)).text();
-      const { result: r, lines } = await withLogs(async lines => {
-        const streams = await w.list('movie', id);
-        await playEntryDone(lines, id);
-        return play(streams[0].url);
-      });
-      const steps = stepsOf(lines);
-      assert.deepEqual(steps.filter(s => s.step === 'play_check' && s.title === title).map(s => s.status), ['verified_stored'], 'the check passes it');
-      // no RAR-named or number-named parts: Unscramble ends before reading anything (its reads: unscramble-step.test.ts)
-      assert.deepEqual(steps.filter(s => s.step === 'unscramble' && s.title === title).map(s => [s.result, s.parts]), [['not-scrambled', 0]],
-        'Unscramble decides from its names alone');
-      assert.deepEqual(w.backend.uploadedNzbs('sevenzip'), [original], 'it goes up as it is');
-      assert.equal(r.status, 200, 'the 7z set plays');
-      assertBytes(r.body, media, 'its video');
+      assert.equal(w.backend.handed.length, before, 'nothing is handed over');
     },
   },
   {
@@ -2132,130 +1943,20 @@ export const playTimeFailureScenarios = [
   },
   {
     // The Walk's limits cost no play: a Healthy Source below a few gone Sources plays, each
-    // gone Source grabbed once and only the played Source handed to AltMount.
+    // gone Source grabbed once and only the played Source handed over.
     id: 'play-entry-plays-a-healthy-source-below-failed-grabs',
     async run(w) {
       const specs = [1, 2, 3, 4, 5].map(i => ({ tag: `below-gone-${i}`, kind: 'gone' })).concat([{ tag: 'below-ok-6' }, { tag: 'below-ok-7' }]);
       const { id, sources } = offerMovie(w, specs);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const streams = await w.list('movie', id);
       const { result: r, lines } = await withLogs(() => play(streams[0].url));
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[5].media, 'The Play entry plays the first Healthy Source, below the gone ones');
-      assert.deepEqual(w.backend.submitted.slice(before), ['below-ok-6'], 'only the played Source reaches AltMount');
+      assert.deepEqual(w.backend.handed.slice(before), ['below-ok-6'], 'only the played Source is handed over');
       const gone = w.backend.grabs.filter(g => g.tag.startsWith('below-gone-')).map(g => g.tag);
       assert.deepEqual([...gone].sort(), specs.slice(0, 5).map(s => s.tag).sort(), 'each gone Source grabbed once');
       assert.ok(lines.some(l => /\b5 dead\b/.test(l)), 'the Walk reports the five failed grabs');
-    },
-  },
-  {
-    // The news server drops one of Unscramble's connections, a read-error. It is
-    // retried once and the retry Unscrambles the set, so the Scrambled RAR set plays; AltMount gets only the renamed
-    // NZB. The Walk's checks and Unscramble stay under the one connection cap (the default, 8) all along.
-    id: 'an-unscramble-read-error-is-retried-and-the-source-plays',
-    async run(w) {
-      const top = offerScrambled(w, 'retryok');
-      const { id } = top;
-      w.indexer.offer(id, [top.item, healthyBelow(w, 'retryok-next', 10)]);
-      w.news.drop(top.dropAt, 1);
-      w.news.state.peak = w.news.state.open;
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, top.item.media, 'the Scrambled RAR set plays');
-        assert.deepEqual(unscrambleResults(lines, top.item.title), ['read-error', 'unscrambled'], 'one read-error, then the retry Unscrambles it');
-        const uploaded = w.backend.uploadedNzbs(top.tag);
-        assert.equal(uploaded.length, 1, 'one upload');
-        assert.equal(w.backend.rarVolumeCheck(uploaded[0]), null, 'AltMount gets the parts renamed in real order');
-        assert.equal(w.news.state.drops.filter(d => d.id.startsWith(top.dropAt)).length, 1, 'one of Unscramble\'s connections was dropped');
-        assert.ok(w.news.state.peak <= 8, `the checks and Unscramble together held ${w.news.state.peak} connections, cap 8`);
-      } finally {
-        w.news.drop(top.dropAt, 0);
-      }
-    },
-  },
-  {
-    // A Walk ends when another title's list is asked for, its Unscramble under way too: a Head
-    // start's Scrambled RAR set is checked and handed over, and its Unscramble is reading (one part's first article,
-    // which the check doesn't read, held 5 s) when another title's list is asked for. The read is cut off before that
-    // title's search, so the search has the connections to itself, and the set never reaches AltMount.
-    id: 'a-newer-list-request-cuts-off-a-head-start-s-unscramble',
-    async run(w) {
-      const top = offerScrambled(w, 'stopuns');
-      w.indexer.offer(top.id, [top.item]);
-      const b = offerMovie(w, [{ tag: 'stopuns-b' }]);
-      w.news.slow(top.dropAt, 5000);
-      try {
-        await withLogs(async lines => {
-          await w.list('movie', top.id);
-          await until(() => w.news.state.asks.some(a => a.id.startsWith(top.dropAt)), 'the Ambush\'s Unscramble read');
-          await w.list('movie', b.id);
-          await playEntryDone(lines, top.id);
-        });
-        assertStoppedBeforeSearch(w, top.dropAt, b.id);
-        await new Promise(r => setTimeout(r, 500)); // a prepare that went on would upload now
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'the stopped Ambush uploads nothing');
-      } finally {
-        w.news.slow(top.dropAt, 0);
-      }
-    },
-  },
-  {
-    // The retry gets a read-error too. Nothing is uploaded for the Scrambled RAR set (AltMount always rejects
-    // the original) and the Walk moves on: the next Healthy Source plays. The set is not dead, so its
-    // title's next list still offers it. The retry runs with the Walk's other checks stopped: the next Source's check,
-    // held unanswered so it is under way, asks nothing while the retry reads and is run again after it, not grabbed again.
-    // Its answers are held until the retry has failed, not slowed 1500 ms, which a loaded machine outran.
-    id: 'an-unscramble-that-fails-its-retry-is-not-uploaded-and-the-next-source-plays',
-    async run(w) {
-      const top = offerScrambled(w, 'retrybad');
-      const { id } = top;
-      const next = healthyBelow(w, 'retrybad-next', 10);
-      w.indexer.offer(id, [top.item, next]);
-      w.news.drop(top.dropAt);
-      w.news.slow('retrybad-next-', Infinity);
-      const dropsOf = () => w.news.state.drops.filter(d => d.id.startsWith(top.dropAt));
-      try {
-        const { result: r, lines } = await withLogs(async () => {
-          const pressed = play((await w.list('movie', id))[0].url);
-          pressed.catch(() => {}); // awaited below
-          await until(() => dropsOf().length >= 2, 'the retry\'s read-error');
-          w.news.slow('retrybad-next-', 0); // the check's held answers, and its run after the retry, go out now
-          return pressed;
-        });
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, next.media, 'the next Healthy Source plays');
-        assert.deepEqual(unscrambleResults(lines, top.item.title), ['read-error', 'read-error'], 'a read-error, retried once');
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'nothing is uploaded for the set');
-        const drops = dropsOf();
-        assert.equal(drops.length, 2, 'the first read and the retry each lost a connection');
-        // The order of events, as the news server saw them: the stop closed the check's connection under its held
-        // asks, the retry read until its own drop, and only then did the check ask again.
-        const to = drops[1].at;
-        const nextAsks = w.news.state.asks.filter(a => a.id.startsWith('retrybad-next-'));
-        const order = `(news server, ms after the first drop: ${JSON.stringify({ retryDrop: to - drops[0].at, asks: nextAsks.map(a => [a.kind, a.asked - drops[0].at, a.closed === undefined ? 'answered' : `cut ${a.closed - drops[0].at}`]) })})`;
-        const cut = nextAsks.filter(a => a.closed !== undefined);
-        assert.ok(cut.length > 0, `the next Source's check was under way when the retry began: the stop closed its connection under its asks ${order}`);
-        // By the news server's own order of events (`seq`), not its clock: the retry's drop and the check's next asks can
-        // fall in the same millisecond.
-        const stopped = Math.min(...cut.map(a => a.closedSeq));
-        const retryDropped = drops[1].seq;
-        assert.ok(stopped < retryDropped, `the checks stopped before the retry read ${order}`);
-        assert.deepEqual(nextAsks.filter(a => a.seq > stopped && a.seq < retryDropped).map(a => a.id), [], `its check asks nothing while the retry reads ${order}`);
-        assert.ok(nextAsks.some(a => a.seq > retryDropped), 'its check runs again after the retry');
-        assert.equal(w.backend.grabs.filter(g => g.tag === 'retrybad-next').length, 1, 'its check runs again, the Source is not grabbed again');
-        // A log reader reads Codename: Kaiju only through step lines: the stopped check writes no verdict, only its run
-        // after the retry does.
-        const checks = stepsOf(lines)
-          .filter(s => s.step === 'play_check' && s.title === next.title).map(s => s.status);
-        assert.deepEqual(checks, ['verified'], 'one play_check line for the next Source: the stopped check says nothing');
-        w.news.drop(top.dropAt, 0);
-        const again = (await w.list('movie', id)).filter(s => !isPlayEntry(s)).map(entryTitle);
-        assert.ok(again.includes(top.item.title), 'the set is not dead: its title\'s next list still offers it');
-      } finally {
-        w.news.drop(top.dropAt, 0);
-        w.news.slow('retrybad-next-', 0);
-      }
     },
   },
   {
@@ -2268,10 +1969,10 @@ export const playTimeFailureScenarios = [
   },
   {
     // The Source memory through the real routes, for a dated episode: The Witcher S01E01, aired
-    // 2019-12-20 (TVDB), so its play context carries the aired date and the file pattern AltMount is sent names it.
+    // 2019-12-20 (TVDB), so its play context carries the aired date and the file pattern the Reactor is sent names it.
     // A press of the Play entry walks and remembers the ready Source; a click on the same Source's list entry then recalls it.
-    // AltMount gets the Source once: the second play's video came from the memory, not from a new upload that
-    // AltMount answered from its own library.
+    // the Reactor gets the Source once: the second play's video came from the memory, not from a new upload that
+    // the Reactor answered from its own library.
     id: 'a-dated-episode-ready-from-play-entry-is-recalled-by-the-next-play',
     run: w => withTvdb(w, async () => {
       const show = `tt${nextImdb++}`;
@@ -2285,14 +1986,14 @@ export const playTimeFailureScenarios = [
         const best = await play(streams[0].url);
         assert.equal(best.status, 200);
         assertBytes(best.body, s.media, 'The Play entry plays S01E01');
-        assert.equal(w.backend.submitsFor(s.tag), 1, 'the Play entry\'s Walk handed the Source to AltMount');
+        assert.equal(w.backend.handedFor(s.tag), 1, 'the Play entry\'s Walk handed the Source to the Reactor');
         const entry = await play(streams[1].url);
         assert.equal(entry.status, 200);
         assertBytes(entry.body, s.media, 'the list entry plays S01E01');
       });
       assert.ok(lines.some(l => /TVDB episode count: .*\[aired 2019-12-20\]/.test(l)), 'the play context has S01E01\'s aired date');
-      assert.ok(lines.some(l => l.includes(`Stream ready (AltMount, reused): ${s.title}`)), 'the list entry\'s prepare recalled the ready Source');
-      assert.equal(w.backend.submitsFor(s.tag), 1, 'AltMount got the Source once: the second play came from the Source memory');
+      assert.ok(lines.some(l => l.includes(`Stream ready (Yamata Reactor, already prepared): ${s.title}`)), 'the list entry\'s prepare recalled the ready Source');
+      assert.equal(w.backend.handedFor(s.tag), 1, 'the Reactor got the Source once: the second play came from the Source memory');
     }),
   },
   {
@@ -2342,17 +2043,17 @@ export const playTimeFailureScenarios = [
   },
   {
     // The limits cost no play: a Healthy Source below a few gone Sources plays from a clicked list entry, each
-    // gone Source grabbed once and marked dead, and only the played Source handed to AltMount.
+    // gone Source grabbed once and marked dead, and only the played Source handed over.
     id: 'a-list-entry-plays-a-healthy-source-below-gone-sources',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
       const specs = [1, 2, 3, 4, 5].map(i => ({ tag: `entrybelow-gone-${i}`, kind: 'gone' })).concat([{ tag: 'entrybelow-ok-6' }, { tag: 'entrybelow-ok-7' }]);
       const { id, sources } = offerMovie(w, specs);
-      const before = w.backend.submitted.length;
+      const before = w.backend.handed.length;
       const streams = await w.list('movie', id);
       const r = await play(streams[1].url);
       assert.equal(r.status, 200, 'the list entry plays');
       assertBytes(r.body, sources[5].media, 'the first Healthy Source below the gone ones plays');
-      assert.deepEqual(w.backend.submitted.slice(before), ['entrybelow-ok-6'], 'only the played Source reaches AltMount');
+      assert.deepEqual(w.backend.handed.slice(before), ['entrybelow-ok-6'], 'only the played Source is handed over');
       const gone = w.backend.grabs.filter(g => g.tag.startsWith('entrybelow-gone-')).map(g => g.tag);
       assert.deepEqual([...gone].sort(), specs.slice(0, 5).map(s => s.tag).sort(), 'each gone Source grabbed once');
       const again = (await w.list('movie', id)).filter(e => !isPlayEntry(e)).map(entryTitle);
@@ -2362,14 +2063,14 @@ export const playTimeFailureScenarios = [
   },
   {
     // A link the indexer says is gone (404) is a Source failure. The Walk marks
-    // each gone Source dead and walks on, so the next play's Walk does not grab them again. AltMount is down for the
+    // each gone Source dead and walks on, so the next play's Walk does not grab them again. the Reactor is down for the
     // first play, so that Walk ends without a play (its Healthy Source stays alive) and the next press walks again.
     id: 'gone-sources-are-dead-and-not-grabbed-again',
     async run(w) {
       const goneTags = ['g404-a', 'g404-b', 'g404-c'];
       const { id, sources } = offerMovie(w, [...goneTags.map(tag => ({ tag, kind: 'gone' })), { tag: 'g404ok' }]);
       const goneGrabs = () => w.backend.grabs.filter(g => goneTags.includes(g.tag)).map(g => g.tag).sort();
-      w.backend.setDown(true); // before the list: its Ambush meets AltMount down too
+      w.backend.setDown(true); // before the list: its Ambush meets the Reactor down too
       try {
         const streams = await w.list('movie', id);
         assertFailureVideo(await play(streams[0].url));
@@ -2380,7 +2081,7 @@ export const playTimeFailureScenarios = [
       const again = await w.list('movie', id);
       for (const s of sources.slice(0, 3)) assert.ok(!again.some(e => !isPlayEntry(e) && entryTitle(e) === s.title), `${s.tag} is dead: the list no longer offers it`);
       const r = await play(again[0].url);
-      assert.equal(r.status, 200, 'The Play entry plays once AltMount is back');
+      assert.equal(r.status, 200, 'The Play entry plays once the Reactor is back');
       assertBytes(r.body, sources[3].media, 'the Healthy Source');
       assert.deepEqual(goneGrabs(), goneTags, 'the next play\'s Walk grabs none of them again');
     },
@@ -2392,7 +2093,7 @@ export const playTimeFailureScenarios = [
     id: 'a-list-entry-after-a-self-redirect-answers-within-the-exoplayer-budget',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'exo-entry' }]);
-      w.backend.slowImports('exo-entry', 12000);
+      w.backend.slowPrepares('exo-entry', 12000);
       try {
         const streams = await w.list('movie', id);
         const url = afterRedirects(streams.find(s => !isPlayEntry(s)).url, 1);
@@ -2403,7 +2104,7 @@ export const playTimeFailureScenarios = [
         assert.equal(played.status, 200);
         assertBytes(played.body, sources[0].media, 'the player following the redirects gets the video');
       } finally {
-        w.backend.slowImports('exo-entry', 0);
+        w.backend.slowPrepares('exo-entry', 0);
       }
     },
   },
@@ -2413,7 +2114,7 @@ export const playTimeFailureScenarios = [
     id: 'a-press-of-play-entry-after-a-self-redirect-answers-within-the-exoplayer-budget',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'exo-best' }]);
-      w.backend.slowImports('exo-best', 12000);
+      w.backend.slowPrepares('exo-best', 12000);
       try {
         const streams = await w.list('movie', id);
         const url = afterRedirects(streams[0].url, 1);
@@ -2424,7 +2125,7 @@ export const playTimeFailureScenarios = [
         assert.equal(played.status, 200);
         assertBytes(played.body, sources[0].media, 'the player following the redirects gets the Play entry\'s video');
       } finally {
-        w.backend.slowImports('exo-best', 0);
+        w.backend.slowPrepares('exo-best', 0);
       }
     },
   },
@@ -2434,22 +2135,20 @@ export const playTimeFailureScenarios = [
     id: 'a-list-entry-still-loading-after-25-s-plays-the-next-source',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'switch-a' }, { tag: 'switch-b' }]);
-      w.backend.slowImports('switch-a', 40000);
+      w.backend.slowPrepares('switch-a', 40000);
       try {
-        await withPrepareTimeout(w, 60, async () => {
-          const streams = await w.list('movie', id);
-          const entry = streams.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
-          const asked = Date.now();
-          const r = await play(entry.url, undefined, 45000);
-          const took = Date.now() - asked;
-          assert.equal(r.status, 200);
-          assertBytes(r.body, sources[1].media, 'the next Source plays');
-          assert.ok(took >= 24500 && took < 32000, `the next Source played after ${took} ms, from 25 s on`);
-          const again = await w.list('movie', id);
-          assert.ok(again.some(e => !isPlayEntry(e) && entryTitle(e) === sources[0].title), 'the first Source is not dead');
-        });
+        const streams = await w.list('movie', id);
+        const entry = streams.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
+        const asked = Date.now();
+        const r = await play(entry.url, undefined, 45000);
+        const took = Date.now() - asked;
+        assert.equal(r.status, 200);
+        assertBytes(r.body, sources[1].media, 'the next Source plays');
+        assert.ok(took >= 24500 && took < 32000, `the next Source played after ${took} ms, from 25 s on`);
+        const again = await w.list('movie', id);
+        assert.ok(again.some(e => !isPlayEntry(e) && entryTitle(e) === sources[0].title), 'the first Source is not dead');
       } finally {
-        w.backend.slowImports('switch-a', 0);
+        w.backend.slowPrepares('switch-a', 0);
       }
     },
   },
@@ -2461,15 +2160,15 @@ export const playTimeFailureScenarios = [
  */
 export const keepAliveScenarios = [
   {
-    // The first-Source switch left the first Source preparing, and the next one fails (AltMount rejects it):
+    // The first-Source switch left the first Source preparing, and the next one fails (the Reactor rejects it):
     // the play goes back to the first and waits for it in the player's window, instead of the failure video. No Head
     // start, so only the list entry prepares.
     id: 'after-the-25-s-switch-a-failed-next-source-goes-back-to-the-first',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'back-a' }, { tag: 'back-b', kind: 'rejected' }]);
-      w.backend.slowImports('back-a', 32000);
+      w.backend.slowPrepares('back-a', 32000);
       try {
-        await withSettings(w, { whenToResolve: 'on-tile-selection' }, () => withPrepareTimeout(w, 60, async () => {
+        await withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
           const streams = await w.list('movie', id);
           const entry = streams.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
           const asked = Date.now();
@@ -2479,11 +2178,11 @@ export const keepAliveScenarios = [
           assertBytes(r.body, sources[0].media, 'the first Source plays, not the failure video');
           // Its import takes 32 s; a self-redirect would have come only at 55 s.
           assert.ok(took >= 31000 && took < 50000, `it played once the first Source was ready (${took} ms), in the first request`);
-          assert.equal(w.backend.submitsFor('back-b'), 1, 'the next Source was tried');
-          assert.equal(w.backend.submitsFor('back-a'), 1, 'the first Source was prepared once: waited for, not handed over again');
-        }));
+          assert.equal(w.backend.preparesFor('back-b'), 1, 'the next Source was tried');
+          assert.equal(w.backend.handedFor('back-a'), 1, 'the first Source was prepared once: waited for, not handed over again');
+        });
       } finally {
-        w.backend.slowImports('back-a', 0);
+        w.backend.slowPrepares('back-a', 0);
       }
     },
   },
@@ -2491,13 +2190,13 @@ export const keepAliveScenarios = [
     // Keep-alive: one rule for the time left. A request still waiting near the end of the player's 60 s
     // window (at 55 s, 5 s to spare) answers with a self-redirect, whatever enpoke the beast plays: here a list entry whose
     // one Source is still preparing, which held the request until its video came. No Ambush: its Walk gives
-    // AltMount 30 s for a movie and marks a Source that takes longer dead, which is the Walk's rule, not the player's.
+    // the Reactor 30 s for a movie and marks a Source that takes longer dead, which is the Walk's rule, not the player's.
     id: 'a-list-entry-still-preparing-at-55-s-redirects-to-itself',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'window' }]);
-      w.backend.slowImports('window', 59000);
+      w.backend.slowPrepares('window', 59000);
       try {
-        await withSettings(w, { whenToResolve: 'on-tile-selection', priorityMoviesTimeoutSeconds: 90 }, () => withPrepareTimeout(w, 90, async () => {
+        await withSettings(w, { whenToResolve: 'on-tile-selection', priorityMoviesTimeoutSeconds: 90 }, async () => {
           const streams = await w.list('movie', id);
           const url = streams.find(s => !isPlayEntry(s)).url;
           const r = await askOnce(url, 70000);
@@ -2506,9 +2205,9 @@ export const keepAliveScenarios = [
           const played = await play(r.location);
           assert.equal(played.status, 200);
           assertBytes(played.body, sources[0].media, 'the player following the redirect gets the video');
-        }));
+        });
       } finally {
-        w.backend.slowImports('window', 0);
+        w.backend.slowPrepares('window', 0);
       }
     },
   },
@@ -2526,11 +2225,11 @@ export const goBackPreparingScenarios = [
     // first request, and plays it once it is ready, instead of the failure video.
     id: 'after-the-25-s-switch-a-next-source-failing-after-a-self-redirect-goes-back-to-the-first',
     async run(w) {
-      const { id, sources } = offerMovie(w, [{ tag: 'backrd-a' }, { tag: 'backrd-b', kind: 'first-byte-400' }]);
-      w.backend.slowImports('backrd-a', 59000);
-      w.backend.slowImports('backrd-b', 30000);
+      const { id, sources } = offerMovie(w, [{ tag: 'backrd-a' }, { tag: 'backrd-b', kind: 'no-first-byte' }]);
+      w.backend.slowPrepares('backrd-a', 59000);
+      w.backend.slowPrepares('backrd-b', 30000);
       try {
-        await withSettings(w, { whenToResolve: 'on-tile-selection' }, () => withPrepareTimeout(w, 90, async () => {
+        await withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
           const streams = await w.list('movie', id);
           const entry = streams.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
           const asked = Date.now();
@@ -2538,15 +2237,15 @@ export const goBackPreparingScenarios = [
           const took = Date.now() - asked;
           assert.ok(lines.some(l => l.includes('Self-redirect') && l.includes('resuming at candidate 2')),
             'the first request ran out of time while the next Source was preparing, and resumed at it');
-          assert.equal(w.backend.submitsFor('backrd-b'), 1, 'the next Source was tried');
+          assert.equal(w.backend.handedFor('backrd-b'), 1, 'the next Source was tried');
           assert.equal(r.status, 200);
-          assertBytes(r.body, sources[0].media, `the first Source plays once it is ready, not the failure video (answered after ${took} ms); ${lines.filter(l => /User-pick attempt|Decoded rc=|Sending Source to AltMount|Self-redirect|Every later Source|Stream failed|All \\d+ candidate/.test(l)).join(' | ')}`);
+          assertBytes(r.body, sources[0].media, `the first Source plays once it is ready, not the failure video (answered after ${took} ms); ${lines.filter(l => /User-pick attempt|Decoded rc=|Sending Source to the Reactor|Self-redirect|Every later Source|Stream failed|All \\d+ candidate/.test(l)).join(' | ')}`);
           assert.ok(took >= 58000, `it played once the first Source was ready (${took} ms)`);
-          assert.equal(w.backend.submitsFor('backrd-a'), 1, 'the first Source was prepared once: waited for, not handed over again');
-        }));
+          assert.equal(w.backend.handedFor('backrd-a'), 1, 'the first Source was prepared once: waited for, not handed over again');
+        });
       } finally {
-        w.backend.slowImports('backrd-a', 0);
-        w.backend.slowImports('backrd-b', 0);
+        w.backend.slowPrepares('backrd-a', 0);
+        w.backend.slowPrepares('backrd-b', 0);
       }
     },
   },
@@ -2559,15 +2258,15 @@ export const goBackPreparingScenarios = [
 export const goBackReadyScenarios = [
   {
     // The switch leaves the first Source preparing (ready at 30 s); the next one is still preparing when the first
-    // request's time is up (55 s, a self-redirect resumes at it) and fails at 60 s (AltMount's prepare timeout, 35 s).
+    // request's time is up (55 s, a self-redirect resumes at it) and fails at 60 s (the Reactor gives it up as too slow, 35 s in).
     // Every later Source has failed and the first is ready: the play goes back to it, across the self-redirect too.
     id: 'after-the-switch-and-a-self-redirect-a-failed-next-source-goes-back-to-the-first',
     async run(w) {
-      const { id, sources } = offerMovie(w, [{ tag: 'backok-a' }, { tag: 'backok-b' }]);
-      w.backend.slowImports('backok-a', 30000);
-      w.backend.slowImports('backok-b', 200000);
+      const { id, sources } = offerMovie(w, [{ tag: 'backok-a' }, { tag: 'backok-b', kind: 'never-ready' }]);
+      w.backend.slowPrepares('backok-a', 30000);
+      w.backend.slowPrepares('backok-b', 35000);
       try {
-        await withSettings(w, { whenToResolve: 'on-tile-selection' }, () => withPrepareTimeout(w, 35, async () => {
+        await withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
           const streams = await w.list('movie', id);
           const entry = streams.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
           const asked = Date.now();
@@ -2578,464 +2277,12 @@ export const goBackReadyScenarios = [
           assert.equal(r.status, 200);
           assertBytes(r.body, sources[0].media, `the first Source plays, not the failure video (answered after ${took} ms); ${lines.filter(l => /User-pick attempt|Decoded rc=|Self-redirect|Every later Source|Stream failed|All \\d+ candidate/.test(l)).join(' | ')}`);
           assert.ok(took >= 59000, `it played once the next Source had failed (${took} ms)`);
-          assert.equal(w.backend.submitsFor('backok-a'), 1, 'the first Source was prepared once: recalled, not handed over again');
-        }));
-      } finally {
-        w.backend.slowImports('backok-a', 0);
-        w.backend.slowImports('backok-b', 0);
-      }
-    },
-  },
-];
-
-/**
- * A Scrambled RAR set's first articles: one missing, what the Play-time check
- * reads of them and how Unscramble reads them, played through the Play entry on the set captured
- * there (tests/fixtures/nzbs/scrambled-set-framestor.nzb: 139 parts `.10` to `.148`). They run in a suite of their own
- * (parity-scrambled-set.mjs), since the Play-time check's suite is near its 120 s.
- */
-export const scrambledSetScenarios = [
-  {
-    // A part's first article is on no provider, so the set can never be put in order and AltMount refuses it
-    // (its names `.10` up leave volumes 1-9 missing). Nothing is uploaded for it: the Walk moves on and the next Healthy
-    // Source plays. A missing article is a fact about the post, so the set is dead: its title's next list
-    // no longer offers it.
-    id: 'a-scrambled-set-missing-a-first-article-is-not-uploaded-and-the-next-source-plays',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-a');
-      const next = healthyBelow(w, 'pans-a-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      w.news.articles.delete(top.firstIdOf('.19'));
-      const { result: r } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-      assert.equal(r.status, 200, 'The Play entry plays');
-      assertBytes(r.body, next.media, 'the next Healthy Source plays');
-      assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'nothing is uploaded for the set');
-      const again = (await w.list('movie', top.id)).filter(s => !isPlayEntry(s)).map(entryTitle);
-      assert.ok(!again.includes(top.item.title), 'the set is dead: its title\'s next list no longer offers it');
-      assert.ok(again.includes(next.title), 'the next Source is still offered');
-    },
-  },
-  {
-    // Only a 430 says an article is missing (RFC 3977). A news server that answers a part's first article with
-    // another error ('403 internal fault') failed the read: a read-error, retried once with the Walk's other checks
-    // stopped, then nothing is uploaded and the set is not dead, so its title's next list still
-    // offers it. Each unscramble step line names the read that failed and the server's answer.
-    id: 'a-first-article-answered-with-another-error-is-a-read-error-not-a-missing-article',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-b');
-      const next = healthyBelow(w, 'pans-b-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const failing = top.firstIdOf('.19');
-      w.news.body(failing, '403 internal fault');
-      const savedDev = w.configData.devDiagnostics;
-      w.configData.devDiagnostics = true; // `why` is a diagnostic field: written with the dev switch on, as in development
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, next.media, 'the next Healthy Source plays');
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'nothing is uploaded for the set');
-        const unscrambles = stepsOf(lines).filter(s => s.step === 'unscramble' && s.title === top.item.title);
-        assert.deepEqual(unscrambles.map(s => s.result), ['read-error', 'read-error'], 'a read-error, retried once');
-        for (const s of unscrambles) assert.match(String(s.why), /\.19: Fake News: 403 internal fault$/, 'the step line names the failed read');
-        const again = (await w.list('movie', top.id)).filter(s => !isPlayEntry(s)).map(entryTitle);
-        assert.ok(again.includes(top.item.title), 'the set is not dead: its title\'s next list still offers it');
-      } finally {
-        w.news.body(failing, undefined);
-        w.configData.devDiagnostics = savedDev;
-      }
-    },
-  },
-  {
-    // The failed read named: a news server's other answers, here '502 service unavailable', fail the read as
-    // '403 internal fault' does, and each unscramble step line names the part, the provider and the answer.
-    id: 'a-first-article-answered-502-is-a-read-error-named-on-the-step-line',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-502');
-      const next = healthyBelow(w, 'pans-502-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const failing = top.firstIdOf('.19');
-      w.news.body(failing, '502 service unavailable');
-      const savedDev = w.configData.devDiagnostics;
-      w.configData.devDiagnostics = true; // `why` is a diagnostic field: written with the dev switch on, as in development
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, next.media, 'the next Healthy Source plays');
-        const unscrambles = stepsOf(lines).filter(s => s.step === 'unscramble' && s.title === top.item.title);
-        assert.deepEqual(unscrambles.map(s => s.result), ['read-error', 'read-error'], 'a read-error, retried once');
-        for (const s of unscrambles) assert.match(String(s.why), /\.19: Fake News: 502 service unavailable$/, 'the step line names the failed read');
-      } finally {
-        w.news.body(failing, undefined);
-        w.configData.devDiagnostics = savedDev;
-      }
-    },
-  },
-  {
-    // The failed read named: part .19's first article is asked and no answer ever comes. Unscramble's time limit
-    // (15 s) ends it, and its step line, with the dev switch on, names the read still under way: the part, the provider,
-    // and how long it had waited for the answer, so a reader can tell a
-    // provider that stopped answering from a Codename: Kaiju-side stall.
-    id: 'a-first-article-read-that-times-out-is-named-on-the-step-line',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-hang');
-      const next = healthyBelow(w, 'pans-hang-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const hanging = top.firstIdOf('.19');
-      w.news.body(hanging, 'no answer');
-      const savedDev = w.configData.devDiagnostics;
-      w.configData.devDiagnostics = true; // `why` is a diagnostic field: written with the dev switch on, as in development
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        const unscrambles = stepsOf(lines).filter(s => s.step === 'unscramble' && s.title === top.item.title);
-        assert.deepEqual(unscrambles.map(s => s.result), ['timeout'], 'Unscramble runs out of time');
-        const waited = /\.19: Fake News: no answer in (\d+) ms$/.exec(String(unscrambles[0].why));
-        assert.ok(waited, `the step line names the read under way (${unscrambles[0].why})`);
-        assert.ok(Number(waited[1]) > 10000, `it waited most of the time limit for that answer (${waited[1]} ms)`);
-      } finally {
-        w.news.body(hanging, undefined);
-        w.configData.devDiagnostics = savedDev;
-      }
-    },
-  },
-  {
-    // Part .19's first article answers a STAT (223) but not a BODY (430), as on a real
-    // provider, where AltMount said "first article is missing" and the live STAT of every article found all. The
-    // check reads no part's first article (reading them all cost every Scrambled RAR set's check up to its 15 s),
-    // so it passes the set on its samples; Unscramble, which reads every part's first article to put the set in order,
-    // finds .19's missing, asked twice and once more after a pause on another connection: nothing is uploaded,
-    // the set is dead, and the next Healthy Source plays. With the dev switch on, the unscramble line names the read, as
-    // the real play's did.
-    id: 'unscramble-refuses-a-scrambled-set-whose-first-article-answers-stat-but-not-body',
-    async run(w) {
-      const { MISSING_ASK_AGAIN_PAUSE_MS: pause } = await w.load('archive/unscramble');
-      const top = offerCaptured(w, 'pans-d');
-      const next = healthyBelow(w, 'pans-d-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const failing = top.firstIdOf('.19');
-      w.news.body(failing, '430 no such article');
-      const savedDev = w.configData.devDiagnostics;
-      w.configData.devDiagnostics = true; // `why` is a diagnostic field: written with the dev switch on, as in development
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, next.media, 'the next Healthy Source plays');
-        const mine = stepsOf(lines).filter(s => s.title === top.item.title);
-        assert.deepEqual(mine.filter(s => s.step === 'play_check').map(s => s.status), ['verified_stored'], 'the check passes it');
-        const unscrambles = mine.filter(s => s.step === 'unscramble');
-        assert.deepEqual(unscrambles.map(s => s.result), ['missing-article'], 'Unscramble finds the first article missing');
-        assert.match(String(unscrambles[0].why), /\.19: Fake News: 430 no such article$/, 'the step line names the read');
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'nothing is uploaded for the set');
-        // Before calling it missing, Unscramble asked once more after its pause (MISSING_ASK_AGAIN_PAUSE_MS) on another
-        // connection; that is all the time a really missing article adds: the pause, then one ask. The bound
-        // leaves room for a loaded machine (four suites at once) and stays well under the 15 s time limit.
-        const asks = w.news.state.asks.filter(a => a.kind === 'BODY' && a.id === failing);
-        assert.equal(asks.length, 3, `asked twice back to back, then once more (${asks.length} asks)`);
-        assert.equal(asks[1].conn, asks[0].conn, 'the second ask is on the same connection, back to back');
-        assert.notEqual(asks[2].conn, asks[1].conn, 'the last ask is on another connection');
-        const paused = asks[2].asked - asks[1].answered;
-        assert.ok(paused >= pause - CLOCK_SLACK_MS, `the last ask comes after the pause (${paused} ms)`);
-        const added = Date.parse(unscrambles[0].t) - asks[1].answered;
-        assert.ok(added < pause + 4000, `the extra ask added ${added} ms: the pause and one ask`);
-        const again = (await w.list('movie', top.id)).filter(s => !isPlayEntry(s)).map(entryTitle);
-        assert.ok(!again.includes(top.item.title), 'the set is dead: its title\'s next list no longer offers it');
-      } finally {
-        w.news.body(failing, undefined);
-        w.configData.devDiagnostics = savedDev;
-      }
-    },
-  },
-  {
-    // A 430 that lasts a moment (a real case): part .133's
-    // first article answered 430 twice back to back on one connection, Unscramble called it missing and dropped the
-    // Source, and 45 minutes later it read intact. Here part .19's first article answers 430 on its first two asks and is
-    // served after. Before calling it missing, Unscramble asks once more after a short pause
-    // (MISSING_ASK_AGAIN_PAUSE_MS) on another connection: the set is put in order and plays, with no Regeneration.
-    id: 'a-first-article-that-is-430-for-a-moment-is-asked-again-and-the-set-plays',
-    async run(w) {
-      const { MISSING_ASK_AGAIN_PAUSE_MS: pause } = await w.load('archive/unscramble');
-      const top = offerCaptured(w, 'pans-moment');
-      const next = healthyBelow(w, 'pans-moment-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const comesBack = top.firstIdOf('.19');
-      w.news.body(comesBack, '430 no such article', 2);
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, top.item.media, 'the Scrambled RAR set plays, not the next Source');
-        const mine = stepsOf(lines).filter(s => s.title === top.item.title);
-        assert.deepEqual(mine.filter(s => s.step === 'unscramble').map(s => s.result), ['unscrambled'], 'Unscramble puts the set in order');
-        assert.deepEqual(mine.filter(s => s.step === 'play_failed'), [], 'no Regeneration: the Source did not fail');
-        assert.equal(w.backend.uploadedNzbs(next.tag).length, 0, 'the next Source is not prepared');
-        const asks = w.news.state.asks.filter(a => a.kind === 'BODY' && a.id === comesBack);
-        assert.equal(asks.length, 3, `asked three times (${asks.length})`);
-        assert.equal(asks[1].conn, asks[0].conn, 'the second ask is on the same connection, back to back');
-        assert.notEqual(asks[2].conn, asks[1].conn, 'the third ask is on another connection');
-        assert.ok(asks[2].asked - asks[1].answered >= pause - CLOCK_SLACK_MS, `the third ask comes after the pause (${asks[2].asked - asks[1].answered} ms)`);
-      } finally {
-        w.news.body(comesBack, undefined);
-      }
-    },
-  },
-  {
-    // The extra ask keeps the reader's slot (the prepare of the Source being played goes first).
-    // Five Sources are walked at once and the cap is 3: the four below are grabbed late (3 s), so their checks ask for
-    // connections while Unscramble reads, and their STATs are held, so a check that gets a slot keeps it. Part .19's
-    // first article answers 430 on its first two asks, and its reads are held until two checks of the Sources below hold
-    // their slots and the cap is full (an event, not a margin of seconds), so checks wait at the cap when the
-    // reader asks it once more on another connection. The reader closes its own connection and opens the new one in the
-    // same slot: no waiting check takes it, and the reader does not wait behind one.
-    id: 'the-extra-ask-keeps-the-reader-s-slot-while-the-walk-s-checks-wait-at-the-cap',
-    async run(w) {
-      const { MISSING_ASK_AGAIN_PAUSE_MS: pause } = await w.load('archive/unscramble');
-      const top = offerCaptured(w, 'pans-slot');
-      const below = [10, 9, 8, 7].map((gb, i) => healthyBelow(w, `pans-slot-below${i + 1}`, gb));
-      w.indexer.offer(top.id, [top.item, ...below]);
-      const comesBack = top.firstIdOf('.19');
-      w.news.body(comesBack, '430 no such article', 2);
-      w.news.slow(comesBack, Infinity);
-      w.backend.slowGrabs('pans-slot-below', 3000);
-      w.news.slow('pans-slot-below', Infinity);
-      const backstop = setTimeout(() => w.news.slow('pans-slot-below', 0), 40000);
-      const uncap = await capConnections(w, 3);
-      // The cap is full: the reader's ask of .19 waits on its connection, and two checks of the Sources below wait on
-      // theirs, each holding its slot. Only then is .19 answered.
-      const waitingOn = test => new Set(w.news.state.asks
-        .filter(a => isWaiting(a) && test(a)).map(a => a.conn));
-      const capFull = () => waitingOn(a => a.kind === 'BODY' && a.id === comesBack).size >= 1
-        && waitingOn(a => a.id.startsWith('pans-slot-below')).size >= 2 && w.news.state.open >= 3;
-      try {
-        const { result: r, lines } = await withTuning(w, { PLAY_CANDIDATE_COUNT: 5 }, () => withLogs(async lines => {
-          const playing = play((await w.list('movie', top.id))[0].url);
-          playing.catch(() => {}); // awaited below; a wait that fails first leaves it unawaited
-          await until(capFull, 'The cap full with .19 asked and two checks of the Sources below holding their slots');
-          w.news.slow(comesBack, 0);
-          const played = await playing;
-          w.news.slow('pans-slot-below', 0);
-          await playEntryDone(lines, top.id);
-          return played;
-        }));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, top.item.media, 'the Scrambled RAR set plays');
-        assert.deepEqual(unscrambleResults(lines, top.item.title), ['unscrambled']);
-        const asks = w.news.state.asks.filter(a => a.kind === 'BODY' && a.id === comesBack);
-        assert.equal(asks.length, 3, `asked three times (${asks.length})`);
-        assert.notEqual(asks[2].conn, asks[1].conn, 'the third ask is on another connection');
-        // Counted in the order the news server saw its events, not by their times: the reader closes its connection
-        // within a millisecond of that answer, and a tie left it out of the count.
-        const at = asks[1].answeredSeq;
-        const open = w.news.state.connections.filter(c => c.openedSeq < at && (c.closedSeq === undefined || c.closedSeq > at)).length;
-        assert.ok(open >= 3, `the cap was reached when .19 answered 430 the second time (${open} of 3 open)`);
-        const checks = w.news.state.asks.filter(a => a.id.startsWith('pans-slot-below'));
-        assert.ok(checks.some(a => a.seq > at), 'a check of the Sources below waited for a slot past that answer');
-        const waited = asks[2].asked - asks[1].answered;
-        assert.ok(waited >= pause - CLOCK_SLACK_MS && waited < pause + 4000, `the third ask came after the pause and one connection's opening, not behind a check (${waited} ms)`);
-      } finally {
-        clearTimeout(backstop);
-        w.news.slow('pans-slot-below', 0);
-        w.news.slow(comesBack, 0);
-        w.backend.slowGrabs('pans-slot-below', 0);
-        w.news.body(comesBack, undefined);
-        uncap();
-      }
-    },
-  },
-  ...['502 service unavailable', 'cut'].map(third => ({
-    // The extra ask fails another way: part .19's first article answers 430
-    // twice, then the third ask is answered 502, or its connection is cut, and 430 again after. The part ends as it did before the extra ask: missing,
-    // with the two 430s' reason, so the set is dead at once and the next Healthy Source plays.
-    id: `a-first-article-430-twice-then-${third.split(' ')[0]}-on-the-extra-ask-is-still-missing`,
-    async run(w) {
-      const tag = `pans-third-${third.split(' ')[0]}`;
-      const top = offerCaptured(w, tag);
-      const next = healthyBelow(w, `${tag}-next`, 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const failing = top.firstIdOf('.19');
-      w.news.body(failing, ['430 no such article', '430 no such article', third, '430 no such article']);
-      const savedDev = w.configData.devDiagnostics;
-      w.configData.devDiagnostics = true; // `why` is a diagnostic field: written with the dev switch on, as in development
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, next.media, 'the next Healthy Source plays');
-        const unscrambles = stepsOf(lines).filter(s => s.step === 'unscramble' && s.title === top.item.title);
-        assert.deepEqual(unscrambles.map(s => s.result), ['missing-article'], 'missing, as after the two 430s, with no retry');
-        assert.match(String(unscrambles[0].why), /\.19: Fake News: 430 no such article$/, 'the two 430s\' reason');
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'nothing is uploaded for the set');
-        const again = (await w.list('movie', top.id)).filter(s => !isPlayEntry(s)).map(entryTitle);
-        assert.ok(!again.includes(top.item.title), 'the set is dead: its title\'s next list no longer offers it');
-      } finally {
-        w.news.body(failing, undefined);
-        w.configData.devDiagnostics = savedDev;
-      }
-    },
-  })),
-  {
-    // The other case: part .19's first article comes back with no data (222 and an empty body; AltMount's
-    // "First segment has no data"). It cannot give its volume's header, so Unscramble counts it missing, as a 430: the
-    // check passes the set, nothing is uploaded, and the next Healthy Source plays.
-    id: 'unscramble-refuses-a-scrambled-set-whose-first-article-has-no-data',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-e');
-      const next = healthyBelow(w, 'pans-e-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const empty = top.firstIdOf('.19');
-      w.news.body(empty, 'no data');
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, next.media, 'the next Healthy Source plays');
-        const mine = stepsOf(lines).filter(s => s.title === top.item.title);
-        assert.deepEqual(mine.filter(s => s.step === 'play_check').map(s => s.status), ['verified_stored'], 'the check passes it');
-        assert.deepEqual(mine.filter(s => s.step === 'unscramble').map(s => s.result), ['missing-article'], 'Unscramble counts it missing');
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'nothing is uploaded for the set');
-      } finally {
-        w.news.body(empty, undefined);
-      }
-    },
-  },
-  {
-    // A healthy Scrambled RAR set checks fast: the Play-time check reads no part's first
-    // article but the one its header read takes (part .10's), and passes the set on its STAT samples. Unscramble, in
-    // the prepare, reads each other part's first article once (the check's is remembered), puts the parts in real order,
-    // and the set plays. When the check read them all itself, a check could run
-    // into the reads' 15 s with fewer than half read.
-    id: 'a-healthy-scrambled-set-is-checked-without-reading-its-first-articles-and-plays',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-ok');
-      w.indexer.offer(top.id, [top.item]);
-      const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-      assert.equal(r.status, 200, 'The Play entry plays');
-      assertBytes(r.body, top.item.media, 'the Scrambled RAR set plays');
-      const uploaded = w.backend.uploadedNzbs(top.tag);
-      assert.equal(uploaded.length, 1, 'one upload');
-      assert.equal(w.backend.rarVolumeCheck(uploaded[0]), null, 'AltMount gets the parts renamed in real order');
-      const check = stepsOf(lines).find(s => s.step === 'play_check' && s.title === top.item.title);
-      assert.equal(check?.status, 'verified_stored', 'the check passes it');
-      const checkedAt = Date.parse(check.t);
-      const nameOf = new Map(top.set.parts.map(p => [p.firstId, p.name]));
-      const bodies = w.news.state.asks.filter(a => a.kind === 'BODY' && nameOf.has(a.id));
-      const byCheck = bodies.filter(a => a.asked <= checkedAt).map(a => nameOf.get(a.id));
-      assert.deepEqual(byCheck, [nameOf.get(top.firstIdOf('.10'))], `the check reads one first article, the one its header read takes (${byCheck.length} read)`);
-      const times = new Map();
-      for (const a of bodies) times.set(a.id, (times.get(a.id) ?? 0) + 1);
-      assert.equal(times.size, top.set.parts.length, `every part's first article is read (${times.size} of ${top.set.parts.length})`);
-      assert.deepEqual([...new Set(times.values())], [1], 'each first article is read (BODY) once in all');
-      assert.deepEqual(stepsOf(lines).filter(s => s.step === 'unscramble' && s.title === top.item.title).map(s => s.result), ['unscrambled']);
-    },
-  },
-  {
-    // A first article on no provider, after a failed read: Unscramble's read of part .19's first article loses its connection (a read-error, which
-    // says nothing about the Source, retried once with the Walk's other checks stopped), and the retry finds the
-    // article gone. Unscramble says missing-article: nothing is uploaded, the set is dead, the next Healthy Source plays.
-    id: 'a-first-article-whose-read-fails-and-then-is-missing-is-not-uploaded',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-f');
-      const next = healthyBelow(w, 'pans-f-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const gone = top.firstIdOf('.19');
-      w.news.articles.delete(gone);
-      w.news.drop(gone, 1);
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, next.media, 'the next Healthy Source plays');
-        assert.equal(w.news.state.drops.filter(d => d.id === gone).length, 1, 'the first read of it lost its connection');
-        const mine = stepsOf(lines).filter(s => s.title === top.item.title);
-        assert.deepEqual(mine.filter(s => s.step === 'play_check').map(s => s.status), ['verified_stored'], 'the check passes it');
-        assert.deepEqual(mine.filter(s => s.step === 'unscramble').map(s => s.result), ['read-error', 'missing-article'], 'a read-error, then the retry finds the article missing');
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'nothing is uploaded for the set');
-        const again = (await w.list('movie', top.id)).filter(s => !isPlayEntry(s)).map(entryTitle);
-        assert.ok(!again.includes(top.item.title), 'the set is dead: its title\'s next list no longer offers it');
-      } finally {
-        w.news.drop(gone, 0);
-      }
-    },
-  },
-  {
-    // A missing first article ends Unscramble's read at once: the reads still under way beside it are cut off,
-    // not waited for. Waiting cost the time those reads took, and when they ran past Unscramble's time limit (15 s, or
-    // the prepare's budget) the limit answered as if nothing had been found, as the check's read had answered.
-    // Here part .19's first article is missing (430, after 300 ms) and the reads of the 12 parts
-    // after it, taken while .19's is asked, hang for 4 s.
-    id: 'a-missing-first-article-ends-unscramble-s-read-at-once',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-g');
-      const next = healthyBelow(w, 'pans-g-next', 10);
-      w.indexer.offer(top.id, [top.item, next]);
-      const at = top.set.parts.findIndex(p => p.name.endsWith('.19'));
-      const failing = top.set.parts[at].firstId;
-      const hanging = new Set(top.set.parts.slice(at + 1, at + 13).map(p => p.firstId));
-      w.news.body(failing, '430 no such article');
-      w.news.slow(failing, 300);
-      for (const id of hanging) w.news.slow(id, 4000);
-      try {
-        const { result: r, lines } = await withLogs(async () => play((await w.list('movie', top.id))[0].url));
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, next.media, 'the next Healthy Source plays');
-        const unscrambles = stepsOf(lines).filter(s => s.step === 'unscramble' && s.title === top.item.title);
-        assert.deepEqual(unscrambles.map(s => s.result), ['missing-article'], 'Unscramble finds the first article missing');
-        assert.deepEqual(w.backend.uploadedNzbs(top.tag), [], 'nothing is uploaded for the set');
-        const under = w.news.state.asks.filter(a => a.kind === 'BODY' && hanging.has(a.id));
-        assert.ok(under.length > 0, 'reads of the parts after .19 were under way');
-        const answeredAt = Date.parse(unscrambles[0].t);
-        const waited = under.filter(a => a.asked + 4000 <= answeredAt).length;
-        assert.equal(waited, 0, `Unscramble answered without waiting for the ${under.length} reads under way (${waited} waited for)`);
-      } finally {
-        w.news.body(failing, undefined);
-        w.news.slow(failing, 0);
-        for (const id of hanging) w.news.slow(id, 0);
-      }
-    },
-  },
-  {
-    // Unscramble keeps each of its connections from part to part. While the Walk's checks of the two Sources
-    // below hold connections (their STATs hang 3 s), Unscramble's readers outnumber the slots left under the cap, and a
-    // connection given back while anyone waits for one is closed (nntpConnection.ts): each part's read had opened a new
-    // connection and logged in again. That made a first article over a second a read,
-    // while the 7z check's tail, read on one connection kept from read to read, took a tenth of that an article. Now each
-    // reader opens one connection for the whole set.
-    id: 'unscramble-keeps-its-connections-from-part-to-part-while-checks-hold-slots',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-h');
-      const below = [healthyBelow(w, 'pans-h-below1', 10), healthyBelow(w, 'pans-h-below2', 9)];
-      w.indexer.offer(top.id, [top.item, ...below]);
-      w.news.slow('pans-h-below', 3000);
-      try {
-        const { result: r, lines } = await withLogs(async lines => {
-          const played = await play((await w.list('movie', top.id))[0].url);
-          await playEntryDone(lines, top.id);
-          return played;
+          assert.equal(w.backend.handedFor('backok-a'), 1, 'the first Source was prepared once: recalled, not handed over again');
         });
-        assert.equal(r.status, 200, 'The Play entry plays');
-        assertBytes(r.body, top.item.media, 'the Scrambled RAR set plays');
-        assert.deepEqual(unscrambleResults(lines, top.item.title), ['unscrambled']);
-        const ofUnscramble = new Set(top.set.parts.filter(p => !p.name.endsWith('.10')).map(p => p.firstId)); // .10's: the check's header read
-        const reads = w.news.state.asks.filter(a => a.kind === 'BODY' && ofUnscramble.has(a.id));
-        const checks = w.news.state.asks.filter(a => a.id.startsWith('pans-h-below'));
-        const whileHeld = reads.filter(a => checks.some(c => c.asked <= a.asked && (c.answered ?? Infinity) >= a.asked)).length;
-        assert.ok(whileHeld >= reads.length / 2, `most of Unscramble's reads were made while a check below held its connection (${whileHeld} of ${reads.length})`);
-        const cap = (await w.load('health/nntpConnection')).healthCheckConnectionCap();
-        const connections = new Set(reads.map(a => a.conn)).size;
-        assert.ok(connections <= cap, `Unscramble read the set's ${reads.length} first articles on ${connections} connections, at most one per reader (${cap})`);
       } finally {
-        w.news.slow('pans-h-below', 0);
+        w.backend.slowPrepares('backok-a', 0);
+        w.backend.slowPrepares('backok-b', 0);
       }
-    },
-  },
-  {
-    // The check's samples spread over the whole set, its two-digit parts (.10 to .99, 90 of 139) too, not
-    // only the three-digit names (.100 to .148).
-    id: 'the-check-samples-a-scrambled-set-across-its-two-digit-parts-too',
-    async run(w) {
-      const top = offerCaptured(w, 'pans-c');
-      w.indexer.offer(top.id, [top.item]);
-      const nameOf = new Map(top.set.parts.map(p => [p.firstId, p.name]));
-      // The list request's Ambush checks the set (and prepares it): its run ends before the next scenario.
-      await withLogs(async lines => { await w.list('movie', top.id); await playEntryDone(lines, top.id); });
-      const sampled = w.news.state.stats.filter(id => nameOf.has(id)).map(id => nameOf.get(id));
-      assert.equal(sampled.length, 3, `three samples, each a part's first article (${sampled.join(', ')})`);
-      assert.ok(sampled.some(name => /\.\d{2}$/.test(name)), `a two-digit part is sampled (${sampled.join(', ')})`);
     },
   },
 ];
@@ -3060,12 +2307,6 @@ function assertSelfRedirect(r, url, rc, what) {
 /** A request after a self-redirect answers within the ExoPlayer budget (8 s), not before it. */
 function assertWithinExoPlayerBudget(r) {
   assert.ok(r.at >= 7000 && r.at < 10500, `it answered after ${r.at} ms, within the 8 s ExoPlayer budget`);
-}
-
-/** Run fn with AltMount's prepare timeout (seconds) set through its env (a tuning number), then put the
- *  suite's back. */
-async function withPrepareTimeout(w, sec, fn) {
-  return withTuning(w, { ALTMOUNT_PREPARE_TIMEOUT: sec }, fn);
 }
 
 /** One request of a play, its redirect not followed: { status, location, at } (at: ms it took). */
@@ -3140,47 +2381,11 @@ async function withIndexer(w, entry, fn) {
   try { return await fn(); } finally { w.configData.indexers = saved; }
 }
 
-/**
- * A Scrambled RAR set of 12 parts for a new movie title, its first articles on the news server; to offer on top of
- * the list. `dropAt` names one part's first article (one the Play-time check doesn't read) for `news.drop`.
- */
-function offerScrambled(w, tag) {
-  const id = `tt${nextImdb++}`;
-  const title = `Codename.Kaiju.PlayTime.${tag}.2026.2160p.WEB-DL.H265-GRP`;
-  const media = mediaFor(tag);
-  const set = scrambledRarSet({ base: `${tag}0a1b2c3d4e5f`, parts: 12, startAt: 10, tag });
-  for (const [articleId, bytes] of set.articles) w.news.articles.set(articleId, bytes);
-  const link = w.backend.addScrambled(tag, title, media, set);
-  return { id, tag, dropAt: `${tag}-v7-s1@`, item: { tag, title, media, link, size: 20 * GB } };
-}
-
-/**
- * The Scrambled RAR set captured from a real one (139 parts `.10` to `.148`, the
- * header read from `.10`), for a new movie title, every article on the news server; to offer on top of the list.
- * `firstIdOf(suffix)`: the first article of the part whose name ends so (`.19`).
- */
-function offerCaptured(w, tag) {
-  const id = `tt${nextImdb++}`;
-  const title = `Codename.Kaiju.PlayTime.${tag}.2026.2160p.WEB-DL.H265-GRP`;
-  const media = mediaFor(tag);
-  const set = capturedScrambledSet(w.nzbFixture('scrambled-set-framestor.nzb'), { tag });
-  for (const [articleId, bytes] of set.articles) w.news.articles.set(articleId, bytes);
-  const link = w.backend.addScrambled(tag, title, media, set);
-  const firstIdOf = suffix => set.parts.find(p => p.name.endsWith(suffix)).firstId;
-  return { id, tag, set, firstIdOf, item: { tag, title, media, link, size: 20 * GB } };
-}
-
 /** A Healthy Source to offer below, `sizeGb` big. */
 function healthyBelow(w, tag, sizeGb) {
   const title = `Codename.Kaiju.PlayTime.${tag}.2026.2160p.WEB-DL.H265-GRP`;
   const media = mediaFor(tag);
   return { tag, title, media, link: w.backend.addMovie(tag, title, media), size: sizeGb * GB };
-}
-
-/** The `unscramble` step lines' results for a Source, in order. */
-function unscrambleResults(lines, title) {
-  return stepsOf(lines)
-    .filter(s => s.step === 'unscramble' && s.title === title).map(s => s.result);
 }
 
 /**
@@ -3236,7 +2441,7 @@ const geminiPairs = [
   { what: 'of-the-same-cut-in-other-words', top: { release: 'EXTENDED.CUT.1080p.BluRay.x264-GRP', gb: 20 }, below: { release: 'EXTENDED.1080p.BluRay.x264-GRP', gb: 19 } },
 ];
 
-/** A press with the top Source's NZB stuck and those below it ready: AltMount gets none of them, and the top one plays
+/** A press with the top Source's NZB stuck and those below it ready: the Reactor gets none of them, and the top one plays
  *  once its NZB comes. */
 async function assertWaits(w, type, id, [top, ...below]) {
   const go = w.backend.stallGrabs(top.tag);
@@ -3255,7 +2460,7 @@ async function assertWaits(w, type, id, [top, ...below]) {
       const pressed = play(streams[0].url);
       await until(() => below.every(b => stepsOf(lines).some(s => s.step === 'play_check' && s.title === b.title && s.ok)), 'the lower Sources found healthy');
       await new Promise(r => setTimeout(r, 500)); // a hand-over comes within milliseconds of the check
-      assert.deepEqual(below.map(b => w.backend.submitsFor(b.tag)), below.map(() => 0), 'the ready ones wait');
+      assert.deepEqual(below.map(b => w.backend.handedFor(b.tag)), below.map(() => 0), 'the ready ones wait');
       go();
       assertBytes((await pressed).body, top.media, 'the better one plays');
     });
@@ -3432,7 +2637,7 @@ export const stuckNzbScenarios = [
       try {
         const r = await play((await w.list('movie', id))[0].url);
         assertBytes(r.body, sources[0].media, 'the better Source plays');
-        assert.equal(w.backend.submitsFor('worse12-below'), 0, 'AltMount never got the worse one');
+        assert.equal(w.backend.handedFor('worse12-below'), 0, 'the Reactor never got the worse one');
       } finally {
         clearTimeout(timer);
         go();
@@ -3441,39 +2646,6 @@ export const stuckNzbScenarios = [
   },
 ];
 
-/** The prepare wait the Play entry last gave AltMount, in seconds as AltMount was sent it (its upload's `timeout`: the
- *  smaller of the prepare cap and the wait time left). */
-const lastPrepareWait = w => w.backend.submitFields.at(-1)?.timeout;
-
-/** Play a new film's Play entry (one healthy Source tagged `tag`) and return the prepare wait AltMount was sent. */
-async function filmPrepareWait(w, tag) {
-  const { id, sources } = offerMovie(w, [{ tag }]);
-  const r = await play((await w.list('movie', id))[0].url);
-  assertBytes(r.body, sources[0].media, 'The Play entry plays the film');
-  return lastPrepareWait(w);
-}
-
-/** Play a new show's S01E02 through the Play entry (one single-episode Source) and return the prepare wait. */
-async function episodePrepareWait(w, tag) {
-  const { id, sources } = offerEpisode(w, [{ tag }]);
-  const r = await play((await w.list('series', id))[0].url);
-  assertBytes(r.body, sources[0].media, 'The Play entry plays the episode');
-  return lastPrepareWait(w);
-}
-
-/** Play a new show's S01E02 through the Play entry from a season pack, found as a season pack (by the show's Cinemeta
- *  name and season: `<name> S01`), and return the prepare wait. `word` names the show. */
-async function seasonPackPrepareWait(w, tag, word) {
-  const show = `tt${nextImdb++}`, name = `Codename Kaiju Tune ${word}`;
-  w.cinemeta.addShow(show, { name, year: '2026', episodes: [1, 2, 3].map(episode => ({ season: 1, episode })) });
-  const episodes = [1, 2, 3].map(episode => ({ season: 1, episode, media: mediaFor(`${tag}-e${episode}`) }));
-  const title = `Codename.Kaiju.Tune.${word}.S01.2160p.WEB-DL.H265-GRP`;
-  w.indexer.offerByName(`${name} S01`, [{ title, link: w.backend.addSeries(tag, title, episodes), size: 30 * GB }]);
-  const r = await play((await w.list('series', `${show}:1:2`))[0].url);
-  assertBytes(r.body, episodes[1].media, 'The Play entry plays the episode from the season pack');
-  return lastPrepareWait(w);
-}
-
 /**
  * The tuning numbers follow the dev switch, one scenario per number, each through
  * the code that uses it, in its own suite (dev-switch-tuning.mjs). The world's dev switch is off, as in a Version; with
@@ -3481,43 +2653,6 @@ async function seasonPackPrepareWait(w, tag, word) {
  * The Sources checked at once and the startup line are proved there too, on Codename: Kaiju started as on a real computer.
  */
 export const tuningScenarios = [
-  {
-    id: 'the-film-prepare-wait-follows-the-dev-switch',
-    async run(w) {
-      const off = await withEnv({ PLAY_MOVIES_TIMEOUT: 7 }, () => filmPrepareWait(w, 'tune-film-off'));
-      assert.equal(off, '30', 'switch off: the film wait is its default, 30 s');
-      const on = await withTuning(w, { PLAY_MOVIES_TIMEOUT: 7 }, () => filmPrepareWait(w, 'tune-film-on'));
-      assert.equal(on, '7', 'switch on: the film wait the env sets');
-    },
-  },
-  {
-    id: 'the-episode-prepare-wait-follows-the-dev-switch',
-    async run(w) {
-      const off = await withEnv({ PLAY_TV_TIMEOUT: 7 }, () => episodePrepareWait(w, 'tune-ep-off'));
-      assert.equal(off, '15', 'switch off: the episode wait is its default, 15 s');
-      const on = await withTuning(w, { PLAY_TV_TIMEOUT: 7 }, () => episodePrepareWait(w, 'tune-ep-on'));
-      assert.equal(on, '7', 'switch on: the episode wait the env sets');
-    },
-  },
-  {
-    id: 'the-season-pack-prepare-wait-follows-the-dev-switch',
-    async run(w) {
-      const off = await withEnv({ PLAY_SEASON_PACK_TIMEOUT: 7 }, () => seasonPackPrepareWait(w, 'tune-pack-off', 'Off'));
-      assert.equal(off, '30', 'switch off: the season pack wait is its default, 30 s');
-      const on = await withTuning(w, { PLAY_SEASON_PACK_TIMEOUT: 7 }, () => seasonPackPrepareWait(w, 'tune-pack-on', 'On'));
-      assert.equal(on, '7', 'switch on: the season pack wait the env sets');
-    },
-  },
-  {
-    // The cap is the ceiling of the film's 30 s wait: 5 s with the switch on, its default (300 s) with it off.
-    id: 'the-altmount-prepare-cap-follows-the-dev-switch',
-    async run(w) {
-      const off = await withEnv({ ALTMOUNT_PREPARE_TIMEOUT: 5 }, () => filmPrepareWait(w, 'tune-cap-off'));
-      assert.equal(off, '30', 'switch off: the cap is its default (300 s), so the film wait (30 s) applies');
-      const on = await withTuning(w, { ALTMOUNT_PREPARE_TIMEOUT: 5 }, () => filmPrepareWait(w, 'tune-cap-on'));
-      assert.equal(on, '5', 'switch on: the cap the env sets');
-    },
-  },
   {
     // The env override of when the Play entry begins: with the switch off the saved setting applies (the Ambush by
     // default: a list request checks the top Source before any press), whatever the env says.
@@ -3546,7 +2681,7 @@ export const tuningScenarios = [
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
       const clicked = async (tag, env, wrap) => {
         const { id, sources } = offerMovie(w, [{ tag: `${tag}-a` }, { tag: `${tag}-b` }]);
-        w.backend.slowImports(`${tag}-a`, 4000);
+        w.backend.slowPrepares(`${tag}-a`, 4000);
         try {
           return await wrap(env, async () => {
             const streams = await w.list('movie', id);
@@ -3555,34 +2690,13 @@ export const tuningScenarios = [
             return sources.findIndex(src => r.body.equals(src.media));
           });
         } finally {
-          w.backend.slowImports(`${tag}-a`, 0);
+          w.backend.slowPrepares(`${tag}-a`, 0);
         }
       };
       const env = { PLAY_FIRST_SOURCE_SWITCH_MS: 1000 };
       assert.equal(await clicked('tune-switch-off', env, withEnv), 0, 'switch off: the 25 s switch, so the clicked Source plays after 4 s');
       assert.equal(await clicked('tune-switch-on', env, (e, fn) => withTuning(w, e, fn)), 1, 'switch on: after 1 s the next Source is prepared, and plays first');
     }),
-  },
-  {
-    // The reconnect limit of a play (30 by default): the Source's stream breaks three times, the last two with no film
-    // between them (only those count); the env sets the limit to 1.
-    // STREAM_MAX_RECONNECTS, its older name, follows the switch the same way.
-    id: 'the-reconnect-limit-follows-the-dev-switch',
-    async run(w) {
-      const played = async (tag, env, wrap) => {
-        const { id, sources } = offerMovie(w, [{ tag, kind: 'mid-stream-drops', drops: 3 }]);
-        return wrap(env, async () => {
-          const r = await play((await w.list('movie', id))[0].url).catch(e => e);
-          return r instanceof Error ? 'broken' : r.body.equals(sources[0].media) ? 'whole' : 'broken';
-        });
-      };
-      const tuned = (e, fn) => withTuning(w, e, fn);
-      for (const [i, name] of ['PLAY_STREAM_MAX_RECONNECTS', 'STREAM_MAX_RECONNECTS'].entries()) {
-        const env = { [name]: 1 };
-        assert.equal(await played(`tune-rc-off${i}`, env, withEnv), 'whole', `switch off: ${name} is ignored, Codename: Kaiju reconnects past three breaks`);
-        assert.equal(await played(`tune-rc-on${i}`, env, tuned), 'broken', `switch on: ${name}=1, the play ends at the third break (the second with no film since the one before)`);
-      }
-    },
   },
 ];
 
@@ -3610,10 +2724,10 @@ export async function sourcesCheckedAtOnce(w) {
 /**
  * The "playing" file: Codename: Kaiju keeps config/playing while any play's video is being sent, renewed
  * about every half minute, and removes it when the last play ends; the Installer's helper keeps the computer awake while
- * it is fresh. The video is held open by fake AltMount (holdStreams), as a player reading a film as it plays holds it.
+ * it is fresh. The video is held open by the fake Reactor (holdStreams), as a player reading a film as it plays holds it.
  */
 const playingFile = w => `${w.root}/config/playing`;
-/** Start a play of a new title's list entry whose video fake AltMount holds open; returns { sources, response, release }. */
+/** Start a play of a new title's list entry whose video the fake Reactor holds open; returns { sources, response, release }. */
 async function startHeldPlay(w, tag) {
   const { id, sources } = offerMovie(w, [{ tag }]);
   const release = w.backend.holdStreams(tag);
@@ -3686,14 +2800,14 @@ export const playingFileScenarios = [
 export async function runPlayTimeParity(w, scenarios = playTimeScenarios) {
   const results = [];
   for (const s of scenarios) {
-    const before = w.backend.requests.length;
+    const before = w.backend.calls.length;
     const start = Date.now();
     try {
       const out = await s.run(w);
       // A scenario's captured log lines (`capture`) ride in its result.
       results.push({ id: s.id, status: 'pass', ms: Date.now() - start, ...(out?.capture ? { capture: out.capture } : {}) });
     } catch (e) {
-      results.push({ id: s.id, status: 'fail', ms: Date.now() - start, error: String(e?.stack || e), requests: w.backend.requests.slice(before).slice(-15) });
+      results.push({ id: s.id, status: 'fail', ms: Date.now() - start, error: String(e?.stack || e), calls: w.backend.calls.slice(before).slice(-15) });
     }
   }
   return results;

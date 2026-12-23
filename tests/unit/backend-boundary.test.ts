@@ -1,4 +1,4 @@
-// Backend slot boundary. AltMount is Codename: Kaiju's only Backend: every
+// Backend slot boundary. The Yamata Reactor is Codename: Kaiju's only Backend, behind a slot that stays: every
 // caller goes through getActiveBackend() (src/backends/), and the NzbDAV
 // client code (job API, WebDAV client, library search, history and delete)
 // is gone and must not come back. Its name is gone too: the play code
@@ -20,11 +20,11 @@ function sourceFiles(dir: string): string[] {
 
 const rel = (file: string) => path.relative(SRC, file).split(path.sep).join('/');
 
-test('the Backend slot holds one Backend, AltMount', () => {
+test('the Backend slot holds the Yamata Reactor alone', () => {
   const backends = fs.readdirSync(path.join(SRC, 'backends')).filter(f => f.endsWith('.ts')).sort();
-  assert.deepEqual(backends, ['altmount.ts', 'altmountBuiltIn.ts', 'altmountSetup.ts', 'capabilities.ts', 'firstByte.ts', 'index.ts', 'nzbCleanup.ts', 'nzbGrab.ts', 'sourceNzb.ts', 'types.ts']);
+  assert.deepEqual(backends, ['capabilities.ts', 'index.ts', 'kaiju.ts', 'nzbGrab.ts', 'nzbPassword.ts', 'sourceNzb.ts', 'types.ts']);
   const index = fs.readFileSync(path.join(SRC, 'backends/index.ts'), 'utf8');
-  assert.match(index, /return createAltmountBackend\(buildAltmountSettings\(\)\);/);
+  assert.match(fs.readFileSync(path.join(SRC, 'backends/types.ts'), 'utf8'), /^export const BACKEND_ID: BackendId = 'kaiju';$/m);
   assert.doesNotMatch(index, /nzbdav/i, 'getActiveBackend has no NzbDAV branch');
 });
 
@@ -43,14 +43,22 @@ test('no NzbDAV client code is left', () => {
   assert.deepEqual(violations, []);
 });
 
+// The Node checks, archive readers and Unscramble went with AltMount: the Yamata Reactor does that work itself, on its own
+// connections. Only the NZB cache and the login test are left of src/health/.
+test('no Node Usenet client, archive reader or AltMount code is left', () => {
+  assert.ok(!fs.existsSync(path.join(SRC, 'archive')), 'src/archive/ is back');
+  assert.deepEqual(fs.readdirSync(path.join(SRC, 'health')).sort(), ['nzbContentCache.ts', 'usenetLoginTest.ts']);
+  assert.deepEqual(fs.readdirSync(path.join(SRC, 'distributor')).sort(), ['ipc.ts', 'program.ts', 'types.ts']);
+});
+
 // Callers ask what the Backend can do (its capabilities,
 // src/backends/capabilities.ts) rather than checking which Backend id is
-// selected, so turning a capability on (the Play entry for AltMount)
+// selected, so turning a capability on
 // touches only src/backends/.
 const ID_COMPARE_OWNERS = ['backends/', 'config/'];
 
 test('only the Backend slot and config compare Backend ids', () => {
-  const idCompareRe = /(?:[\w.]*backend[\w.]*|\.id)\s*[!=]==?\s*['"](?:nzbdav|altmount)['"]|['"](?:nzbdav|altmount)['"]\s*[!=]==?\s*[\w.]*backend/gi;
+  const idCompareRe = /(?:[\w.]*backend[\w.]*|\.id)\s*[!=]==?\s*['"](?:nzbdav|altmount|kaiju)['"]|['"](?:nzbdav|altmount|kaiju)['"]\s*[!=]==?\s*[\w.]*backend/gi;
   const violations: string[] = [];
   for (const file of sourceFiles(SRC)) {
     if (ID_COMPARE_OWNERS.some(o => rel(file).startsWith(o))) continue;
@@ -63,8 +71,7 @@ test('only the Backend slot and config compare Backend ids', () => {
 });
 
 // The Backend's prepare gets its NZB through the one shared
-// grab-then-hand-to-Backend step (src/backends/sourceNzb.ts), the single place
-// Unscramble plugs in. The Backend never calls grabNzb itself.
+// grab step (src/backends/sourceNzb.ts). The Backend never calls grabNzb itself.
 const GRAB_OWNERS = ['backends/sourceNzb.ts', 'backends/nzbGrab.ts'];
 
 test('only the shared step calls grabNzb', () => {

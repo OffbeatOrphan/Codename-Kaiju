@@ -1,7 +1,8 @@
 """The Version file's format, its one home: a JSON asset of a Version's GitHub Release,
-draft or published, naming the Version's number, its commit and the fingerprints of Codename: Kaiju's and AltMount's images;
+draft or published, naming the Version's number, its commit and the fingerprint of Codename: Kaiju's image (up to 0.8.0,
+which ran AltMount in a second container, of AltMount's too: `altmount`);
 also the Release's other files by fingerprint (PARTS) and where to look for Versions from then on (`place`).
-Programs already on computers read it, so its fields' meaning never changes: a later Version only adds. The file's name,
+Programs already on computers read it, so its fields' meaning never changes. The file's name,
 the image's field and the helper's file name are never renamed.
 
 The publishing workflow writes it (`publishversion.py draft`) and reads it back to publish (`publishversion.py publish`);
@@ -45,12 +46,13 @@ def fingerprint(data):
     return 'sha256:' + hashlib.sha256(data).hexdigest()
 
 
-def text(number, commit, codename_kaiju, altmount, files, place):
-    """The Version file of Version `number`, made at `commit`, with both images named by fingerprint. `files`: {name: bytes}
-    of the Release's files, holding every one of PARTS; `place`: the address of the Releases list."""
+def text(number, commit, codename_kaiju, files, place, altmount=None):
+    """The Version file of Version `number`, made at `commit`, its image named by fingerprint. `files`: {name: bytes}
+    of the Release's files, holding every one of PARTS; `place`: the address of the Releases list; `altmount`: AltMount's
+    image, which only a Version up to 0.8.0 names."""
     parts = {part: fingerprint(files[name]) for part, name in PARTS.items()}
-    return json.dumps({'version': number, 'commit': commit, 'codename_kaiju': codename_kaiju, 'altmount': altmount,
-                       **parts, 'place': place}, indent=2) + '\n'
+    return json.dumps({'version': number, 'commit': commit, 'codename_kaiju': codename_kaiju,
+                       **({'altmount': altmount} if altmount else {}), **parts, 'place': place}, indent=2) + '\n'
 
 
 def fault(v, number):
@@ -61,7 +63,7 @@ def fault(v, number):
         return f"it names Version {v.get('version')}"
     if not re.fullmatch(r'[0-9a-f]{40}', str(v.get('commit'))):
         return 'its commit is not a commit id'
-    for key in ('codename_kaiju', 'altmount'):
+    for key in ('codename_kaiju', *(['altmount'] if 'altmount' in v else [])):
         if not fingerprint_of(v.get(key)):
             return f'its {key} does not name an image by its fingerprint'
     for part in PARTS:

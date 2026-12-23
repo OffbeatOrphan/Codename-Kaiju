@@ -2,9 +2,9 @@
  * The Play entry: its sessions and the adapter that runs its Walk (walk.ts).
  *
  * The Walk decides; this file runs its decisions: the library pre-check (the Backend's findPrepared, no NZB download),
- * the NZB grab, the Play-time check (playTimeCheck.ts) and the hand-off to the Backend (prepare, probe), and tells the
+ * the NZB grab, the Play-time check (the Backend's own) and the hand-off to the Backend (prepare, probe), and tells the
  * Walk what each answered. It also keeps the Play entry's sessions (the promise a press of the Play entry waits on), the Ambush and
- * the claim a press makes on it. Runs only when the Backend has the playEntry capability (AltMount has it).
+ * the claim a press makes on it. Runs only when the Backend has the playEntry capability.
  */
 
 import * as fs from 'fs';
@@ -14,21 +14,19 @@ import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-import { NntpConnectionPool } from '../health/nntpConnection.js';
 import { logPrepareStart } from './streamCache.js';
 import { remember, recall, sourcesOf } from './sourceMemory.js';
-import { logPlayFailed } from '../utils/stepTiming.js';
+import { devSwitchOn, logPlayFailed, logStep } from '../utils/stepTiming.js';
 import { grabRelease, markSourceAlone, refusedBy, linkGone } from './releaseGrab.js';
 import { mergeLate, placesOf, shiftPlaces } from './lateSources.js';
-import { getActiveBackend, PrepareCancelledError } from '../backends/index.js';
-import { isBadGrab } from '../backends/nzbGrab.js';
-import { sourceFailure, isSourceFailure, GoesLastError } from '../backends/types.js';
+import { getActiveBackend, PrepareCancelledError, type Backend, type BackendSource } from '../backends/index.js';
+import { isBadGrab, LinkGoneError } from '../backends/nzbGrab.js';
+import { sourceFailure, isSourceFailure, isSourceOnlyFailure, GoesLastError } from '../backends/types.js';
 import { selectTimeoutMs, formatTimeoutSeconds, type TimeoutSet } from './timeoutDefaults.js';
 import type { RegenerationCandidate, ReleaseSource, StreamData } from './types.js';
 import type { PlayConfig } from '../types.js';
 import { formatBytes } from '../parsers/metadataParsers.js';
-import { blockedFailure, checkSource, isHealthy, enabledHealthCheckProviders } from './playTimeCheck.js';
-import { checkWithGate, prepareWithGate, type GateCopy } from './gate.js';
+import { preparedAgain } from './playingFile.js';
 import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, type WalkDecision, type WalkEvent } from './walk.js';
 import { isGemini } from './gemini.js';
 import { episodeOf, manifestKeyOf, sessionOfProfile, type PlayContext } from './playContext.js';
@@ -312,6 +310,75 @@ export function walkFoundNothing(err: unknown): boolean {
 }
 const nothingToPlay = (message: string) => Object.assign(new Error(message), { walkEnded: true });
 
+/** Result of a Play-time check, which the Backend makes on its own connections. */
+export interface BackendCheckResult {
+  status: string;
+  message: string;
+  playable: boolean;
+  videoName?: string;
+  videoLength?: number;
+  episodeOnly?: boolean;
+  sourceOnly?: boolean;
+  containerType?: string;
+}
+
+/** True for a Play-time check status that may be handed to the Backend. */
+export function isHealthyCheck(result: { status: string }): boolean {
+  return result.status === 'verified' || result.status === 'verified_stored' || result.status === 'verified_archive';
+}
+
+/** The Source failure of a check that blocked: for one episode when the check says so. */
+export function blockedCheckFailure(result: { message: string; episodeOnly?: boolean }): ReturnType<typeof sourceFailure> {
+  return sourceFailure(`Play-time check: ${result.message}`, false, result.episodeOnly === true);
+}
+
+/** A clicked Source's check blocked this indexer's NZB alone: its Release's other Sources may still play. */
+export class SourceOnlyCheckError extends Error {
+  constructor(readonly failure: ReturnType<typeof sourceFailure>) {
+    super(failure.message);
+    this.name = 'SourceOnlyError';
+  }
+}
+
+/** Run the Backend's own Play-time check (`Backend.check`) and emit its `play_check` step line. A Backend with none can
+ *  check nothing: the answer is an error, so no Source is handed over unchecked. A stopped check throws, with no line. */
+export async function runBackendCheck(
+  check: Backend['check'],
+  source: BackendSource,
+  stop?: AbortSignal,
+): Promise<BackendCheckResult> {
+  const t0 = Date.now();
+  let result: BackendCheckResult;
+  let numbers: Record<string, unknown> = {};
+  try {
+    if (!check) throw new Error('the Backend makes no Play-time check: a Source is checked before it is played');
+    const found = await check(source, { stop });
+    numbers = found.numbers;
+    result = {
+      status: found.inArchive ? 'verified_stored' : 'verified',
+      message: 'the Yamata Reactor has it ready',
+      playable: true,
+      videoName: found.name,
+      ...(found.durationSec !== undefined ? { videoLength: found.durationSec } : {}),
+    };
+  } catch (err) {
+    if (stop?.aborted) throw err;
+    const { message, isEpisodeSpecific } = err as Error & { isEpisodeSpecific?: boolean };
+    result = isSourceFailure(err)
+      ? {
+        status: 'blocked',
+        message,
+        playable: false,
+        ...(isEpisodeSpecific ? { episodeOnly: true } : {}),
+        ...(isSourceOnlyFailure(err) || err instanceof LinkGoneError ? { sourceOnly: true } : {}),
+      }
+      : { status: 'error', message, playable: false };
+  }
+  const video = devSwitchOn() && result.videoName ? { video: result.videoName } : {};
+  logStep({ step: 'play_check', source: source.indexerName, title: source.title, ok: isHealthyCheck(result), status: result.status, ...numbers, ...video, ms: Date.now() - t0 });
+  return result;
+}
+
 // ── The adapter: runs the Play entry's Walk (walk.ts) against the NZB grab, the Play-time check and the Backend ──
 
 /** What the adapter holds for one Source of the Walk: the Backend's job, what the check and the prepare found. */
@@ -325,8 +392,8 @@ interface SourceRun {
   grabbedOf?: number;
   video?: StreamData;
   prepareError?: Error;
-  /** Its copy under the Distributor's gate, once its check was healthy. */
-  gate?: GateCopy;
+  /** Why the check blocked it: its dead mark's words. */
+  checkError?: ReturnType<typeof sourceFailure>;
   /** The name lookup in the hunt: `lookedUp`, its odd name was looked up before its grab; `namedSure`, the lookup
    *  made it sure; `skipped`, its name is another title's, so it is never grabbed. */
   lookedUp?: boolean;
@@ -379,13 +446,8 @@ export async function playEntryFromCandidates(
   sessionPromises.set(sessionKey, deferred);
 
   const tag = `▶️ Play entry [${sessionKey}]`;
-  // The Play-time check: every Source is checked before the Backend gets it, whatever the
-  // health-check switches say. With no enabled provider every
-  // check answers an error, so nothing is handed over and the play shows the failure video.
-  const providers = enabledHealthCheckProviders();
-  let pool = providers.length > 0 ? new NntpConnectionPool() : undefined;
-  // Aborted when the hunt ends, played or not: every copy under the Distributor's gate but the one it plays is let go.
-  const gates = new AbortController();
+  // Aborted when the hunt ends, played or not: every Play-time check still under way ends with it.
+  const checks = new AbortController();
 
   try {
     // Search Flow: the sure Sources are tried first, then the maybe ones.
@@ -443,27 +505,14 @@ export async function playEntryFromCandidates(
       if (walk.done) finish();
     };
 
-    // The Play-time check of a grabbed Source. While the checks are stopped (an Unscramble retry) it waits;
-    // a check stopped under way is run again from the start once they go on, so the Walk only sees it take longer.
-    const checking = new Map<number, AbortController>(); // index -> its check under way
-    let held: number[] | null = null; // checks waiting while stopped
+    // The Play-time check of a grabbed Source, until the hunt ends.
     const check = (index: number): void => {
-      if (held) { held.push(index); return; }
-      const mine = new AbortController();
-      checking.set(index, mine);
-      const verdict = (event: WalkEvent) => {
-        if (checking.get(index) !== mine) return; // stopped: run again later
-        checking.delete(index);
-        post(event);
-      };
-      // The check samples the file AltMount is told to play: the episode selector it is sent.
-      const used = pool;
+      // The check reads the file the Backend is told to play: the episode selector it is sent.
       const source = { ...played(index), episodePattern: filePattern, isSeasonPack: list[index].isSeasonPack, episodesInSeason };
-      checkWithGate(source, () => checkSource(source, used), AbortSignal.any([mine.signal, gates.signal]))
-        .then(({ result, gate }) => {
-          if (checking.get(index) !== mine) return;
-          runOf(index).gate = gate;
+      runBackendCheck(backend.check, source, checks.signal)
+        .then(result => {
           runOf(index).containerType = result.containerType;
+          if (result.status === 'blocked') runOf(index).checkError = blockedCheckFailure(result);
           // Search Flow's extra proof: a maybe whose NZB's video file fits the title is sure from now on. Its
           // list's Source is marked (a later Walk of the list, the played line), and this Walk hands it over as sure, in
           // its list place.
@@ -473,36 +522,20 @@ export async function playEntryFromCandidates(
             delete list[index].nameCheck; // an odd name proved so is sure from then on, not looked up again
             console.log(`${tag} ✔️ #${index + 1} sure by extra proof: ${named(proved.flowWhy)}`);
           }
-          // A check whose pool was stopped (its Walk ended) was not answered: no verdict to log.
-          if (!isHealthy(result) && !used?.stopped) console.log(`${tag} ❌ #${index + 1} not healthy (${result.message}) — ${named(list[index].title)}`);
+          if (!isHealthyCheck(result)) console.log(`${tag} ❌ #${index + 1} not healthy (${result.message}) — ${named(list[index].title)}`);
           // This indexer's NZB alone is at fault: its Source is marked dead here, and the Walk grabs the Release from
           // another indexer when one is left.
           let alone: { left?: string[] } = {};
           if (result.sourceOnly) {
-            const left = markSourceAlone(list[index], played(index), play, blockedFailure(result));
+            const left = markSourceAlone(list[index], played(index), play, blockedCheckFailure(result));
             if (left.length === 0) failedFor(play, list[index]);
             else console.log(`${tag} ↪️ #${index + 1} ${played(index).indexerName}'s NZB is at fault alone: the Release's other Sources are kept`);
             alone = { left };
           }
           const sure = proved || runOf(index).namedSure;
           const length = result.videoLength !== undefined ? { length: result.videoLength } : {};
-          verdict({ type: 'checked', index, verdict: isHealthy(result) ? 'healthy' : result.status === 'blocked' ? 'blocked' : 'error', episodeOnly: result.episodeOnly === true, ...(sure ? { sure: true } : {}), ...length, ...alone });
-        }, () => verdict({ type: 'checked', index, verdict: 'error' }));
-    };
-    // Stop the Walk's other checks for an Unscramble retry: their connections close at once (a fresh pool for later).
-    const stopChecks = (): (() => void) => {
-      if (held) return () => {};
-      held = [...checking.keys()];
-      for (const stopped of checking.values()) stopped.abort();
-      checking.clear();
-      if (held.length > 0) console.log(`${tag} ⏸️ Checks stopped for an Unscramble retry: ${held.map(i => `#${i + 1}`).join(', ')}`);
-      pool?.stop();
-      pool = providers.length > 0 ? new NntpConnectionPool() : undefined;
-      return () => {
-        const again = held ?? [];
-        held = null;
-        for (const index of again) check(index);
-      };
+          post({ type: 'checked', index, verdict: isHealthyCheck(result) ? 'healthy' : result.status === 'blocked' ? 'blocked' : 'error', episodeOnly: result.episodeOnly === true, ...(sure ? { sure: true } : {}), ...length, ...alone });
+        }, () => post({ type: 'checked', index, verdict: 'error' }));
     };
 
     // The Backend prepare: submit (the grab's NZB), wait for the job, find the video, probe its first byte.
@@ -516,26 +549,16 @@ export async function playEntryFromCandidates(
         timeoutMs: selectTimeoutMs(activeSet, contentType, c.isSeasonPack === true),
         pollIntervalMs: 250,
         isCancelled: () => r.cancelled === true,
-        stopChecks,
         stop: controller.signal,
         // A Scrambled RAR set's length, read after Unscramble: one clearly too short is given back and goes last.
         goesLast: (length: number) => walk.goesLast(index, length),
       };
-      const probe = (video: StreamData) => backend.probe(video, { logPrefix, title: c.title, source: c.indexerName });
       try {
         logPrepareStart(logPrefix, c.title);
-        let video: StreamData;
-        if (r.gate) {
-          // Under the Distributor's gate it plays only once AltMount has it ready and the gate opened (gate.ts).
-          video = await prepareWithGate(r.gate, backend, { source: list[index], play }, {
-            prepare: (stop, onJob, gateUpload) => backend.prepare(source, { ...options, stop, onJob, gateUpload }),
-            probe,
-          });
-        } else {
-          video = await backend.prepare(source, options);
-          if (r.cancelled) return;
-          await probe(video);
-        }
+        const video = await backend.prepare(source, options);
+        if (r.cancelled) return;
+        await backend.probe(video, { logPrefix, title: c.title, source: c.indexerName });
+        preparedAgain(video.videoPath);
         if (r.cancelled) return;
         remember({ source: { ...c, sources: undefined }, play, ready: video });
         r.video = video;
@@ -630,8 +653,7 @@ export async function playEntryFromCandidates(
           return;
         }
         case 'cancel': {
-          // Stopped: Codename: Kaiju hands AltMount nothing more, and an import AltMount has begun goes on, but for a
-          // copy under the gate (`gates`).
+          // Stopped: Codename: Kaiju hands the Backend nothing more; a prepare it has begun goes on.
           runOf(d.index).cancelled = true;
           return;
         }
@@ -640,7 +662,7 @@ export async function playEntryFromCandidates(
           return;
         case 'settle': {
           const c = list[d.index];
-          gates.abort();
+          checks.abort();
           deferred.hunt = { source: played(d.index), skipped: walk.skippedAbove(d.index) };
           if (d.via === 'library') {
             const data = hits.get(d.index)!;
@@ -692,9 +714,9 @@ export async function playEntryFromCandidates(
           failedFor(play, c); // and a way Search memory holds that found it is forgotten
           // A gone link, or a Source the check blocked, is bad for every episode: the mark is the Source's.
           if (d.cause === 'grab') remember({ source: c, play, dead: runOf(d.index).grabError!, everyEpisode: true });
-          else if (d.cause === 'check') remember({ source: c, play, dead: sourceFailure('Health check: blocked'), everyEpisode: true });
+          else if (d.cause === 'check') remember({ source: c, play, dead: runOf(d.index).checkError!, everyEpisode: true });
           // A pack blocked on its wanted episode is remembered for that episode only, as a prepare failure is.
-          else if (d.cause === 'check-episode') remember({ source: c, play, dead: sourceFailure('Health check: blocked', false, true) });
+          else if (d.cause === 'check-episode') remember({ source: c, play, dead: runOf(d.index).checkError! });
           else {
             const dead = runOf(d.index).prepareError!;
             remember({ source: { ...c, size: runOf(d.index).video?.videoSize || c.size }, play, dead, everyEpisode: isBadGrab(dead) });
@@ -704,8 +726,8 @@ export async function playEntryFromCandidates(
       }
     };
 
-    // A stop (a newer list request, a settings change) ends the Walk at once: its checks' connections close now.
-    controller.signal.addEventListener('abort', () => { pool?.stop(); post({ type: 'stop' }); }, { once: true });
+    // A stop (a newer list request, a settings change) ends the Walk at once, its checks with it.
+    controller.signal.addEventListener('abort', () => { checks.abort(); post({ type: 'stop' }); }, { once: true });
     // Late Sources: put in the list where the Walk takes them, the library hits after them moved along.
     const insert = (at: number, late: RegenerationCandidate[]) => {
       if (late.length === 0) return;
@@ -782,8 +804,7 @@ export async function playEntryFromCandidates(
     if (!controller.signal.aborted) console.error(`${tag} Error:`, err);
     sessionReject(err instanceof Error ? err : new Error(String(err)));
   } finally {
-    gates.abort();
-    pool?.destroyAll();
+    checks.abort();
     activeSessions.delete(sessionKey);
     claimedSessions.delete(sessionKey);
     // A run that ends with nothing to play settles its session whatever the way out (an early end such as every

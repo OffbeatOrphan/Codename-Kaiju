@@ -24,4 +24,6 @@ Where the names come from, all taken on 2026-11-24, holding no key or login:
 
 Added later, at the end: five rows from the indexers' answers for Tom & Jerry Kids Show S04E29 of 2026-12-18: a season pack whose `&` was dropped (`Tom..Jerry`), as that show and as another one (Tom & Jerry), and the episode inside files of three episodes.
 
+Then, for 0.9.0, two rows for a release that writes its episode with no E (`The.Wire.S0407`), as that episode and as the next one.
+
 New rows go at the end. A maybe that played the right title adds its release here with the word it offers.

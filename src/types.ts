@@ -88,7 +88,6 @@ export interface Config {
   altmountUrl?: string;
   altmountApiKey?: string;
   altmountCategory: string;                   // Accessor default DEFAULT_ALTMOUNT_CATEGORY
-  altmountPrepareTimeout: number;             // Seconds, accessor default 300; env only (ALTMOUNT_PREPARE_TIMEOUT), a tuning number
   searchTimeoutOverride?: number; // SEARCH_TIMEOUT env var override (seconds, 1-120)
 }
 
@@ -113,7 +112,7 @@ export interface UsenetProvider {
   password: string;              // Usenet account password
   enabled: boolean;              // Can turn providers on/off
   type: 'pool' | 'backup';      // Pool = primary, Backup = fallback for missing articles
-  connections?: number;          // Connections the account allows; the built-in AltMount gets them
+  connections?: number;          // Connections the account allows; the Yamata Reactor gets them
 }
 
 // Health check configuration for verifying NZB availability. The check runs when a

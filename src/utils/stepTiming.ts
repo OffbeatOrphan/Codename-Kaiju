@@ -10,6 +10,7 @@
  * and diagnostic lines and fields are written only while `devSwitchOn()`; with it off, the lines are exactly a release's.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { withoutBracedPasswords } from './appLog.js';
 
 export const STEP_LOG_TAG = '[KAIJU-STEP]';
 
@@ -87,7 +88,7 @@ export function logStep(fields: StepFields & { ms: number }): void {
   const by = byStore.getStore();
   if (by) rec.by = by;
   if (devSwitchOn()) rec.dev = true;
-  console.log(`${STEP_LOG_TAG} ${JSON.stringify(rec)}`);
+  console.log(`${STEP_LOG_TAG} ${withoutBracedPasswords(JSON.stringify(rec))}`);
   for (const listener of listeners) {
     try {
       listener(rec as Record<string, unknown> & { step: StepName; ms: number });

@@ -13,6 +13,7 @@ let providers: UsenetProvider[] = [];
 let loginsTested: UsenetLogin[] = [];
 let updates: Array<{ id: string; fields: Partial<UsenetProvider> }> = [];
 let savedHooks = 0;
+let verifyTls = true;
 
 const app = express();
 app.use(express.json());
@@ -34,8 +35,8 @@ app.use('/api/usenet', createUsenetProviderRoutes({
     savedHooks += 1;
     return '';
   },
-  getVerifyTlsCertificates: () => true,
-  setVerifyTlsCertificates: () => {},
+  getVerifyTlsCertificates: () => verifyTls,
+  setVerifyTlsCertificates: (on) => { verifyTls = on; },
   altmount: () => { throw new Error('unused'); },
 }));
 
@@ -70,6 +71,7 @@ afterEach(() => {
   loginsTested = [];
   updates = [];
   savedHooks = 0;
+  verifyTls = true;
 });
 
 after(() => {
@@ -170,4 +172,61 @@ test('keeps the saved password when useTLS stays unchanged, and saves when a pas
   assert.equal(loginsTested[1].useTLS, true);
   assert.equal(loginsTested[1].password, 'new-password');
   assert.equal(updates[1].fields.password, 'new-password');
+});
+
+test('refuses without testing or saving when downgrading verifyTlsCertificates from true to false without a password', async () => {
+  providers = [baseProvider(true)];
+  verifyTls = true;
+
+  const refused = await postProvider({
+    host: 'news.example.invalid',
+    port: 563,
+    useTLS: true,
+    username: 'alice',
+    connections: 20,
+    verifyTlsCertificates: false,
+  });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.ok, false);
+  assert.match(refused.body.message, /Enter the password/);
+  assert.equal(loginsTested.length, 0, 'never transmits saved password over unverified TLS');
+  assert.equal(updates.length, 0);
+  assert.equal(verifyTls, true);
+
+  // Providing the password explicitly succeeds and persists verifyTlsCertificates=false
+  const allowed = await postProvider({
+    host: 'news.example.invalid',
+    port: 563,
+    useTLS: true,
+    username: 'alice',
+    password: 'explicit-password',
+    connections: 20,
+    verifyTlsCertificates: false,
+  });
+  assert.equal(allowed.status, 200);
+  assert.equal(verifyTls, false);
+
+  // Keeping verifyTlsCertificates=false (already false) or upgrading false -> true reuses saved password
+  const keptUnverified = await postProvider({
+    host: 'news.example.invalid',
+    port: 563,
+    useTLS: true,
+    username: 'alice',
+    connections: 25,
+    verifyTlsCertificates: false,
+  });
+  assert.equal(keptUnverified.status, 200);
+  assert.equal(loginsTested.at(-1)?.password, 'explicit-password');
+
+  const upgradedToVerified = await postProvider({
+    host: 'news.example.invalid',
+    port: 563,
+    useTLS: true,
+    username: 'alice',
+    connections: 25,
+    verifyTlsCertificates: true,
+  });
+  assert.equal(upgradedToVerified.status, 200);
+  assert.equal(verifyTls, true);
+  assert.equal(loginsTested.at(-1)?.password, 'explicit-password');
 });

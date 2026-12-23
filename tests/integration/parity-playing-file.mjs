@@ -13,7 +13,7 @@ const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-PARITY-PLAYING-FILE-001', backend: 'altmount', boundaries: [...PLAY_TIME_BOUNDARIES, 'Fake AltMount holds a video open until the scenario lets it go, as a player reading a film as it plays'] };
+const report = { id: 'INT-PARITY-PLAYING-FILE-001', backend: 'kaiju', boundaries: [...PLAY_TIME_BOUNDARIES, 'The fake Reactor holds a video open until the scenario lets it go, as a player reading a film as it plays'] };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 

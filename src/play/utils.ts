@@ -1,5 +1,5 @@
 /**
- * Stream handling shared utilities (episode patterns, media paths, delivery log,
+ * Stream handling shared utilities (episode patterns, delivery log,
  * dead-mark helpers).
  */
 
@@ -36,24 +36,10 @@ export function buildDateEpisodePattern(episodeAired: string | undefined): strin
 
 /**
  * The Play entry, the Ambush and walking on are just how Codename: Kaiju plays: it has no switch,
- * and runs whenever the Backend has the playEntry capability (on for AltMount). When on, it is the
- * Play-time check (playTimeCheck.ts).
+ * and runs whenever the Backend has the playEntry capability (on for the Yamata Reactor).
  */
 export function isPlayEntryActive(): boolean {
   return backendCapabilities().playEntry;
-}
-
-/**
- * Encode a raw WebDAV file path for use in URLs.
- * Splits on '/', filters out empty segments and traversal components,
- * and encodes each segment individually.
- */
-export function encodeWebdavPath(rawPath: string): string {
-  return '/' + rawPath
-    .split('/')
-    .filter(s => s && s !== '.' && s !== '..')
-    .map(s => encodeURIComponent(s))
-    .join('/');
 }
 
 // ── Delivery log ──────────────────────────────────────────────────────
@@ -71,21 +57,6 @@ export function getDeliveryLog(): Map<string, { at: number }> {
 
 /** Error message stored when an episode is only found in a combined multi-episode file */
 export const MULTI_EPISODE_BLOCKED_ERROR = 'Episode only found in combined multi-episode file';
-
-/**
- * Transport-layer error thrown when WebDAV returns an error status (404, 410, etc.)
- * for a video file. Carries the videoPath so callers can evict the stale cache entry.
- */
-export class WebDav404Error extends Error {
-  readonly videoPath: string;
-  readonly statusCode: number;
-  constructor(videoPath: string, statusCode: number = 404) {
-    super(`WebDAV upstream returned ${statusCode} for video path`);
-    this.name = 'WebDav404Error';
-    this.videoPath = videoPath;
-    this.statusCode = statusCode;
-  }
-}
 
 /**
  * True for a dead-mark message written when the indexer did not hand over the

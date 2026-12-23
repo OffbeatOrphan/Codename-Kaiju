@@ -10,14 +10,13 @@ import http from 'node:http';
 import { createPlayTimeWorld, PLAY_TIME_BOUNDARIES } from './parity/play-time-world.mjs';
 import { assertBytes } from './parity/bytes.mjs';
 import { mkvHead } from './parity/fake-video.mjs';
-import { rar5VideoFirstArticle, scrambledRarSet } from './parity/fake-nntp.mjs';
 import { MARIO, offerMario, tryItIn } from './parity/try-it-title.mjs';
 import { withIndexers, parity } from './parity/backups.mjs';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-SHORT-FILE-LAST-001', backend: 'altmount', boundaries: PLAY_TIME_BOUNDARIES };
+const report = { id: 'INT-SHORT-FILE-LAST-001', backend: 'kaiju', boundaries: PLAY_TIME_BOUNDARIES };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 
@@ -50,14 +49,14 @@ const entryTitle = s => JSON.parse(Buffer.from(new URL(s.url).searchParams.get('
 /**
  * Offer these Sources of a proof film (`imdbId`, `name`, `year`) on the indexer, the first the biggest so the list
  * keeps their order, each under 75% of the size of the one above so none is another's Gemini (which would play as soon
- * as it is healthy, whatever is checked above it). Each spec { tag, group, seconds (its video's length; none: a head with no Duration), refused (AltMount fails its
+ * as it is healthy, whatever is checked above it). Each spec { tag, group, seconds (its video's length; none: a head with no Duration), refused (the Reactor fails its
  * import) }. Its first article is the video's head, so the Health check reads its length.
  */
 function offerFilm(w, { imdbId, name, year }, specs) {
   const sources = specs.map((spec, i) => {
     const title = `${name.replace(/ /g, '.')}.${year}.1080p.BluRay.H264-${spec.group}`;
     const media = mediaFor(spec.tag);
-    const link = spec.refused ? w.backend.addRejected(spec.tag, title) : w.backend.addMovie(spec.tag, title, media);
+    const link = spec.refused ? w.backend.addFirstByteFault(spec.tag, title, media, 'missing') : w.backend.addMovie(spec.tag, title, media);
     w.news.articles.set(`${spec.tag}-s1@fake`, spec.seconds ? mkvHead(spec.seconds) : mkvHead(1, { noDuration: true }));
     return { ...spec, title, media, link, size: Math.round(40 * 0.6 ** i * GB) };
   });
@@ -101,32 +100,6 @@ function offerEpisode(w, name, runtime, specs) {
   return { id: `${show}:1:2`, sources };
 }
 
-/**
- * A new film TMDB knows as running `minutes` (Cinemeta names it too), its first Source a Scrambled RAR set whose video
- * runs `setSeconds` (its volume 0 holds the video's head, the other volumes' first articles a file header and filler),
- * its second a plain video of `fullSeconds`. Returns { id, set, full }.
- */
-function offerScrambledFilm(w, { imdbId, tmdbId, name, minutes, setSeconds, fullSeconds }) {
-  w.cinemeta.add(imdbId, { name, year: '2026' });
-  w.tmdb.addFilm(imdbId, { like: 'tt6751668', id: tmdbId, title: name, released: '2026-05-01', runtime: minutes });
-  const release = `${name.replace(/ /g, '.')}.2026.1080p.BluRay.H264`;
-  // Seed 7 names the parts in volume order 1, 2, 3, 0: the part the Health check reads first is not volume 0, so the
-  // set's length is first read by Unscramble.
-  const firstArticle = v => (v === 0
-    ? Buffer.concat([rar5VideoFirstArticle(0, `${release}-SCRAMBLED.mkv`).subarray(0, -300), mkvHead(setSeconds)])
-    : rar5VideoFirstArticle(v, `${release}-SCRAMBLED.mkv`));
-  const tag = `${imdbId}set`;
-  const set = { tag, title: `${release}-SCRAMBLED`, media: mediaFor(tag) };
-  const built = scrambledRarSet({ base: 'q8Zr4Lm1Xw7Kp2Vn9Tb5Hc3Yd', parts: 4, tag, seed: 7, firstArticle });
-  for (const [id, bytes] of built.articles) w.news.articles.set(id, bytes);
-  set.link = w.backend.addScrambled(tag, set.title, set.media, built);
-  const full = { tag: `${imdbId}full`, title: `${release}-FULL`, media: mediaFor(`${imdbId}full`) };
-  full.link = w.backend.addMovie(full.tag, full.title, full.media);
-  w.news.articles.set(`${full.tag}-s1@fake`, mkvHead(fullSeconds));
-  w.indexer.offer(imdbId, [{ title: set.title, link: set.link, size: 40 * GB }, { title: full.title, link: full.link, size: 24 * GB }]);
-  return { id: imdbId, set, full };
-}
-
 const goesLast = (lines, title) => lines.some(l => l.includes('goes last') && l.includes(title));
 
 const scenarios = [
@@ -144,14 +117,14 @@ const scenarios = [
       assert.equal(entryTitle(streams.find(s => !isPlayEntry(s))), short.title, 'the short Source is on top of the list');
       assert.equal(r.status, 200);
       assertBytes(r.body, full.media, 'the next Source plays');
-      assert.equal(w.backend.submitsFor(short.tag), 0, 'the short one was never handed to AltMount');
+      assert.equal(w.backend.handedFor(short.tag), 0, 'the short one was never handed over');
       assert.ok(goesLast(lines, short.title), `the hunt says it goes last: ${lines.filter(l => l.includes('SHORT')).join('\n')}`);
       const again = await w.list('movie', 'tt6751668');
       assert.ok(again.some(s => !isPlayEntry(s) && entryTitle(s) === short.title), 'not marked dead: still listed');
     }),
   },
   {
-    // Pan's Labyrinth (118 min): the longer Source fails at AltMount, so the short one is all that is left.
+    // Pan's Labyrinth (118 min): the longer Source fails at the Reactor, so the short one is all that is left.
     name: 'a short Source plays when nothing else does',
     run: w => withTmdb(w, async () => {
       const [short, full] = offerFilm(w, { imdbId: 'tt0457430', name: "Pan's Labyrinth", year: 2006 }, [
@@ -161,7 +134,7 @@ const scenarios = [
       const { r, lines } = await checkedLate(w, [short.tag], () => press(w, 'tt0457430'));
       assert.equal(r.status, 200);
       assertBytes(r.body, short.media, 'the short Source plays last');
-      assert.ok(w.backend.submitsFor(full.tag) > 0, 'the longer one was tried first');
+      assert.ok(w.backend.handedFor(full.tag) > 0, 'the longer one was tried first');
       assert.ok(goesLast(lines, short.title), 'it went last');
     }),
   },
@@ -220,32 +193,6 @@ const scenarios = [
     }),
   },
   {
-    // The set's Health check reads a part that is not volume 0, so its length is unknown until Unscramble has put the
-    // parts in order; its check is slowed so the plain Source's length is in by then.
-    name: "a Scrambled RAR set's length is read after Unscramble, and the set goes last when it is short",
-    run: w => withTmdb(w, async () => {
-      const { id, set, full } = offerScrambledFilm(w, { imdbId: 'tt0745001', tmdbId: 990745, name: 'Codename Kaiju Scrambled', minutes: 132, setSeconds: 7290, fullSeconds: 7926 });
-      w.news.slow(set.tag, 300);
-      try {
-        const { r, lines } = await press(w, id);
-        assertBytes(r.body, full.media, 'the plain Source plays');
-        assert.ok(lines.some(l => l.includes('Unscrambled') && l.includes('121.5 min')), `Unscramble read its length: ${lines.filter(l => l.includes('Unscrambl')).join('\n')}`);
-        assert.ok(goesLast(lines, set.title), 'the set went last');
-        assert.equal(w.backend.uploadedNzbs(set.tag).length, 0, 'the set was never uploaded');
-        const again = await w.list('movie', id);
-        assert.ok(again.some(s => !isPlayEntry(s) && entryTitle(s) === set.title), 'not marked dead: still listed');
-      } finally { w.news.slow(set.tag, 0); }
-    }),
-  },
-  {
-    name: 'a short Scrambled RAR set with nothing longer beside it plays',
-    run: w => withTmdb(w, async () => {
-      const { id, set } = offerScrambledFilm(w, { imdbId: 'tt0745002', tmdbId: 990746, name: 'Codename Kaiju Unscrambled', minutes: 132, setSeconds: 7290, fullSeconds: 7290 });
-      const { r } = await press(w, id);
-      assertBytes(r.body, set.media, 'the set plays');
-    }),
-  },
-  {
     // The length cannot be read (its Info has no Duration): it never counts against the Source, which plays in its place
     // though a Source checked beside it runs as long as TMDB says.
     name: 'a Source whose length cannot be read plays in its place',
@@ -295,7 +242,7 @@ const scenarios = [
     }),
   },
   {
-    // If nothing else plays, it plays. The longer Source fails at AltMount: the short one plays at once,
+    // If nothing else plays, it plays. The longer Source fails at the Reactor: the short one plays at once,
     // the backup indexers not asked first.
     name: 'a short Source left alone plays without asking the backup indexers first',
     run: w => withTmdb(w, () => withIndexers(w, [{ entry: parity(w) }, { entry: w.second.entry, backup: true }], async () => {

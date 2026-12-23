@@ -56,7 +56,7 @@ export function errorOf({ status, body }: SocketReply): string {
   return (typeof error === 'string' && error.trim()) || body.trim() || `status ${status}`;
 }
 
-/** Sends one request over the Distributor's unix socket, its body as JSON. */
+/** Sends one request over the Yamata Reactor's unix socket, its body as JSON. */
 function send(socketPath: string, method: string, path: string, body: unknown, onResponse: (res: http.IncomingMessage) => void): http.ClientRequest {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const headers = payload === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) };
@@ -73,14 +73,14 @@ export function socketCall(socketPath: string, method: string, path: string, bod
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
       res.on('end', () => finish(() => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') })));
       res.on('error', err => finish(() => reject(err)));
-      res.on('close', () => finish(() => reject(new Error('the Distributor closed the connection early'))));
+      res.on('close', () => finish(() => reject(new Error('the Yamata Reactor closed the connection early'))));
     });
     const finish = (settle: () => void): void => {
       clearTimeout(timer);
       settle();
     };
     const timer = setTimeout(() => {
-      reject(new Error('the Distributor did not answer in time'));
+      reject(new Error('the Yamata Reactor did not answer in time'));
       req.destroy();
     }, timeoutMs);
     req.on('error', err => finish(() => reject(err)));
@@ -98,7 +98,7 @@ export interface OpenStream {
 }
 
 /**
- * Opens an answer that comes a line at a time (`/v1/copies`, `/v1/notices`), for as long as it takes: no time limit, the
+ * Opens an answer that comes a line at a time (`/v1/notices`), for as long as it takes: no time limit, the
  * caller ends it with `close()` or waits for its end.
  */
 export function openSocketStream(socketPath: string, method: string, path: string, body: unknown, handlers: StreamHandlers): OpenStream {

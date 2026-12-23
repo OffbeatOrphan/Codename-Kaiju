@@ -17,7 +17,7 @@ assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
 const stage = process.env.SEARCH_MEMORY_STAGE ?? 'first';
-const report = { id: 'INT-SEARCH-MEMORY-001', backend: 'altmount', stage, boundaries: PLAY_TIME_BOUNDARIES };
+const report = { id: 'INT-SEARCH-MEMORY-001', backend: 'kaiju', stage, boundaries: PLAY_TIME_BOUNDARIES };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 
@@ -41,7 +41,7 @@ const mediaFor = tag => Buffer.from(`Codename: Kaiju search memory bytes for ${t
 const GB = 1024 ** 3;
 const pad = n => String(n).padStart(2, '0');
 
-/** A playable Source of Frieren's episode named by `name` (the fake AltMount holds it, `dead`: its articles missing).
+/** A playable Source of Frieren's episode named by `name` (the fake Reactor holds it, `dead`: its articles missing).
  *  Its size in GB sets its place in the list (the bigger first); `sound` is its name's audio tag. */
 function episodeSource(w, name, episode, tag, gb, { dead = false, sound = '' } = {}) {
   const title = `${name.replaceAll(' ', '.')}.S01E${pad(episode)}.1080p.WEB.${sound}H264-${tag}`;

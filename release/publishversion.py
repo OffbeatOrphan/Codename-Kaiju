@@ -162,15 +162,14 @@ def _one(pattern, text, what):
 
 
 def version_compose(dev, number, codename_kaiju):
-    """(the Version's compose file, AltMount's image by fingerprint), made from the development compose file `dev`:
-    project `codename-kaiju` (the everyday Codename: Kaiju), no build line, its own image and AltMount's by
-    fingerprint (AltMount's pin copied: the AltMount the development copy runs), its development header and its development-only
-    comment lines (`# dev: ...`) and its blocks (`# dev-block: begin` to `# dev-block: end`) left out, and the rest as it is."""
+    """The Version's compose file, made from the development compose file `dev`: project `codename-kaiju` (the everyday
+    Codename: Kaiju), no build line, its own image by fingerprint, its development header, its development-only comment
+    lines (`# dev: ...`) and its blocks (`# dev-block: begin` to `# dev-block: end`) left out, and the rest as it is."""
     name = _one(r'^name: codename-kaiju-dev$', dev, 'lines `name: codename-kaiju-dev`')
     header = dev[:name.start()].splitlines(keepends=True)
     cut = next((i for i, line in enumerate(header) if line.startswith('# This is the development copy')), len(header))
     head = (f"# Codename: Kaiju {number}'s compose file, made by the publishing workflow from the development one:\n"
-            "# Codename: Kaiju's and AltMount's images named by fingerprint, exactly the ones this Version's check ran on.\n")
+            "# Codename: Kaiju's image named by fingerprint, exactly the one this Version's check ran on.\n")
     body = 'name: codename-kaiju' + re.sub(r'(?m)^[ \t]*# dev:.*\n', '', dev[name.end():])
     # what only the development copy runs, between `# dev-block: begin` and `# dev-block: end` (whole lines): never in a Version's
     if len(re.findall(r'(?m)^# dev-block: begin$', body)) != len(re.findall(r'(?m)^# dev-block: end$', body)):
@@ -180,9 +179,7 @@ def version_compose(dev, number, codename_kaiju):
     body = body[:build.start()] + body[build.end():]
     image = _one(r'^([ \t]+image: )codename-kaiju:dev$', body, 'lines `image: codename-kaiju:dev`')
     body = body[:image.start()] + image.group(1) + codename_kaiju + body[image.end():]
-    pin = _one(r'^[ \t]+image: (ghcr\.io/kipsilabs/altmount)(?::[\w.-]+)?@(sha256:[0-9a-f]{64})$', body,
-               "AltMount images pinned by fingerprint")  # kept as it is: the pin is already by fingerprint
-    return head + ''.join(header[:cut]) + body, f'{pin.group(1)}@{pin.group(2)}'
+    return head + ''.join(header[:cut]) + body
 
 
 def written_notes(number, root):
@@ -244,7 +241,7 @@ def step_draft(env, root, command):
     refuse_published(number, releases)
     codename_kaiju = candidate_fingerprint(number, command)
     with open(os.path.join(root, COMPOSE_FILE), encoding='utf-8') as f:
-        compose, altmount = version_compose(f.read(), number, codename_kaiju)
+        compose = version_compose(f.read(), number, codename_kaiju)
     commit = env['GITHUB_SHA']
     repo, tag = env['GITHUB_REPOSITORY'], 'v' + number
     notes = release_notes(number, test, written_notes(number, root), repo)
@@ -256,7 +253,7 @@ def step_draft(env, root, command):
         except FileNotFoundError:
             raise Failed(f'the tagged commit has no installer/{name}, a program its Release must carry') from None
     place = f'https://api.github.com/repos/{repo}/releases'
-    files[versionfile.FILE] = versionfile.text(number, commit, codename_kaiju, altmount, files, place).encode()
+    files[versionfile.FILE] = versionfile.text(number, commit, codename_kaiju, files, place).encode()
     folder = tempfile.mkdtemp(prefix='version-', dir=env.get('RUNNER_TEMP'))
     for name, data in {**files, 'notes.md': notes.encode()}.items():
         with open(os.path.join(folder, name), 'wb') as f:

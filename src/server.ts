@@ -45,16 +45,12 @@ import { createIndexerTableRoutes } from './routes/indexerTable.js';
 import { createSettingsRoutes } from './routes/settings.js';
 import { createDistributorSettingsRoutes } from './routes/distributorSettings.js';
 import { createPlayStreamRoutes } from './routes/play.js';
-import { builtInAltmountError, ensureBuiltInAltmount, startBuiltInAltmountSetup } from './backends/altmountSetup.js';
-import { isAltmountBuiltIn } from './backends/altmountBuiltIn.js';
-import { distributor } from './distributor/index.js';
 import { getActiveBackend } from './backends/index.js';
 import { noSavedSecretsInWords } from './config/savedSecrets.js';
 import { configData, configUnreadable, saveConfigFile, changeConfig, CONFIG_FILE, HELPER_FILE, NEWEST_VERSION_FILE, appProvider } from './config/index.js';
-import { bindVerifyTlsCertificates } from './health/nntpConnection.js';
 import { createStatusRoutes } from './routes/status.js';
 import { createHealthHandler } from './routes/health.js';
-import { clearReadyCache, forgetDeadSources } from './play/index.js';
+import { clearCacheWith } from './status/clearCache.js';
 import { createSetupRoutes } from './routes/setup.js';
 import { createUsenetProviderRoutes } from './routes/usenetProvider.js';
 import { createTitleLookupRoutes } from './routes/titleLookups.js';
@@ -70,8 +66,8 @@ import { createAddressRoutes } from './routes/addresses.js';
 import { createInstallRoutes } from './routes/install.js';
 import { isNewer, isVersion, readNewestVersion } from './setup/newestVersion.js';
 import { createVersionRoutes } from './routes/version.js';
-import { testUsenetLogin } from './health/usenetLoginTest.js';
-import { startStartupCheck } from './setup/startupCheck.js';
+import { checkYamataReactorReadiness, startStartupCheck } from './setup/startupCheck.js';
+import { loginResult, type LoginResult, type UsenetLogin } from './setup/loginResult.js';
 import { HelperRepair } from './setup/helperRepair.js';
 import { Updating } from './setup/updating.js';
 import { videoPlaying } from './play/playingFile.js';
@@ -83,9 +79,6 @@ const PORT = process.env.PORT || 1337;
 
 // Titles, release names and usernames are in the log only with Field Notes on.
 bindDetailedLog(() => config.detailedLog);
-
-// TLS certificate checks for NNTP follow the current setting.
-bindVerifyTlsCertificates(() => config.healthChecks?.verifyTlsCertificates !== false);
 
 const app = express();
 app.set('trust proxy', 1);
@@ -177,39 +170,46 @@ app.use('/api/distributor-settings', createDistributorSettingsRoutes({
     configData.distributor = { ...configData.distributor, settings };
     saveConfigFile(configData);
   }),
-  // AltMount is told its share of the connections too.
-  configure: async () => (distributor.inUse() ? syncProvider() : ''),
-  inUse: () => distributor.inUse(),
+  configure: () => syncProvider(),
+  inUse: () => true,
 }));
 
-/** After a provider save: the Distributor gets it, then the built-in AltMount what is its own. */
+/** After a provider save or a changed number: the Yamata Reactor gets the whole config. Resolves to why it did not take it, or ''. */
 const syncProvider = async (): Promise<string> => {
-  const refused = await distributor.configure();
-  // AltMount's set-up needs the Distributor's config: it tries again by itself.
-  if (refused) void ensureBuiltInAltmount();
-  const failed = refused || await ensureBuiltInAltmount();
-  return failed && `the ${refused ? 'Distributor' : 'built-in AltMount'} didn't take it: ${failed}`;
+  const failed = await getActiveBackend().configure?.();
+  return failed ? `the Yamata Reactor didn't take it: ${failed}` : '';
 };
 
 // The Usenet page's two checks, which the start-up check runs too.
 const verifyTlsCertificates = () => config.healthChecks?.verifyTlsCertificates !== false;
-const altmountState = async () => {
-  const s = await getActiveBackend().status();
-  return { builtIn: isAltmountBuiltIn(), setupError: builtInAltmountError(), ok: s.ok, httpStatus: s.httpStatus, message: s.message };
+
+const testProviderLogin = async (s: UsenetLogin): Promise<LoginResult> => {
+  const backend = getActiveBackend();
+  if (!backend.loginTest) return loginResult({ ok: false, message: `the ${backend.label} has no login test` });
+  return loginResult(await backend.loginTest({
+    ...s,
+    verifyTlsCertificates: s.verifyTlsCertificates ?? verifyTlsCertificates(),
+  }));
+};
+
+const reactorState = async () => {
+  const backend = getActiveBackend();
+  const [status, reactor] = await Promise.all([backend.status(), backend.reactorHealth?.() ?? null]);
+  return { ...status, backend: backend.id, reactor };
 };
 
 app.use('/api/usenet', createUsenetProviderRoutes({
   getProviders,
   addProvider,
   updateProvider,
-  testLogin: testUsenetLogin,
+  testLogin: testProviderLogin,
   onProviderSaved: syncProvider,
   getVerifyTlsCertificates: verifyTlsCertificates,
   setVerifyTlsCertificates: on => {
     configData.healthChecks = { providers: [], ...configData.healthChecks, verifyTlsCertificates: on };
     saveConfigFile(configData);
   },
-  altmount: altmountState,
+  altmount: reactorState,
 }));
 
 app.use('/api/setup', createSetupRoutes({
@@ -269,10 +269,10 @@ app.use('/api/lookups', createTitleLookupRoutes({
   testTvdb: testTvdbKey,
 }));
 
-// The Status page: Clear cache forgets saved searches and remembered Sources (ready and dead); settings stay.
+// The Status page. Its Clear cache forgets saved searches, remembered Sources and the Backend's cached video.
 app.use('/api/status', createStatusRoutes({
   version: CODENAME_KAIJU_VERSION,
-  clearCache: () => ({ searches: clearSearchCache(), sources: clearReadyCache() + forgetDeadSources() }),
+  clearCache: clearCacheWith(clearSearchCache),
   profileNameOf,
 }));
 
@@ -335,28 +335,29 @@ answerRouteErrors(app);
 import fs from 'fs';
 try { fs.unlinkSync(path.join(__dirname, '..', 'config', 'segment-cache.json')); } catch {}
 
-// Graceful shutdown — persist caches and pending user updates, and stop the Distributor
-installShutdownHandlers(() => distributor.stop());
+// Graceful shutdown — persist caches and pending user updates, and stop the Backend
+installShutdownHandlers(async () => { await getActiveBackend().stop?.(); });
 
-// Async startup: start the Distributor, load anime databases, then start listening
+// Async startup: start the Backend, load anime databases, then start listening
 (async () => {
-  // Start the Distributor before anything checks the provider or sets AltMount up.
-  distributor.start();
+  getActiveBackend().start?.();
 
   // The start-up check file for the helper: an earlier start's is removed before anything else, then
-  // AltMount and the provider are checked in the background. It searches no indexer and plays nothing.
+  // the Yamata Reactor and the provider are checked in the background. It searches no indexer and plays nothing.
   void startStartupCheck({
     configDir: path.dirname(CONFIG_FILE),
     version: CODENAME_KAIJU_VERSION,
     settingsLost: () => unreadableFile()?.error ?? (settingsEmptied(hasAnyUsers())
       ? 'config/config.json holds no settings, though there is a login: no indexer, Usenet provider or TMDB or TVDB key.' : null),
-    altmount: altmountState,
+    // The file's word for a Backend that is ready stays `altmount: 'reached'`: an 0.8.0 helper reads it before it keeps an update.
+    reactorServes: true,
+    reactor: () => checkYamataReactorReadiness(async () => await getActiveBackend().reactorHealth?.() ?? null),
     providerLogin: () => {
       const p = appProvider(getProviders());
       return p ? { host: p.host, port: p.port, useTLS: p.useTLS !== false, username: p.username ?? '', password: p.password ?? '',
         verifyTlsCertificates: verifyTlsCertificates() } : null;
     },
-    testLogin: testUsenetLogin,
+    testLogin: testProviderLogin,
   });
   helperRepair.start();
   updating.start();
@@ -371,16 +372,13 @@ installShutdownHandlers(() => distributor.stop());
     console.error('⚠️  Anime database initialization failed (addon will still work for IMDB IDs):', (err as Error).message);
   }
 
-  // Both save what they did in config.json. With one that can't be read, AltMount would get a login that is then lost.
+  // It saves what it did in config.json: not with one that can't be read.
   if (!configUnreadable()) {
     // One-time best-effort migration. Fire-and-forget so it never blocks
     // listening; gated internally by a config version flag.
     runStaleIndexerStatsCleanup().catch(err =>
       console.error('Stale indexer stats cleanup error:', err)
     );
-
-    // The built-in AltMount: set up through its API, tried again until it answers.
-    startBuiltInAltmountSetup();
   }
 
   // Each enabled Newznab indexer with no caps saved has them fetched now, so the first search need not wait.

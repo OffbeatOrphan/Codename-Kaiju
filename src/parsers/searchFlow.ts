@@ -101,6 +101,7 @@ const SEASON_THEN = /^s(\d{1,3})()$/; // S01 of S01.E02
 const EPISODE = /^e\d{1,4}$/;
 const CROSS = /^(\d{1,2})x(\d{1,3})$/; // 1x02
 const SEASON = /^s(\d{1,3})$/;
+const NO_E = /^s(?!(?:19|20)\d\d$)(\d\d)(\d{2,3})$/; // S0407, S01071; S2024 is a year
 const YEAR = /^(19|20)\d\d$/;
 const MARKER = /^(?:s\d{1,3}(e\d{1,4})*|\d{1,2}x\d{1,3}|season)$/;
 const TVDB_NUMBER = /^\d{5,}$/;
@@ -108,7 +109,8 @@ const VIDEO_TAG = /^(?:\d{3,4}p|4k)$/; // a resolution between a film's name and
 const isDigits = (s: string | undefined) => s !== undefined && /^\d+$/.test(s);
 
 /** The episodes ([season, episode]) and seasons a release name names: S01E02, S01E01E02, S01E01-E03, S01.E02 and
- *  1x02; a season pack's S01, S01-S03 or "Season 1". */
+ *  1x02; a season pack's S01, S01-S03 or "Season 1". One written with no E (S0407 is S04E07, S01071 is S01E71) counts
+ *  only in a name that holds none of these, as in the Yamata Reactor (`numbered_episodes`, names.rs). */
 function markers(tokens: string[]): { episodes: [number, number][]; seasons: Set<number> } {
   const episodes = new Map<string, [number, number]>();
   const seasons = new Set<number>();
@@ -135,6 +137,10 @@ function markers(tokens: string[]): { episodes: [number, number][]; seasons: Set
     } else if (t === 'season' && isDigits(tokens[i + 1])) {
       seasons.add(Number(tokens[i + 1]));
     }
+  }
+  if (episodes.size === 0 && seasons.size === 0) for (const t of tokens) {
+    const m = full(NO_E, t);
+    if (m) add(Number(m[1]), Number(m[2]));
   }
   return { episodes: [...episodes.values()], seasons };
 }
@@ -209,7 +215,7 @@ function filmYear(rel: string[], j: number): number | undefined {
 function episodeStart(rel: string[], j: number): boolean {
   for (let k = j; k < rel.length; k++) {
     const w = rel[k];
-    if (full(MARKER, w) || (yearOf(w) && k + 2 < rel.length && isDigits(rel[k + 1]) && isDigits(rel[k + 2]))) {
+    if (full(MARKER, w) || full(NO_E, w) || (yearOf(w) && k + 2 < rel.length && isDigits(rel[k + 1]) && isDigits(rel[k + 2]))) {
       return true;
     }
     if (!(yearOf(w) || SHOW_TAGS.has(w) || full(TVDB_NUMBER, w))) return false;

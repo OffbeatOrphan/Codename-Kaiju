@@ -110,7 +110,7 @@ try {
   });
   const { base, backend, news } = world;
   backend.useNews(news);
-  // Every Source plays (its articles are all on the fake news server, AltMount takes it), so the list alone decides.
+  // Every Source plays (its articles are all on the fake news server, the fake Reactor takes it), so the list alone decides.
   const media = (tag) => Buffer.from(`synthetic device-profile bytes ${tag}`);
   const offered = SOURCES.map((s) => ({ ...s, link: backend.addMovie(s.tag, s.title, media(s.tag)) }));
   indexer.offer(offered);
@@ -148,16 +148,16 @@ try {
       assert.equal(none.json.error, 'The Results settings are missing.');
     }
 
-    // Each list's Ambush prepares its top Source; the imports are held, so both are still under way below.
-    backend.slowImports('dpfhdone', 60_000);
-    backend.slowImports('dpuhd', 60_000);
+    // Each list's Ambush prepares its top Source; the prepares are held, so both are still under way below.
+    backend.slowPrepares('dpfhdone', 60_000);
+    backend.slowPrepares('dpuhd', 60_000);
     const tvList = tagsOf(await list(tv.key));
     assert.deepEqual(tvList, ['dpfhdone', 'dpfhdtwo', 'dphd'], 'no 4K, 1080p on top');
     const searched = indexer.searches.length;
     const laptopList = tagsOf(await list(user.manifestKey));
     assert.deepEqual(laptopList, ['dpuhd', 'dpfhdone', 'dpfhdtwo', 'dphd'], 'the default link: 4K first');
     assert.equal(indexer.searches.length, searched, 'the default link\'s list came from the same search (its cache)');
-    await until(() => backend.queued('dpfhdone') === 'processing' && backend.queued('dpuhd') === 'processing', 'both Ambushs prepare their top Source');
+    await until(() => backend.preparing('dpfhdone') && backend.preparing('dpuhd'), 'both Ambushs prepare their top Source');
   });
 
   await step('a list of another title through the default\'s link stops the default\'s Ambush, never the TV\'s', async () => {
@@ -172,10 +172,11 @@ try {
     const stopped = (key) => world.log().includes(`Play entry [${mark(key)}:movie:<id>::] Ambush stopped`);
     await until(() => stopped(user.manifestKey), 'the default\'s Ambush stopped');
     assert.equal(stopped(tv.key), false, 'the TV\'s Ambush goes on');
-    assert.equal(backend.queued('dpfhdone'), 'processing', 'its import still under way');
-    backend.slowImports('dpfhdone', 0);
-    backend.slowImports('dpuhd', 0);
-    backend.finishImport('dpfhdone');
+    await until(() => !backend.preparing('dpuhd'), 'what it was preparing is stopped too');
+    assert.equal(backend.preparing('dpfhdone'), true, 'its prepare still under way');
+    backend.slowPrepares('dpfhdone', 0);
+    backend.slowPrepares('dpuhd', 0);
+    backend.finishPrepares('dpfhdone');
 
     const profiles = (await api('/api/profiles')).json;
     assert.deepEqual(profiles.map((p) => [p.name, p.default]), [['King of the Kaiju', true], ['Mom\'s TV', false]], 'a fresh setup\'s default');
@@ -193,8 +194,10 @@ try {
   await step('Pulse Hunt through the TV profile\'s link plays a 1080p Source', async () => {
     const streams = await list(tv.key);
     assert.match(streams[0].url, new RegExp(`/stremio/${tv.key}/play/stream/`), 'the Play entry, through the TV\'s link');
+    await until(() => backend.handedFor('dpfhdone') > 0, 'its Ambush made the top Source ready');
+    const before = [backend.grabs.length, backend.prepares.length];
     assertBytes(await press(streams[0]), media('dpfhdone'), 'Pulse Hunt played the TV list\'s top Source, 1080p');
-    assert.equal(backend.submitsFor('dpfhdone'), 1, 'from its Ambush: no new grab');
+    assert.deepEqual([backend.grabs.length, backend.prepares.length], before, 'from its Ambush: no new grab, nothing prepared again');
   });
 
   await step('a clicked entry that fails hunts on down that profile\'s list only, never into 4K', async () => {
@@ -318,18 +321,23 @@ try {
 
   await step('a new link ends a press the old link had under way, and what it prepared; another profile\'s goes on', async () => {
     const mine = (await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'Den' }) })).json;
+    // Sources of its own: the Reactor keeps what it prepared, so one of the others would play at once.
+    const own = [['denuhd', '2160p.WEB-DL.x265-DENUHD', 20], ['denfhd', '1080p.WEB-DL.x264-DENFHD', 5]].map(([tag, tail, gb]) => ({ tag, title: `${NAME}.${tail}`, size: gb * GB }));
+    indexer.offer(own.map((s) => ({ ...s, link: backend.addMovie(s.tag, s.title, media(s.tag)) })));
+    assert.equal((await api('/api/status/clear-cache', { method: 'POST' })).status, 200);
+    backend.slowPrepares('den', 60_000);
     const streams = await list(mine.key);
-    backend.slowImports('dpuhd', 60_000);
-    backend.slowImports('dpfhdone', 60_000);
     const pressed = fetch(streams[0].url).then((r) => r.arrayBuffer().then((b) => `finished ${r.status} ${b.length} ${Buffer.from(b).toString().slice(0, 200)}`, () => 'cut'), () => 'cut');
-    // The press is under way once it has reached the server and waits on its Source's import (held above).
+    // The press is under way once it has reached the server and waits on its Source's prepare (held above).
     const early = await Promise.race([pressed, new Promise((r) => setTimeout(() => r('waiting'), 1500))]);
-    assert.equal(early, 'waiting', 'the press waits on the held import');
+    assert.equal(early, 'waiting', 'the press waits on the held prepare');
+    assert.equal(backend.preparing('denuhd'), true, 'its Source is being prepared');
     const renewed = await api(`/api/profiles/${mine.key}/new-link`, { method: 'POST' });
     assert.equal(renewed.status, 200, JSON.stringify(renewed.json));
     assert.equal(await Promise.race([pressed, new Promise((r) => setTimeout(() => r('still open'), 5000))]), 'cut', 'the press under way is cut');
-    backend.slowImports('dpuhd', 0);
-    backend.slowImports('dpfhdone', 0);
+    await until(() => !backend.preparing('denuhd'), 'the Reactor is told to stop too');
+    backend.slowPrepares('den', 0);
+    indexer.offer(offered);
     assert.equal((await fetch(streams[0].url)).status, 404, 'the old press link answers nothing afterwards');
     assert.equal((await list(user.manifestKey)).length > 1, true, 'the default\'s link goes on');
     await api(`/api/profiles/${renewed.json.key}`, { method: 'DELETE' });
@@ -378,7 +386,7 @@ try {
       assertBytes(await press((await list(tv.key))[0]), media(tvs.tag), 'the TV\'s plays its own top Source');
       assert.equal(backend.grabs.filter((g) => g.tag === tvs.tag).length, 1, 'the TV\'s one NZB');
       assert.equal(backend.grabs.filter((g) => g.tag === top.tag).length, 0, 'no NZB is fetched for the ended link');
-      assert.equal(backend.submitsFor(top.tag), 0, 'nothing is prepared for it');
+      assert.equal(backend.preparesFor(top.tag), 0, 'nothing is prepared for it');
       assert.ok(sessionsOnDisk().includes(tv.key) && !sessionsOnDisk().includes(key), 'and nothing is saved under it');
       assert.ok(world.log().includes(`Play entry [${markOf(key)}:movie:<id>::] no hunt: its link was replaced, or its profile deleted`));
       if (end === newLink) await api(`/api/profiles/${ended.json.key}`, { method: 'DELETE' });
@@ -393,18 +401,18 @@ try {
     indexer.offer([top, tvs].map((s) => ({ ...s, link: backend.addMovie(s.tag, s.title, media(s.tag)) })));
     const add = async (name) => (await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name }) })).json.key;
 
-    // Hunting: both screens' lists prepare their top Source, its import held, when the first one's link is replaced.
-    backend.slowImports('end', 60_000);
+    // Hunting: both screens' lists prepare their top Source, its prepare held, when the first one's link is replaced.
+    backend.slowPrepares('end', 60_000);
     const hunting = await add('Hunting');
     await list(hunting);
     await list(tv.key);
-    await until(() => backend.queued(top.tag) === 'processing' && backend.queued(tvs.tag) === 'processing', 'both prepare their top Source');
+    await until(() => backend.preparing(top.tag) && backend.preparing(tvs.tag), 'both prepare their top Source');
     const renewed = await newLink(hunting);
     assert.equal(renewed.status, 200, JSON.stringify(renewed.json));
-    backend.finishImport(top.tag);
-    await until(() => backend.queued(top.tag) === 'completed', 'the first one\'s import done');
-    backend.finishImport(tvs.tag);
-    backend.slowImports('end', 0);
+    await until(() => !backend.preparing(top.tag), 'the first one\'s prepare stopped');
+    assert.equal(backend.preparing(tvs.tag), true, 'the TV\'s goes on');
+    backend.slowPrepares('end', 0);
+    backend.finishPrepares('end');
     await until(() => sessionsOnDisk().includes(tv.key), 'the TV\'s is prepared');
     const readyFor = (key) => world.log().split('\n').filter((l) => l.includes(`Play entry [${markOf(key)}:`) && /✅ (Stream ready|Resolved)/.test(l));
     assert.notDeepEqual(readyFor(tv.key), []);

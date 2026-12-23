@@ -4,16 +4,43 @@
  * A Backend turns one chosen Source into a Stream Codename: Kaiju can serve. Every
  * caller (stream handling, the Play entry, dashboard status)
  * talks to the Backend through this interface and never calls a Backend's own
- * code directly. AltMount is Codename: Kaiju's only Backend.
+ * code directly. The Yamata Reactor (`kaiju`) is its only Backend. The slot stays, so that
+ * another Backend can be put behind it and judged by Parity.
  */
 
 import type { StreamData } from '../play/types.js';
+import type { DistributorNotice } from '../distributor/types.js';
 import type { BackendCapabilities } from './capabilities.js';
 
-export type BackendId = 'altmount';
+export type BackendId = 'kaiju';
 
-/** The id of the one Backend; ready entries are tagged with it. */
-export const BACKEND_ID: BackendId = 'altmount';
+/** Every Backend BACKEND_ID can name. */
+const BACKEND_IDS: readonly BackendId[] = ['kaiju'];
+
+/** The id of the default Backend: the Yamata Reactor. */
+export const BACKEND_ID: BackendId = 'kaiju';
+
+/** The active Backend id: honors BACKEND_ID env var when set to a known id, else defaults to BACKEND_ID. */
+export function activeBackendId(): BackendId {
+  const raw = process.env.BACKEND_ID?.trim();
+  return BACKEND_IDS.find(id => id === raw) ?? BACKEND_ID;
+}
+
+/** An article (or, without `article`, a whole volume) left out of an NZB. */
+export interface NzbHole {
+  file: string;
+  article?: number;
+}
+
+/** Priority lane for Yamata Reactor NNTP calls. */
+export type ReactorLane = 'blocking' | 'readAhead' | 'background';
+
+export type CacheClearScope = 'cache' | 'all';
+
+export interface CacheClearResult {
+  scope: CacheClearScope;
+  freedBytes: number;
+}
 
 /** A prepared video: the Backend's media reference, its size and job id. */
 export type PreparedVideo = StreamData;
@@ -28,13 +55,11 @@ export interface BackendSource {
   episodesInSeason?: number;
   isSeasonPack?: boolean;
   indexerName?: string;
+  guid?: string;
+  sizeBytes?: number;
+  password?: string;
+  nzbHoles?: NzbHole[];
 }
-
-/** Under the Distributor's gate: returns the cleaned NZB and upload name tag for a grabbed NZB. */
-export type GateUpload = (
-  grabbed: string,
-  about: { title: string; season?: number; episode?: number; episodePattern?: string },
-) => { nzb: string; nameTag: string } | undefined;
 
 export interface PrepareOptions {
   logPrefix?: string;
@@ -45,17 +70,31 @@ export interface PrepareOptions {
   onJob?: (jobId: string) => void;
   /** Checked between steps; when it returns true, prepare stops with PrepareCancelledError. */
   isCancelled?: () => boolean;
-  /** The Walk's: stops its other checks for an Unscramble retry; returns the function that starts them again. */
-  stopChecks?: () => () => void;
-  /** The hunt's: whether a Source whose video runs `length` seconds goes last (walk.ts). Asked when Unscramble has
-   *  put a Scrambled RAR set in order and its length was read: true gives the Source back, nothing uploaded
-   *  (GoesLastError). */
+  /** The hunt's: whether a Source whose video runs `length` seconds goes last (walk.ts). Asked once the Backend has
+   *  read the length: true gives the Source back (GoesLastError). */
   goesLast?: (length: number) => boolean;
-  /** The Walk's: aborts when the Walk ends. Cuts the grab and an Unscramble under way off, so their
-   *  connections close at once; prepare then stops with PrepareCancelledError. */
+  /** The Walk's: aborts when the Walk ends. Cuts off the grab and the Backend's work under way;
+   *  prepare then stops with PrepareCancelledError. */
   stop?: AbortSignal;
-  /** Under the Distributor's gate: provides the cleaned NZB and upload tag right before upload. */
-  gateUpload?: GateUpload;
+  /** Optional archive password hint passed to the Backend. */
+  password?: string;
+  /** Known NZB holes forwarded to the Yamata Reactor on prepare. */
+  nzbHoles?: NzbHole[];
+  /** Priority lane for Yamata Reactor NNTP calls (default 'blocking'). */
+  lane?: ReactorLane;
+  /** Biome identifier (manifestKey) for per-Biome limits. */
+  biome?: string;
+}
+
+/** What a Backend's own check read of a Source it found healthy. */
+export interface CheckedSource {
+  /** The video's name and its length in seconds, when they could be read. */
+  name: string;
+  durationSec?: number;
+  /** The video lies in an archive. */
+  inArchive: boolean;
+  /** The check's numbers, for its step line. */
+  numbers: Record<string, unknown>;
 }
 
 /** Options for probe. `title` and `source` only label the first-byte step line. */
@@ -69,6 +108,8 @@ export interface ProbeOptions {
 export interface MediaRequest {
   url: URL;
   headers: Record<string, string>;
+  /** When set, media is served over this Unix domain socket at `url.pathname + url.search`. */
+  socketPath?: string;
 }
 
 /** Result of a reachability/config check, for the dashboard and "test connection". */
@@ -78,6 +119,16 @@ export interface BackendStatus {
   httpStatus: number;
   message: string;
   testPath?: string;
+}
+
+/** How a Backend's own provider connections stand, and how many videos play. */
+export interface BackendHealth {
+  configured: boolean;
+  open: number;
+  busy: number;
+  plan: number;
+  playing: number;
+  loginError: string;
 }
 
 export interface Backend {
@@ -91,6 +142,12 @@ export interface Backend {
 
   /** Cheap check that a remembered prepared video still exists on the Backend. */
   stillPrepared(mediaPath: string): Promise<boolean>;
+
+  /**
+   * The Play-time check, made by the Backend itself on its own connections. A healthy Source's prepare then finds the
+   * work done. Throws as prepare does; `stop` ends it.
+   */
+  check?(source: BackendSource, opts?: { stop?: AbortSignal; logPrefix?: string }): Promise<CheckedSource>;
 
   /**
    * Prepare: hand the Source to the Backend and wait until its video is found.
@@ -110,10 +167,37 @@ export interface Backend {
 
   /** Reachability/config check. `settings` are unsaved values from the UI form; defaults to the saved ones. */
   status(settings?: Record<string, unknown>): Promise<BackendStatus>;
+
+  /** Start a managed local Backend process (Yamata Reactor). Optional. */
+  start?(): void;
+
+  /** Stop a managed local Backend process (Yamata Reactor). Optional. */
+  stop?(): Promise<void>;
+
+  /** Push current provider & tuning configuration to the Backend. Resolves to '' on success or an error message. */
+  configure?(): Promise<string>;
+
+  /** Wipe cached video bytes (`cache`) or both cache and prepared catalog (`all`). Optional. */
+  clearCache?(scope: CacheClearScope): Promise<CacheClearResult>;
+
+  /** Test a Usenet provider login through the Backend's shared pool. Optional. */
+  loginTest?(provider: {
+    host: string;
+    port: number;
+    useTLS: boolean;
+    username: string;
+    password: string;
+    verifyTlsCertificates?: boolean;
+  }): Promise<{ ok: boolean; message: string; code?: number }>;
+
+  /** Hear each hole the Backend finds ahead of a video that plays (`copy` is its mediaPath). Returns the listener's end. Optional. */
+  onNotice?(listener: (n: DistributorNotice) => void): () => void;
+
+  /** Provider pool health snapshot for Status connections. Optional. */
+  reactorHealth?(): Promise<BackendHealth | null>;
 }
 
-/** A Scrambled RAR set whose length, read after Unscramble, is clearly too short: nothing was uploaded, and the
- *  hunt puts it last. Not a Source failure: it is never marked dead. */
+/** A Source whose video, its length read by the Backend, is clearly too short: the hunt puts it last. Not a Source failure: it is never marked dead. */
 export class GoesLastError extends Error {
   constructor(readonly length: number) {
     super(`its video runs ${(length / 60).toFixed(1)} min: goes last`);
@@ -129,15 +213,49 @@ export class PrepareCancelledError extends Error {
   }
 }
 
+/** The Backend reached a concurrency limit (503 busy): retryable, never a bad Source. */
+export class ReactorBusyError extends Error {
+  readonly isBadSource = false;
+  readonly status = 503;
+  readonly reason = 'busy';
+  constructor(message = 'Yamata Reactor is busy') {
+    super(message);
+    this.name = 'ReactorBusyError';
+  }
+}
+
+export interface SourceFailureExtra {
+  sourceOnly?: boolean;
+  reason?: string;
+  hole?: NzbHole;
+}
+
+export type SourceFailureError = Error & {
+  isBadSource: boolean;
+  isTimeout: boolean;
+  isEpisodeSpecific: boolean;
+  sourceOnly?: boolean;
+  reason?: string;
+  hole?: NzbHole;
+};
+
 /**
  * Build the error a Backend throws when the Source itself is bad (isSourceFailure
  * is true for it). Its flag is `isBadSource`; sourceMemory.ts also reads the flag's older name in saved dead marks.
  */
-export function sourceFailure(message: string, isTimeout = false, isEpisodeSpecific = false): Error & { isBadSource: boolean; isTimeout: boolean; isEpisodeSpecific: boolean } {
-  const err = new Error(message) as Error & { isBadSource: boolean; isTimeout: boolean; isEpisodeSpecific: boolean };
+export function sourceFailure(
+  message: string,
+  isTimeout = false,
+  isEpisodeSpecific = false,
+  extra?: SourceFailureExtra,
+): SourceFailureError {
+  const err = new Error(message) as SourceFailureError;
   err.isBadSource = true;
   err.isTimeout = isTimeout;
   err.isEpisodeSpecific = isEpisodeSpecific;
+  if (extra?.sourceOnly) err.sourceOnly = true;
+  if (extra?.reason) err.reason = extra.reason;
+  if (extra?.hole) err.hole = extra.hole;
   return err;
 }
 
@@ -147,6 +265,16 @@ export function sourceFailure(message: string, isTimeout = false, isEpisodeSpeci
  */
 export function isSourceFailure(err: unknown): boolean {
   return (err as { isBadSource?: boolean } | null)?.isBadSource === true;
+}
+
+/** True when the Backend no longer knows a video it once prepared: nothing is wrong with the Source, prepare it again. */
+export function isForgottenVideo(err: unknown): boolean {
+  return (err as { reason?: string } | null)?.reason === 'unknown_file';
+}
+
+/** True when a bad-Source error applies only to this indexer's copy (e.g. an NZB hole). */
+export function isSourceOnlyFailure(err: unknown): boolean {
+  return (err as { sourceOnly?: boolean } | null)?.sourceOnly === true;
 }
 
 /**

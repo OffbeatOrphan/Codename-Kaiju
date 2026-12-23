@@ -53,20 +53,10 @@
       "data_policy": "synthetic-only"
     },
     {
-      "id": "A4-NNTP-007",
-      "goal": "Smart and Fixed fake article verification parity",
-      "stub": "nntp-tcp-mock",
-      "assertion": "pool/backup, missing article and errors",
-      "requires": [
-        "A4-ISO-000"
-      ],
-      "data_policy": "synthetic-only"
-    },
-    {
-      "id": "A4-ARCHIVE-008",
-      "goal": "synthetic NZB and archive/header parse",
-      "stub": "synthetic-nzb",
-      "assertion": "bad yEnc/header and cancellation paths",
+      "id": "A4-LOGIN-TEST-008",
+      "goal": "the Usenet page's Save and test, asked of the Yamata Reactor over its private socket",
+      "stub": "reactor-socket",
+      "assertion": "incomplete refused unasked, a rejected login saves nothing and its answer says no password",
       "requires": [
         "A4-ISO-000"
       ],
@@ -74,9 +64,9 @@
     },
     {
       "id": "A4-RANGE-009",
-      "goal": "HTTP Range and seeking with fake WebDAV",
-      "stub": "webdav-range",
-      "assertion": "200/206/416 Content-Range and abort semantics",
+      "goal": "HTTP Range and seeking of a video from the Yamata Reactor's private socket",
+      "stub": "reactor-socket",
+      "assertion": "200/206 Content-Range, 416 recovery and a 404's same-origin fallback",
       "requires": [
         "A4-ISO-000"
       ],
@@ -84,19 +74,9 @@
     },
     {
       "id": "A4-RECOVERY-010",
-      "goal": "ready/dead/pending cache and NzbDAV fallback",
-      "stub": "nzbdav-fallback",
+      "goal": "ready/dead/pending cache of prepared videos",
+      "stub": "source-memory",
       "assertion": "timeout/cache correctness and durable JSON diffs",
-      "requires": [
-        "A4-ISO-000"
-      ],
-      "data_policy": "synthetic-only"
-    },
-    {
-      "id": "A4-PROXY-011",
-      "goal": "dynamic proxy status URL fail-closed",
-      "stub": "proxy-mock",
-      "assertion": "no external destination reached",
       "requires": [
         "A4-ISO-000"
       ],

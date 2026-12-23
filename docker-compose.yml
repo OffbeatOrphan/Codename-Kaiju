@@ -1,14 +1,11 @@
-# Codename: Kaiju with its built-in AltMount: `docker compose up -d`, then open http://<this machine>:1337.
-# Codename: Kaiju sets AltMount up by itself on first start (its user and key, its Stremio integration, your Usenet provider
-# once you enter it in Codename: Kaiju); you never open AltMount's own UI. AltMount is not published to your network: only
-# Codename: Kaiju reaches it, on this file's own network.
-# Settings live in ./config (Codename: Kaiju) and ./altmount (AltMount); keep both folders when you upgrade.
+# Codename: Kaiju, one container: `docker compose up -d`, then open http://<this machine>:1337.
+# What talks to your Usenet provider (the Yamata Reactor) runs inside it: Codename: Kaiju starts it and stops it.
+# Settings live in ./config; keep that folder when you upgrade.
 # This is the development copy, built from this folder: project codename-kaiju-dev, image codename-kaiju:dev, so it is
 # never taken for the everyday Codename: Kaiju (project codename-kaiju), whose compose file comes with a Version.
 # A Version's compose file is made from this one, and its folder's .env (CODENAME_KAIJU_PORT, CODENAME_KAIJU_UID,
-# CODENAME_KAIJU_GID, written by the Installer) sets what this file leaves at today's values: port 1337, Codename:
-# Kaiju's user 1000, AltMount's user 1000. Codename: Kaiju never runs as root (but for the development copy's one-off step below); AltMount's own start-up does, then hands
-# each program to its user, so it keeps the few powers that takes (below). Each container keeps only the powers it uses.
+# CODENAME_KAIJU_GID, written by the Installer) sets what this file leaves at today's values: port 1337, user 1000.
+# Codename: Kaiju never runs as root (but for the development copy's one-off step below) and keeps no power of root.
 name: codename-kaiju-dev
 
 x-logging: &logging
@@ -20,7 +17,7 @@ services:
     build: .
     image: codename-kaiju:dev
     # Codename: Kaiju's files belong to the folder's user too: an installed folder's .env sets them, 1000 without one.
-    # It listens on 1337 (above 1023), keeps its settings in ./config and runs the Distributor as its own child, so it
+    # It listens on 1337 (above 1023), keeps its settings in ./config and runs the Yamata Reactor as its own child, so it
     # needs no power of root at all: every one is dropped, and nothing it starts can gain one.
     user: "${CODENAME_KAIJU_UID:-1000}:${CODENAME_KAIJU_GID:-1000}"
     cap_drop: [ALL]
@@ -29,11 +26,8 @@ services:
     volumes: ["./config:/app/config"]
     environment:
       PORT: "1337"
-      ALTMOUNT_BUILT_IN: "true"
-      ALTMOUNT_URL: http://altmount:8080
-    depends_on:
-      altmount: { condition: service_healthy }
 # dev-block: begin
+    depends_on:
       config-owner: { condition: service_completed_successfully }
 # dev-block: end
     restart: unless-stopped
@@ -62,34 +56,4 @@ services:
     volumes: ["./config:/app/config"]
     restart: "no"
     logging: *logging
-
 # dev-block: end
-  # AltMount's official image, pinned by tag and fingerprint to the one Codename: Kaiju is tested with.
-  # dev: moving it is Codename: Kaiju's job: the same AltMount as the tests', and a Version's compose file copies it
-  # dev:. A line starting "# dev:" is left out of a Version's compose file.
-  altmount:
-    image: ghcr.io/kipsilabs/altmount:v0.4.0@sha256:2cf1660dcd19a453608a5111edb9dcbe3f7071c4f2d8b018bc3c685f9e89bcf3
-    # AltMount's start-up runs as root, makes its folder the user's (PUID, PGID) and hands each program to that user, so it
-    # keeps the powers that takes: change owners, read or write any file, set the user, send signals. It listens on 8080,
-    # makes no devices, changes no file powers, uses no raw network sockets, no chroot and no login auditing, and needs
-    # no mount (nothing here gives it /dev/fuse), so the other six default powers are dropped.
-    cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID, SETUID, SETPCAP]
-    # AltMount refuses to start without JWT_SECRET: one is made on first start and kept in ./altmount.
-    entrypoint:
-      - /bin/sh
-      - -c
-      - >-
-        f=/config/.codename-kaiju-jwt-secret;
-        [ -s "$$f" ] || (umask 077; head -c 48 /dev/urandom | base64 | tr -d '\n' > "$$f");
-        JWT_SECRET="$$(cat "$$f")"; export JWT_SECRET; exec /init
-    environment:
-      PORT: "8080"
-      # AltMount's files belong to the folder's user: an installed folder's .env sets them, 1000 without one
-      PUID: "${CODENAME_KAIJU_UID:-1000}"
-      PGID: "${CODENAME_KAIJU_GID:-1000}"
-      # AltMount v0.4.0 crashes on start without it (an insecure CORS setup); its value does not matter here.
-      COOKIE_DOMAIN: localhost
-    volumes: ["./altmount:/config"]
-    restart: unless-stopped
-    logging: *logging

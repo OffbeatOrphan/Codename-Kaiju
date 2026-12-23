@@ -15,8 +15,8 @@ export function getProviders(): UsenetProvider[] {
 
 /**
  * Codename: Kaiju's Usenet provider, the one entered once: the first switched-on main provider that has an address.
- * The Usenet page shows and saves it, setup counts it, the built-in AltMount gets it and Status checks it, all by this
- * one rule (two copies could drift: a first entry with no address would leave AltMount with none).
+ * The Usenet page shows and saves it, setup counts it, the Yamata Reactor gets it and Status checks it, all by this
+ * one rule (two copies could drift: a first entry with no address would leave the Yamata Reactor with none).
  */
 export function appProvider(providers: UsenetProvider[]): UsenetProvider | undefined {
   return providers.find(p => p.enabled && p.type !== 'backup' && !!p.host);

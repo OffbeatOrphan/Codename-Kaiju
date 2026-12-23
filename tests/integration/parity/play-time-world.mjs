@@ -1,11 +1,11 @@
 // The world the Play-time check's suites play in: Codename: Kaiju with Regeneration on, the default setup.
 // The stream list is asked for through the addon's stream route and a fake indexer (as in discovery-stream),
-// then played through the real play routes against fake AltMount; the fake news server is the only
-// health-check provider. Application modules are real; indexer, news server and Backend are fake.
+// then played through the real play routes against the fake Yamata Reactor (fake-reactor.mjs), which asks the fake news
+// server for each Source's articles. Application modules are real; indexer, news server and Backend are fake.
 // One setup for every suite that plays in it (parity-play-time-check, parity-play-time-failures, parity-keep-alive,
 // parity-go-back-preparing, parity-go-back-ready).
 import fs from 'node:fs';
-import { createFakeAltmount } from './fake-altmount.mjs';
+import { createFakeReactor } from './fake-reactor.mjs';
 import { useFakeNews } from './fake-nntp.mjs';
 import { createFakeTvdb } from './fake-tvdb.mjs';
 import { createFakeCinemeta } from './fake-cinemeta.mjs';
@@ -13,14 +13,14 @@ import { createFakeTmdb } from './fake-tmdb.mjs';
 import { createFakeAnilist } from './fake-anilist.mjs';
 import { createFakeAnimeLists } from './fake-anime-lists.mjs';
 
-export const PLAY_TIME_BOUNDARIES = ['Fake indexer answers every search with the Sources a scenario offers for that IMDB id or name query', 'Fake news server holds the articles of healthy Sources only', 'Fake TVDB knows the shows a scenario adds and the 15 proof titles', 'Fake TMDB, AniList and the offline anime lists answer from replies captured for the 15 proof titles', 'Fake AltMount prepares at once unless a scenario slows an import', 'Synthetic media bytes, not decodable video'];
+export const PLAY_TIME_BOUNDARIES = ['Fake indexer answers every search with the Sources a scenario offers for that IMDB id or name query', 'Fake news server holds the articles of healthy Sources only', 'Fake TVDB knows the shows a scenario adds and the 15 proof titles', 'Fake TMDB, AniList and the offline anime lists answer from replies captured for the 15 proof titles', 'Fake Yamata Reactor prepares at once unless a scenario slows it', 'Synthetic media bytes, not decodable video'];
 
 /**
  * A Newznab indexer that answers a search with the Sources offered for its IMDB id, and a name query with those
  * offered for its text (`offerByName`, none unless offered); `searches` says when each came.
  * With `refuseGrabs` it also hands out its own NZB links (`nzbLink`) and refuses every grab of them, as an indexer at
  * its download limit does: `{ status: 429 }`, or `{ status: 200, body }` with a Newznab error payload as the body;
- * `grabbedTags` lists the tags of the grabs asked for (the fake AltMount's `grabs` holds each grab's times).
+ * `grabbedTags` lists the tags of the grabs asked for (the fake Reactor's `grabs` holds each grab's times).
  * Without `refuseGrabs` it serves the copies it was given (`copy`, a Release's Source on this indexer): the same
  * NZB as the upload's link on the suite's indexer; a copy set to refuse (`refuse`) answers as `refuseGrabs` does, and a
  * link it does not know answers 404, as an indexer does for a removed NZB.
@@ -143,8 +143,8 @@ function sourceSwitch(listen) {
 
 /**
  * Start Codename: Kaiju's real modules (from `root`/dist) with the fakes around them. Returns the world the scenarios take:
- * { root, kaiju, backend, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, config,
- * configData, stats, nzbFixture, load }; `load(path)` imports a module of Codename: Kaiju's (`archive/unscramble`) for a
+ * { root, kaiju, backend, reactor, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, config,
+ * configData, stats, nzbFixture, load }; `load(path)` imports a module of Codename: Kaiju's (`play/walk`) for a
  * number it exports. `anime`: synthetic anime added to the offline lists (parity/fake-anime-lists.mjs, `added`), which
  * load at startup.
  */
@@ -153,12 +153,12 @@ export async function createPlayTimeWorld({ root, listen, anime }) {
   // Codename: Kaiju's address goes into the stream list's links (the request's baseUrl), so it listens first.
   let app;
   const kaiju = await listen((req, res) => app(req, res));
-  const backend = await createFakeAltmount(listen);
+  const backend = await createFakeReactor(listen);
   const { config, configData } = await load('config/index');
-  backend.configure(configData);
   const news = await useFakeNews(configData, config);
   // Real archives (tests/fixtures/archives), copied next to the scenarios by in-namespace.sh.
   backend.useNews(news, { archiveFixture: name => fs.readFileSync(`${root}/fixtures/archives/${name}`) });
+  const reactor = await backend.connect(load); // the app's side of it (src/backends/kaiju.ts)
   const indexer = await createFakeIndexer(listen);
   // Two more indexers that refuse every grab: one answers 429, one 200 with a Newznab error payload (code 500, its
   // request limit). Each joins the settings only in the scenarios that use it.
@@ -237,5 +237,5 @@ export async function createPlayTimeWorld({ root, listen, anime }) {
   const stats = await load('statsTracker');
   // Captured NZBs (tests/fixtures/nzbs, scrubbed), copied next to the scenarios by in-namespace.sh.
   const nzbFixture = name => fs.readFileSync(`${root}/fixtures/nzbs/${name}`, 'utf8');
-  return { root, kaiju, backend, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, config, configData, stats, nzbFixture, load };
+  return { root, kaiju, backend, reactor, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, config, configData, stats, nzbFixture, load };
 }

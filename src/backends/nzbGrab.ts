@@ -12,6 +12,7 @@ import { getCachedNzbContent, cacheNzbContent } from '../health/nzbContentCache.
 import { trackGrab } from '../statsTracker.js';
 import { sourceFailure, isSourceFailure } from './types.js';
 import { BodyTooLargeError, limits } from '../limits.js';
+import { hideBracedPasswords, withoutPassword } from './nzbPassword.js';
 
 /**
  * The indexer took the link down: a 404 or other 4xx, or an error payload with code 300 (no such item). A Source
@@ -45,6 +46,7 @@ export async function grabNzb(
   indexerName?: string,
   stop?: AbortSignal,
 ): Promise<string> {
+  hideBracedPasswords({ nzbUrl, title });
   const budgetStart = Date.now();
   const remainingBudget = () => budgetMs ? Math.max(1000, budgetMs - (Date.now() - budgetStart)) : 30000;
   const indexerForLog = indexerName?.trim() || '(unknown)';
@@ -58,7 +60,7 @@ export async function grabNzb(
   } else {
     // Download NZB from indexer with timeout
     const downloadUserAgent = userAgent();
-    console.log(`${logPrefix}  \u{1F4E5} Downloading NZB from indexer: ${nzbUrl}`);
+    console.log(`${logPrefix}  \u{1F4E5} Downloading NZB from indexer: ${withoutPassword(nzbUrl)}`);
     const stopped = () => new Error(`NZB download stopped for ${indexerForLog}`);
     if (stop?.aborted) throw stopped();
     const controller = new AbortController();

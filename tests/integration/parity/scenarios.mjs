@@ -1,10 +1,11 @@
-// Parity scenarios: one shared set, run against every fake Backend.
-// Each scenario drives Codename: Kaiju's real stream route over HTTP and asserts only
-// on what the player receives and on the fake Backend's recorded requests.
+// Parity scenarios: one shared set, that every Backend put behind the Backend slot must pass.
+// Each scenario drives Codename: Kaiju's real stream route over HTTP and asserts only on what the player receives and on
+// what the fake Backend and its indexer were asked: `grabsFor` NZBs fetched, `preparesFor` prepares asked for (a
+// Backend's check can be one), `handedFor` hand-overs to play.
 import assert from 'node:assert/strict';
 import { assertBytes } from './bytes.mjs';
 import { linkContents } from './links.mjs';
-import { scrambledRarSet, rar5VideoFirstArticle } from './fake-nntp.mjs';
+import { scrambledRarSet } from './fake-nntp.mjs';
 
 const mediaFor = tag => Buffer.from(`Codename: Kaiju parity bytes for ${tag}: 0123456789abcdefghijklmnopqrstuvwxyz`);
 
@@ -14,7 +15,7 @@ function streamUrl(kaiju, nzbUrl, title) {
 }
 
 async function play(url, range) {
-  const res = await fetch(url, { headers: range ? { Range: range } : {}, signal: AbortSignal.timeout(20000) });
+  const res = await fetch(url, { headers: range ? { Range: range } : {}, signal: AbortSignal.timeout(10000) });
   return { status: res.status, headers: res.headers, body: Buffer.from(await res.arrayBuffer()) };
 }
 
@@ -22,6 +23,11 @@ function seriesUrl(kaiju, nzbUrl, title, season, episode, pack) {
   const t = linkContents({ nzbUrl, title, indexerName: 'Parity' }, { ty: 'series', season, episode, ...(pack ? { seasonpack: 1, epcount: 3 } : {}) });
   return `${kaiju}/stremio/synthetic-manifest/play/stream/series.mkv?t=${t}`;
 }
+
+const grabsFor = (backend, tag) => backend.grabs.filter(g => g.tag === tag).length;
+/** Played once: its NZB fetched once and the Source handed over once. */
+const assertPlayedOnce = (backend, tag) =>
+  assert.deepEqual([grabsFor(backend, tag), backend.handedFor(tag)], [1, 1], `${tag}: one NZB fetched, handed over once`);
 
 export const scenarios = [
   {
@@ -33,13 +39,14 @@ export const scenarios = [
       const r = await play(streamUrl(kaiju, nzb, title));
       assert.equal(r.status, 200, 'movie should play');
       assertBytes(r.body, media, 'delivered bytes should match the Backend media');
-      assert.equal(backend.submitsFor('movie'), 1, 'NZB should be submitted once');
-      // AltMount: Codename: Kaiju grabs the NZB itself and uploads it; it never hands over the link.
-      if (backend.submitKinds) assert.deepEqual(backend.submitKinds, ['file'], 'Codename: Kaiju should send a file, never nzb_url');
+      assertPlayedOnce(backend, 'movie');
+      // Codename: Kaiju grabs the NZB itself and hands that over; the Backend never gets the link.
+      assert.ok(backend.nzbsFor('movie').every(x => x.startsWith('<?xml')), 'the Backend gets the NZB itself');
+      assert.ok(!JSON.stringify(backend.calls).includes(nzb), 'and never its link');
     },
   },
   {
-    // Real AltMount offers only a folder for a release name ending in a video extension; the Source must still play.
+    // A release name that ends in a video extension is still a release: its Source must play.
     id: 'video-extension-name-plays',
     async run({ kaiju, backend }) {
       const media = mediaFor('mkvname');
@@ -48,20 +55,19 @@ export const scenarios = [
       const r = await play(streamUrl(kaiju, nzb, title));
       assert.equal(r.status, 200, 'a Source whose release name ends in .mkv should play');
       assertBytes(r.body, media, 'delivered bytes should match the Backend media');
-      assert.equal(backend.submitsFor('mkvname'), 1, 'NZB should be submitted once');
+      assertPlayedOnce(backend, 'mkvname');
     },
   },
   {
-    // AltMount offers a release's videos by name, so a big sample can come before the film. The film plays, and so does a film with "Sample" in its own title.
+    // A sample or another video can come before the film in a release. The film plays, and so does a film with "Sample" in its own title.
     id: 'film-plays-not-its-sample',
-    needs: 'addMovieBeside',
     async run({ kaiju, backend }) {
       for (const [tag, title, beside] of [
         ['besidefilm', 'Codename.Kaiju.Parity.Unabomber.2026.2160p.WEB-DL.H265', 'A.Sample.mkv'],
         ['namedfilm', 'Codename.Kaiju.Parity.The.Sample.2026.2160p.WEB-DL.H265', 'Making.Of.mkv'],
       ]) {
         const media = mediaFor(tag);
-        const nzb = backend.addMovieBeside(tag, title, media, `${title}.mkv`, beside, mediaFor(`${tag}-other`));
+        const nzb = backend.addMovieBeside(tag, title, media, beside, mediaFor(`${tag}-other`));
         const r = await play(streamUrl(kaiju, nzb, title));
         assert.equal(r.status, 200, `${title} should play`);
         assertBytes(r.body, media, `${title}: the film, not ${beside}`);
@@ -96,7 +102,7 @@ export const scenarios = [
     },
   },
   {
-    // A Source the Backend already prepared is not submitted a second time.
+    // A Source the Backend already prepared is not prepared a second time.
     id: 'already-prepared',
     async run({ kaiju, backend }) {
       const media = mediaFor('again');
@@ -105,10 +111,12 @@ export const scenarios = [
       const url = streamUrl(kaiju, nzb, title);
       const first = await play(url);
       assert.equal(first.status, 200, 'first play should work');
+      const asked = backend.preparesFor('again');
       const second = await play(url);
       assert.equal(second.status, 200, 'second play should work');
       assertBytes(second.body, media, 'second play should deliver the same bytes');
-      assert.equal(backend.submitsFor('again'), 1, 'an already-prepared Source must not be submitted again');
+      assert.equal(backend.preparesFor('again'), asked, 'an already-prepared Source must not be prepared again');
+      assertPlayedOnce(backend, 'again');
     },
   },
   {
@@ -120,7 +128,7 @@ export const scenarios = [
       const r = await play(seriesUrl(kaiju, nzb, title, 2, 5, false));
       assert.equal(r.status, 200, 'single-episode Source should play');
       assertBytes(r.body, media);
-      assert.equal(backend.submitsFor('episode'), 1);
+      assertPlayedOnce(backend, 'episode');
     },
   },
   {
@@ -133,39 +141,26 @@ export const scenarios = [
       const r = await play(seriesUrl(kaiju, nzb, title, 1, 3, true));
       assert.equal(r.status, 200, 'season pack should play');
       assertBytes(r.body, eps[2].media, 'the requested episode, not another one');
-      assert.equal(backend.submitsFor('pack'), 1);
-      // AltMount is told which episode to pick.
-      if (backend.submitFields) { const f = backend.submitFields.at(-1); assert.deepEqual({ season: f.season, episode: f.episode }, { season: '1', episode: '3' }); };
+      assertPlayedOnce(backend, 'pack');
+      // The Backend is told which episode to pick.
+      const { season, episode } = backend.prepares.at(-1).episode;
+      assert.deepEqual({ season, episode }, { season: 1, episode: 3 });
     },
   },
   {
-    // Scrambled RAR set: RAR5 parts named only by numbers,
-    // shuffled, starting at .10 like a real set. Codename: Kaiju
-    // Unscrambles it from the first articles on the fake news server, so every
-    // Backend gets <name>.partNN.rar in real volume order and it plays.
+    // Scrambled RAR set: RAR5 parts named only by numbers, shuffled, starting at .10 like a real set. The Backend puts
+    // the parts in order itself, so it gets the NZB as the indexer gave it.
     id: 'scrambled-rar-set-plays',
-    needs: 'addScrambled',
-    async run({ kaiju, backend, news }) {
-      assert.ok(news, 'harness must start the fake news server (useFakeNews)');
+    async run({ kaiju, backend }) {
       const media = mediaFor('scrambled');
       const title = 'Codename.Kaiju.Parity.Scrambled.2026.2160p.WEB-DL.H265';
-      const base = '9f3c1a7e5b2d4c6e8a0b';
-      const set = scrambledRarSet({ base, parts: 12, startAt: 10, tag: 'scrambled' });
-      for (const [id, bytes] of set.articles) news.articles.set(id, bytes);
-      const renamed = byVolume => set.parts.reduce((nzb, p, i) => nzb.replace(`&quot;${p.name}&quot;`, `&quot;${base}.part${String((byVolume ? p.volume : i) + 1).padStart(2, '0')}.rar&quot;`), set.nzb);
+      const set = scrambledRarSet({ base: '9f3c1a7e5b2d4c6e8a0b', parts: 12, startAt: 10, tag: 'scrambled' });
       const nzb = backend.addScrambled('scrambled', title, media, set);
-      if (backend.rarVolumeCheck) {
-        // The fake AltMount behaves like real v0.4.0: without Unscramble this Source fails.
-        assert.ok(backend.rarVolumeCheck(set.nzb), 'scrambled original must be rejected (Interstellar)');
-        assert.ok(backend.rarVolumeCheck(renamed(false)), 'renamed in name order must be rejected');
-        assert.equal(backend.rarVolumeCheck(renamed(true)), null, 'renamed in real order must be accepted');
-      }
       const r = await play(streamUrl(kaiju, nzb, title));
       assert.equal(r.status, 200, 'Scrambled RAR set should play');
       assertBytes(r.body, media, 'delivered bytes should match the Backend media');
-      assert.equal(backend.submitsFor('scrambled'), 1);
-      // The uploaded NZB is the original with only the part names changed, in real volume order.
-      assert.deepEqual(backend.uploadedNzbs('scrambled'), [renamed(true)], 'uploaded NZB should be Unscrambled, nothing else changed');
+      assertPlayedOnce(backend, 'scrambled');
+      assert.ok(backend.nzbsFor('scrambled').every(x => x === set.nzb), 'the NZB is handed over with nothing changed');
     },
   },
 ];
@@ -179,16 +174,15 @@ function assertFailureVideo(r, media) {
 
 const failureScenarios = [
   {
-    // The list-time check is gone, so a clicked Source is checked before it is
-    // played whatever the Regeneration setting (these harnesses run with it off). A dead
-    // Source never reaches the Backend; the player gets the failure video.
-    id: 'clicked-source-checked-with-regeneration-off',
-    async run({ kaiju, backend, news }) {
-      assert.ok(news, 'harness must start the fake news server (useFakeNews)');
+    // A clicked Source is checked before it is played. A dead Source is never handed over; the player gets the
+    // failure video.
+    id: 'clicked-dead-source-never-handed-over',
+    async run({ kaiju, backend }) {
       const title = 'Codename.Kaiju.Parity.DeadClick.2026.1080p.WEB-DL.H264';
       const nzb = backend.addMovie('deadclick', title, mediaFor('deadclick'), { dead: true });
       assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), mediaFor('deadclick'));
-      assert.equal(backend.submitsFor('deadclick'), 0, 'a Source the check found dead must not reach the Backend');
+      assert.ok(backend.preparesFor('deadclick') > 0, 'it was checked');
+      assert.equal(backend.handedFor('deadclick'), 0, 'a Source the check found dead must not be handed over');
     },
   },
   {
@@ -197,25 +191,27 @@ const failureScenarios = [
     id: 'rejected-source-failure-video-and-dead',
     async run({ kaiju, backend }) {
       const title = 'Codename.Kaiju.Parity.Rejected.2026.1080p.WEB-DL.H264';
-      const nzb = backend.addRejected('rejected', title);
+      const nzb = backend.addRefused('rejected', title);
       assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), mediaFor('rejected'));
-      assert.equal(backend.submitsFor('rejected'), 1);
+      const asked = backend.preparesFor('rejected');
+      assert.ok(asked > 0);
       assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), mediaFor('rejected'));
-      assert.equal(backend.submitsFor('rejected'), 1, 'dead Source should not be submitted again');
+      assert.equal(backend.preparesFor('rejected'), asked, 'a dead Source should not be asked for again');
     },
   },
   {
-    // Only for Backends with a preparation time limit (AltMount). NzbDAV has none.
-    id: 'never-ready-failure-video-and-dead',
-    needs: 'addNeverReady',
+    // The Backend gave up because the providers were too slow: that is not the Source's fault. The player gets the
+    // failure video, and the next press asks for it again.
+    id: 'never-ready-failure-video-not-dead',
     async run({ kaiju, backend }) {
       const title = 'Codename.Kaiju.Parity.NeverReady.2026.1080p.WEB-DL.H264';
       const nzb = backend.addNeverReady('neverready', title);
       assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), mediaFor('neverready'));
-      assert.equal(backend.submitsFor('neverready'), 1);
-      assert.ok(!backend.requests.some(q => /cancel/.test(q.path)), 'a timeout is not a cancel');
+      const asked = backend.preparesFor('neverready');
+      assert.ok(!backend.calls.some(c => c.method === 'DELETE'), 'too slow is not a cancel');
       assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), mediaFor('neverready'));
-      assert.equal(backend.submitsFor('neverready'), 1, 'timed-out Source should be marked dead');
+      assert.ok(backend.preparesFor('neverready') > asked, 'a Source that was too slow is asked for again');
+      assert.equal(backend.handedFor('neverready'), 0);
     },
   },
   {
@@ -237,40 +233,35 @@ const failureScenarios = [
       assertBytes(r.body, media, 'Source should play once the Backend is reachable');
     },
   },
-  {
-    // First byte fails with 400 or a dropped connection: failure
-    // video, but the Source is NOT dead; once the Backend can serve the file the
-    // same Source plays. Needs a Backend that can fail the first byte.
-    id: 'first-byte-400-or-dropped-not-dead',
-    needs: 'addFirstByteFault',
+  // First byte fails with the providers unavailable, or the Backend drops the connection: failure video, but the Source
+  // is NOT dead; once the Backend can serve the file the same Source plays.
+  ...[['first-byte-unavailable-not-dead', 'unavailable'], ['first-byte-dropped-not-dead', 'drop']].map(([id, fault]) => ({
+    id,
     async run({ kaiju, backend }) {
-      for (const mode of ['bad-request', 'drop']) {
-        const tag = `fb-${mode}`;
-        const media = mediaFor(tag);
-        const title = `Codename.Kaiju.Parity.FirstByte.${mode}.2026.1080p.WEB-DL.H264`;
-        const nzb = backend.addFirstByteFault(tag, title, media, mode);
-        assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), media);
-        backend.setFirstByteFault(tag, null);
-        const r = await play(streamUrl(kaiju, nzb, title));
-        assert.equal(r.status, 200, `the Source should still be alive after a first byte failure (${mode})`);
-        assertBytes(r.body, media, `Source should play once the file can be read (${mode})`);
-      }
+      const tag = `fb-${fault}`;
+      const media = mediaFor(tag);
+      const title = `Codename.Kaiju.Parity.FirstByte.${fault}.2026.1080p.WEB-DL.H264`;
+      const nzb = backend.addFirstByteFault(tag, title, media, fault);
+      assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), media);
+      backend.setFirstByteFault(tag, null);
+      const r = await play(streamUrl(kaiju, nzb, title));
+      assert.equal(r.status, 200, 'the Source should still be alive after a first byte failure');
+      assertBytes(r.body, media, 'Source should play once the file can be read');
     },
-  },
+  })),
   {
     // First byte answers 404: a bad Source, marked dead as before. The repeat
     // is answered without asking the Backend again, even once the file is readable.
     id: 'first-byte-404-dead',
-    needs: 'addFirstByteFault',
     async run({ kaiju, backend }) {
       const media = mediaFor('fb-404');
       const title = 'Codename.Kaiju.Parity.FirstByte.NotFound.2026.1080p.WEB-DL.H264';
-      const nzb = backend.addFirstByteFault('fb-404', title, media, 'not-found');
+      const nzb = backend.addFirstByteFault('fb-404', title, media, 'missing');
       assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), media);
-      assert.equal(backend.submitsFor('fb-404'), 1);
+      const asked = backend.preparesFor('fb-404');
       backend.setFirstByteFault('fb-404', null);
       assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), media);
-      assert.equal(backend.submitsFor('fb-404'), 1, 'a 404 at the first byte should mark the Source dead');
+      assert.equal(backend.preparesFor('fb-404'), asked, 'a 404 at the first byte should mark the Source dead');
     },
   },
   {
@@ -289,51 +280,18 @@ const failureScenarios = [
         } finally {
           backend.setIndexerDown(0);
         }
-        assert.equal(backend.submitsFor('ratelimited'), 0, `nothing should reach the Backend without an NZB (indexer ${status})`);
+        assert.equal(backend.preparesFor('ratelimited'), 0, `nothing should reach the Backend without an NZB (indexer ${status})`);
         await playsEnded(); // a click before that joins this play's Walk, which skips the indexer that refused
       }
       const r = await play(streamUrl(kaiju, nzb, title));
       assert.equal(r.status, 200, 'the Source should play once the indexer answers again');
       assertBytes(r.body, media);
-      assert.equal(backend.submitsFor('ratelimited'), 1);
+      assert.equal(backend.handedFor('ratelimited'), 1);
     },
   },
   {
-    // Unscramble can't finish: a first article is
-    // missing, so the original NZB goes up unchanged and the Backend decides.
-    // A Backend that rejects number-named sets (AltMount v0.4.0) answers with
-    // a failure: failure video, Source marked dead. One that reads the RAR
-    // headers (NzbDAV) plays it. Codename: Kaiju never marks it dead itself.
-    id: 'unscramble-cant-finish-original-uploaded',
-    needs: 'addScrambled',
-    async run({ kaiju, backend, news }) {
-      assert.ok(news, 'harness must start the fake news server (useFakeNews)');
-      const media = mediaFor('cantfinish');
-      const title = 'Codename.Kaiju.Parity.CantFinish.2026.2160p.WEB-DL.H265';
-      // Two parts claim volume 1 (duplicate-volume): Unscramble can't put the set in order, so the original goes up
-      // and the Backend decides. A missing first article no longer does (Unscramble refuses the set).
-      const set = scrambledRarSet({ base: '7d2e9c4b1a6f', parts: 8, startAt: 10, tag: 'cantfinish', firstArticle: v => rar5VideoFirstArticle(v === 2 ? 1 : v) });
-      for (const [id, bytes] of set.articles) news.articles.set(id, bytes);
-      const nzb = backend.addScrambled('cantfinish', title, media, set);
-      // A fake with AltMount's RAR volume rules must reject this set, like real v0.4.0.
-      const backendRejects = Boolean(backend.rarVolumeCheck);
-      if (backendRejects) assert.ok(backend.rarVolumeCheck(set.nzb), 'fake AltMount should reject the number-named set with a gap');
-      const r = await play(streamUrl(kaiju, nzb, title));
-      assert.deepEqual(backend.uploadedNzbs('cantfinish'), [set.nzb], 'the original NZB should be uploaded unchanged');
-      if (backendRejects) {
-        assertFailureVideo(r, media);
-        assertFailureVideo(await play(streamUrl(kaiju, nzb, title)), media);
-        assert.equal(backend.submitsFor('cantfinish'), 1, 'the rejected Source should be marked dead');
-      } else {
-        assert.equal(r.status, 200, 'a Backend that reads RAR headers plays the original');
-        assertBytes(r.body, media);
-      }
-    },
-  },
-  {
-    // Every Backend logs the same shared steps, once each per play, one
-    // parseable line per step. NzbDAV also logs the upload; AltMount's one
-    // request covers upload and import, so its import_wait says so.
+    // Every Backend logs the same shared steps, once each per play, one parseable line per step. The check comes first;
+    // the one request covers the NZB's upload and its prepare, so its import_wait says so.
     id: 'step-timing-lines',
     async run({ kaiju, backend }) {
       const media = mediaFor('steptiming');
@@ -348,17 +306,13 @@ const failureScenarios = [
       const recs = lines.filter(l => l.startsWith('[KAIJU-STEP] ')).map(l => JSON.parse(l.slice('[KAIJU-STEP] '.length)));
       const mine = recs.filter(x => x.title === title || x.step === 'first_byte');
       const stepsOf = name => mine.filter(x => x.step === name);
-      for (const name of ['nzb_fetch', 'unscramble', 'import_wait', 'first_byte']) assert.equal(stepsOf(name).length, 1, `${name} should be logged once`);
-      assert.equal(stepsOf('unscramble')[0].result, 'not-scrambled');
+      for (const name of ['play_check', 'nzb_fetch', 'import_wait', 'first_byte']) assert.equal(stepsOf(name).length, 1, `${name} should be logged once`);
+      assert.equal(stepsOf('play_check')[0].ok, true);
       assert.equal(stepsOf('nzb_fetch')[0].source, 'Parity');
-      if (backend.submitKinds) {
-        assert.equal(stepsOf('upload').length, 0, 'AltMount has no separate upload step');
-        assert.equal(stepsOf('import_wait')[0].includes_upload, true);
-      } else {
-        assert.equal(stepsOf('upload').length, 1, 'upload should be logged once');
-        assert.equal(stepsOf('upload')[0].job, stepsOf('import_wait')[0].job, 'upload and import_wait name the same job');
-      }
-      assert.equal(stepsOf('first_byte')[0].job, stepsOf('import_wait')[0].job ?? stepsOf('upload')[0].job);
+      assert.equal(stepsOf('upload').length, 0, 'no separate upload step');
+      assert.equal(stepsOf('import_wait')[0].includes_upload, true);
+      assert.ok(stepsOf('import_wait')[0].job, 'the job has a name');
+      assert.equal(stepsOf('first_byte')[0].job, stepsOf('import_wait')[0].job, 'the first byte is of the same job');
       for (const x of mine) assert.equal(typeof x.ms, 'number');
       assert.doesNotMatch(lines.filter(l => l.startsWith('[KAIJU-STEP] ')).join('\n'), /apikey|api_key|https?:\/\//i, 'step lines carry no key or URL');
     },
@@ -367,16 +321,15 @@ const failureScenarios = [
 scenarios.push(...failureScenarios);
 
 /** Run every scenario against one fake Backend. Returns per-scenario results. */
-export async function runParity({ kaiju, backend, news, playsEnded }) {
+export async function runParity({ kaiju, backend, playsEnded }) {
   const results = [];
   for (const s of scenarios) {
-    if (s.needs && typeof backend[s.needs] !== 'function') { results.push({ id: s.id, status: 'pass', skipped: `Backend has no ${s.needs}` }); continue; }
-    const before = backend.requests.length;
+    const before = backend.calls.length;
     try {
-      await s.run({ kaiju, backend, news, playsEnded });
+      await s.run({ kaiju, backend, playsEnded });
       results.push({ id: s.id, status: 'pass' });
     } catch (e) {
-      results.push({ id: s.id, status: 'fail', error: String(e), requests: backend.requests.slice(before).slice(-15) });
+      results.push({ id: s.id, status: 'fail', error: String(e), calls: backend.calls.slice(before).slice(-15) });
     }
   }
   return results;

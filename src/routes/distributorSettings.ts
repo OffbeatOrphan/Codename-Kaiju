@@ -52,7 +52,7 @@ export function createDistributorSettingsRoutes(deps: DistributorSettingsDeps): 
   router.put('/', async (req, res) => {
     let parsed: ReturnType<typeof parseDistributorSettings>;
     try {
-      parsed = parseDistributorSettings(req.body);
+      parsed = parseDistributorSettings(req.body, deps.getOverrides());
     } catch (error) {
       return res.status(400).json({ error: (error as Error).message });
     }

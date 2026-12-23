@@ -11,6 +11,7 @@ import http.server
 import io
 import json
 import os
+import shutil
 import threading
 import time
 import unittest
@@ -19,7 +20,7 @@ from unittest import mock
 import codename_kaiju
 import test_hand_over
 from test_hand_over import A, HELPERS, OTHER_UNIT, UNIT, helper
-from test_install import REPO, publishversion, snapshot, stored, tree
+from test_install import snapshot, stored, tree, version_compose
 from test_rescue import full_disk
 from test_signature import rescue_program
 
@@ -28,19 +29,27 @@ COMPOSE, VERSION_FILE, SIGNATURE = 'docker-compose.yml', 'codename-kaiju-version
 GOOD = {'altmount': 'reached', 'provider': 'logged in'}
 
 
+# The made-up Versions that run AltMount in a container of its own, as every one up to 0.8.0: A (0.1.1) stands for 0.8.0, and
+# B (0.1.2), which is one container, for 0.9.0. So every update here, and every way back from one, is that step.
+WITH_ALTMOUNT = ('0.1.0', '0.1.1')
+
+
 def images(number):
-    """(Codename: Kaiju's image, AltMount's) of a made-up Version."""
+    """A made-up Version's images: (Codename: Kaiju's,), and AltMount's after it when it has one."""
     def made_up(name):
         return hashlib.sha256(f'{name} {number}'.encode()).hexdigest()
-    return f"ghcr.io/offbeatorphan/codename-kaiju@sha256:{made_up('codename-kaiju')}", f"ghcr.io/kipsilabs/altmount:v1@sha256:{made_up('altmount')}"
+    return (f"ghcr.io/offbeatorphan/codename-kaiju@sha256:{made_up('codename-kaiju')}",
+            *([f"ghcr.io/kipsilabs/altmount:v1@sha256:{made_up('altmount')}"] if number in WITH_ALTMOUNT else []))
 
 
 def compose_file(number):
-    """A Version's compose file as the publishing script makes it, with an AltMount of its own."""
-    with open(os.path.join(REPO, 'docker-compose.yml')) as f:
-        text, pin = publishversion.version_compose(f.read(), number, images(number)[0])
-    pinned = next(line for line in text.splitlines() if pin.split('@')[1] in line)
-    return text.replace(pinned, f'    image: {images(number)[1]}')
+    """A Version's compose file as the publishing script makes it, with an AltMount of its own when it has one."""
+    return version_compose(number, *images(number))
+
+
+def version_file(number):
+    """What a Version's Version file says, as far as the helper reads it when that Version is in now/ or before/."""
+    return json.dumps({'version': number, **dict(zip(('codename_kaiju', 'altmount'), images(number)))})
 
 
 def fingerprint(data):
@@ -62,8 +71,8 @@ class UpdateLaptop(test_hand_over.ServiceLaptop):
         self.answers_with = None  # the number B answers with, when not its own
         self.silent = ()  # the Versions that never answer
         self.up_fails_for = {}  # {a Version: compose's words when it does not start}
-        self.b_changes = False  # B changes the settings as it starts, and its AltMount moves the database forward
-        self.ruined = False  # another Version's AltMount was started on that database
+        self.b_changes = False  # B changes the settings as it starts, and what is in the AltMount folder A left
+        self.ruined = False  # A's AltMount was started on that changed database
         self.synced = 0
 
     def run(self, argv, cwd=None, limit=None):
@@ -120,14 +129,15 @@ class UpdateLaptop(test_hand_over.ServiceLaptop):
 
     def compose_up(self, folder, argv=()):
         number, database = self.version_in(folder), os.path.join(folder, 'altmount/altmount.db')
-        with open(database) as f:
+        with contextlib.suppress(FileNotFoundError), open(database) as f:
             self.ruined |= number != '0.1.2' and 'forward' in f.read()
         super().compose_up(folder, argv)
         self.step(f'start {number}')
         if number == '0.1.2' and self.b_changes:
             for name in ('altmount/altmount.db', 'config/config.json', 'config/new-in-b'):
-                with open(os.path.join(folder, name), 'w') as f:
-                    f.write('moved forward')
+                if os.path.isdir(os.path.join(folder, os.path.dirname(name))):
+                    with open(os.path.join(folder, name), 'w') as f:
+                        f.write('moved forward')
         for after, says in self.says if number == '0.1.2' else self.a_says:
             self.at[self.clock + after] = lambda says=says: self.start_up_check(says)
 
@@ -157,8 +167,14 @@ class Update(test_hand_over.HandOver):
 
     COPY = 'copies/2027-01-15-090105-0.1.1/'  # the one the update makes
     COPY_BEFORE = '2026-12-01-120000-0.1.0'  # the one the update from 0.1.0 made
+    ONE_CONTAINER = False  # A has no AltMount beside it either, as from 0.9.0 to a later Version
+    ALTMOUNT_FOLDER = True  # an altmount/ is there: A's, or, with ONE_CONTAINER, the one 0.8.0 left
 
     def setUp(self):
+        if self.ONE_CONTAINER:
+            patch = mock.patch('test_update.WITH_ALTMOUNT', ())
+            patch.start()
+            self.addCleanup(patch.stop)
         with mock.patch('test_hand_over.ServiceLaptop', UpdateLaptop):
             super().setUp()
         self.unit = self.laptop.loaded = codename_kaiju.helper_unit(self.folder, 1400)
@@ -166,13 +182,13 @@ class Update(test_hand_over.HandOver):
         self.put(UNIT, self.unit.decode())
         for place, number in (('before', '0.1.0'), ('now', '0.1.1')):
             for name, text in ((COMPOSE, compose_file(number)), ('codename_kaiju.py', A.decode()), ('rescue.py', self.rescue),
-                               (VERSION_FILE, json.dumps({'version': number})), (SIGNATURE, f'of {number}')):
+                               (VERSION_FILE, version_file(number)), (SIGNATURE, f'of {number}')):
                 self.put(f'{HELPERS}/{place}/{name}', text)
         self.put(f'{HELPERS}/before/codename-kaiju-helper.service', 'of 0.1.0')
         self.put(f'{HELPERS}/before/copy', self.COPY_BEFORE)
-        for name, text in ((COMPOSE, compose_file('0.1.1')), (VERSION_FILE, '{"version": "0.1.1"}'),
+        for name, text in ((COMPOSE, compose_file('0.1.1')), (VERSION_FILE, version_file('0.1.1')),
                            ('.env', 'CODENAME_KAIJU_PORT=1400\nCODENAME_KAIJU_UID=1234\nCODENAME_KAIJU_GID=1235\nMINE=1\n'),
-                           ('config/config.json', '{"made": "up"}'), ('altmount/altmount.db', 'made up')):
+                           ('config/config.json', '{"made": "up"}'), *([('altmount/altmount.db', 'made up')] if self.ALTMOUNT_FOLDER else [])):
             self.mine(name, text)
         self.laptop.compose_up(self.folder)
         self.laptop.at.clear()
@@ -194,7 +210,7 @@ class Update(test_hand_over.HandOver):
         rescue = rescue or self.rescue + '# of 0.1.2\n'
         files = {COMPOSE: compose_file('0.1.2').encode(), 'rescue.py': rescue.encode()}
         release = self.version(program=program, compose=fingerprint(files[COMPOSE]), rescue=fingerprint(files['rescue.py']),
-                               codename_kaiju=images('0.1.2')[0], altmount=images('0.1.2')[1])
+                               codename_kaiju=images('0.1.2')[0])
         for name, data in files.items():
             url = f'https://files.example/0.1.2/{name}'
             release['assets'].append({'name': name, 'browser_download_url': url})
@@ -228,6 +244,7 @@ class Update(test_hand_over.HandOver):
     def went_back(self, folder, helpers, *words):
         self.assertEqual((self.told()['state'], self.told()['from'], self.told()['to']), ('went back', '0.1.1', '0.1.2'), self.said)
         self.assertEqual((self.laptop.runs(), self.laptop.ruined), ('0.1.1', False))
+        self.assertEqual(self.containers(), sorted(stored(i) for i in images('0.1.1')))
         started = ('config/startup-check.json',)  # A's own, of this start
         self.assertEqual({k: v for k, v in self.folder_now().items() if not k.startswith('copies') and k not in started}, folder)
         self.assertEqual((self.ran()[-1], self.mark(), self.laptop.read(UNIT)), ('A', None, self.unit))
@@ -246,6 +263,10 @@ class Update(test_hand_over.HandOver):
     def names(self):
         return [name for name, _ in self.laptop.steps]
 
+    def containers(self):
+        """The images of Codename: Kaiju's containers, those that run and those that do not."""
+        return sorted(stored(c['image']) for c in self.laptop.containers if c['project'] == 'codename-kaiju')
+
 
 class AGoodUpdate(Update):
     def test_b_runs_with_the_settings_the_port_and_the_folders_values_kept(self):
@@ -260,10 +281,20 @@ class AGoodUpdate(Update):
             self.assertEqual(after[name], before[name])
         self.assertEqual(after[COMPOSE], compose_file('0.1.2'))
         self.assertEqual(json.loads(after[VERSION_FILE])['version'], '0.1.2')
-        self.assertEqual(self.names(), ['pull', 'pull', 'stop', 'start 0.1.2'])
+        self.assertEqual(self.names(), ['pull', 'stop', 'start 0.1.2'])
         self.assertEqual(next(c for c in self.laptop.containers if c['project'] == 'photos')['state'], 'running')
         up = next(a for a in self.laptop.ran if 'up' in a)
         self.assertEqual(up[up.index('-p') + 1], 'codename-kaiju')  # whatever the folder's values say
+
+    def test_altmounts_container_goes_and_its_folder_stays_there_and_in_the_copy(self):
+        self.assertEqual(len(self.containers()), 2)
+        self.click()
+        self.assertEqual((self.told()['state'], self.containers()), ('updated', [stored(images('0.1.2')[0])]), self.said)
+        steps = dict(self.laptop.steps)
+        self.assertEqual(steps['start 0.1.2'][self.COPY + 'altmount/altmount.db'], 'made up')  # copied before AltMount goes
+        self.assertEqual(self.folder_now()['altmount/altmount.db'], 'made up')
+        with open(os.path.join(self.folder, 'config/helper.json')) as f:
+            self.assertEqual(json.load(f)['before'], '0.1.1')  # A can be gone back to
 
     def test_a_stray_override_file_in_the_folder_is_not_started(self):
         self.mine('docker-compose.override.yml', 'services:\n  codename-kaiju:\n    image: stranger:latest\n')
@@ -333,7 +364,7 @@ class AGoodUpdate(Update):
         self.assertEqual(lines[0], 'of the update before')
         self.assertEqual(lines[1], '2027-01-15 09:01:05 UTC  Updating Codename: Kaiju 0.1.1 to 0.1.2')
         for line, words in zip(lines[2:], ("Downloading the new Version's files", 'Downloading ghcr.io/offbeatorphan/codename-kaiju@',
-                                           'Downloading ghcr.io/kipsilabs/altmount', 'Stopping Codename: Kaiju',
+                                           'Stopping Codename: Kaiju',
                                            'Copying the settings to copies/2027-01-15-090105-0.1.1', 'Starting Codename: Kaiju 0.1.2',
                                            'Checking Codename: Kaiju 0.1.2', 'Codename: Kaiju 0.1.2 works', 'Updated to Codename: Kaiju 0.1.2'), strict=True):
             self.assertRegex(line, r'^2027-01-15 09:01:\d\d UTC  ')
@@ -371,7 +402,7 @@ class AGoodUpdate(Update):
         self.assertEqual((self.ran(C=slow), self.told()['state']), (['A', 'C'], 'updated'), self.said)
 
     def test_the_helper_stays_alive_through_a_long_copy_that_goes_on_both_ways(self):
-        """A large AltMount on a slow disk: 20 minutes for the copy, and 20 for putting it back."""
+        """A large AltMount folder on a slow disk: 20 minutes for the copy, and 20 for putting it back."""
         for name in range(20):
             self.mine(f'altmount/large/{name}', 'x')
         self.b(helper(('ROUND = 60 ', 'ROUND = 0.01 '), then=self.SLOW_COPY.format(minutes=1)))
@@ -379,7 +410,7 @@ class AGoodUpdate(Update):
         self.click(80)
         self.assertEqual((self.told()['state'], self.told()['failed']),
                          ('went back', 'Codename: Kaiju 0.1.2 did not answer. Codename: Kaiju 0.1.1 works again.'), self.said)
-        self.assertEqual((len(self.ran()), self.names()), (3, ['pull', 'pull', 'stop', 'start 0.1.2', 'stop', 'start 0.1.1']))
+        self.assertEqual((len(self.ran()), self.names()), (3, ['pull', 'stop', 'start 0.1.2', 'stop', 'start 0.1.1']))
 
     def test_a_copy_that_is_stuck_is_still_seen_as_dead(self):
         self.mine('altmount/large/0', 'x')
@@ -404,7 +435,7 @@ def main(argv, laptop, _real=main):
         held, pull = [], self.laptop.pull
         self.laptop.pull = lambda *a: (held.append([what for _, what in self.laptop.locks]), pull(*a))[1]
         self.click()
-        self.assertEqual((held, [what for _, what in self.laptop.locks]), ([['hold'], ['hold']], ['hold', 'let go']))
+        self.assertEqual((held, [what for _, what in self.laptop.locks]), ([['hold']], ['hold', 'let go']))
 
     def test_a_second_click_during_the_update_starts_nothing(self):
         pull = self.laptop.pull
@@ -420,7 +451,7 @@ def main(argv, laptop, _real=main):
         self.in_a_minute(self.ask)
         self.in_a_minute(self.ask, 300)  # by hand: Codename: Kaiju offers no Version that runs
         self.go(8)
-        self.assertEqual((self.names(), self.ran()), (['pull', 'pull', 'stop', 'start 0.1.2'], ['?']), self.said)
+        self.assertEqual((self.names(), self.ran()), (['pull', 'stop', 'start 0.1.2'], ['?']), self.said)
         with open(os.path.join(self.folder, 'config/newest-version.json')) as f:
             self.assertIsNone(json.load(f)['version'])
 
@@ -494,11 +525,15 @@ class TheCheck(Update):
     def test_no_provider_set_up_passes(self):
         self.passes((10, {'altmount': 'reached', 'provider': 'not set up'}))
 
+    def test_a_check_that_says_nothing_of_altmount_fails_it(self):
+        """0.9.0 still writes `altmount: "reached"` for the Yamata Reactor; omitting `altmount` must fail closed and roll back."""
+        self.fails("0.1.2 can't stream:", (5, {'provider': 'logged in'}))
+
     def test_what_failed_at_first_can_still_turn_good(self):
         self.passes((5, {'altmount': 'not reached', 'provider': 'failed'}), (90, {'altmount': 'reached', 'provider': 'failed'}), (170, GOOD))
 
     def test_what_stays_wrong_fails_it(self):
-        self.fails('did not reach AltMount: refused', (5, {**GOOD, 'altmount': 'not reached', 'altmountDetail': 'refused\n'}))
+        self.fails("0.1.2 can't stream: refused", (5, {**GOOD, 'altmount': 'not reached', 'altmountDetail': 'refused\n'}))
         self.fails('could not log in to the Usenet provider: 481', (5, {**GOOD, 'provider': 'failed', 'providerDetail': '481'}))
         self.fails('did not say whether it works', (5, 'not JSON'))
         self.fails('did not say whether it works', (5, {**GOOD, 'version': '0.1.1'}))
@@ -652,7 +687,7 @@ class GoingBack(Update):
         self.fails_and_goes_back('could not be copied: [Errno 28] No space left')
         self.assertEqual(os.listdir(os.path.join(self.folder, 'copies')), [])
         self.assertEqual((self.names(), os.stat(os.path.join(self.folder, 'altmount/altmount.db')).st_ino),
-                         (['pull', 'pull', 'stop', 'start 0.1.1'], inode))
+                         (['pull', 'stop', 'start 0.1.1'], inode))
 
     def test_how_as_own_check_went_is_said(self):
         self.fails_and_goes_back('Codename: Kaiju 0.1.2 did not answer. Codename: Kaiju 0.1.1 works again.', silent=('0.1.2',))
@@ -667,6 +702,47 @@ class GoingBack(Update):
         self.laptop.silent, self.laptop.a_says = ('0.1.2',), []
         self.click(12)
         self.assertIn('Codename: Kaiju 0.1.1 did not say whether it works', self.told()['failed'])
+
+
+    def test_altmounts_folder_comes_back_from_the_copy_though_it_was_gone_when_b_failed(self):
+        self.in_a_minute(lambda: shutil.rmtree(os.path.join(self.folder, 'altmount')), 120)  # during B's check
+        self.fails_and_goes_back('did not answer', silent=('0.1.2',))
+        self.assertEqual(self.folder_now()['altmount/altmount.db'], 'made up')
+
+
+class OneContainer(Update):
+    """A is one container too, as from 0.9.0 to a later Version: nothing needs an altmount/ or makes one."""
+
+    ONE_CONTAINER, ALTMOUNT_FOLDER = True, False
+
+    def altmount_is_as_it_was(self):
+        """In every step: no folder of that name, there or in the copy, or the one 0.8.0 left."""
+        found = {n for folder in (*(f for _, f in self.laptop.steps), self.folder_now()) for n in folder if 'altmount' in n}
+        self.assertEqual(bool(found), self.ALTMOUNT_FOLDER, found)
+        self.assertEqual(self.folder_now().get('altmount/altmount.db'), 'made up' if self.ALTMOUNT_FOLDER else None)
+
+    def test_it_is_updated_with_a_copy_to_go_back_to(self):
+        self.click()
+        self.assertEqual((self.told()['state'], self.containers()), ('updated', [stored(images('0.1.2')[0])]), self.said)
+        self.assertEqual(self.COPY + 'altmount/' in self.folder_now(), self.ALTMOUNT_FOLDER)
+        self.assertEqual(self.folder_now()[self.COPY + 'config/config.json'], '{"made": "up"}')
+        with open(os.path.join(self.folder, 'config/helper.json')) as f:
+            self.assertEqual(json.load(f)['before'], '0.1.1')
+        self.altmount_is_as_it_was()
+
+    def test_a_b_that_fails_is_gone_back_from(self):
+        self.fails_and_goes_back('did not answer', silent=('0.1.2',))
+        self.assertTrue(os.path.isdir(os.path.join(self.folder, self.COPY)))  # the copy was copied, not used up
+        self.altmount_is_as_it_was()
+
+    def test_a_b_that_fails_is_gone_back_from_without_room_for_a_second_copy(self):
+        self.b(helper(then=GoingBackWithTrouble.NO_ROOM))
+        self.fails_and_goes_back('did not answer', silent=('0.1.2',))
+        self.assertEqual(os.listdir(os.path.join(self.folder, 'copies')), [])
+
+
+class OneContainerWithAltMountsFolderLeft(OneContainer):
+    ALTMOUNT_FOLDER = True
 
 
 class GoingBackWithTrouble(Update):
@@ -805,7 +881,7 @@ Update.go_back = other"""))
         self.laptop.fill = full.__enter__
         self.b(helper(then="def make_copy(laptop, *_):\n    laptop.fill()\n    raise OSError(28, 'No space left on device')"))
         self.click()
-        self.assertEqual((self.names(), self.laptop.runs()), (['pull', 'pull', 'stop', 'start 0.1.1'], '0.1.1'), self.said)
+        self.assertEqual((self.names(), self.laptop.runs()), (['pull', 'stop', 'start 0.1.1'], '0.1.1'), self.said)
         self.assertEqual((self.ran(), self.mark(), self.told()['state']), (['A', '?', 'A'], None, 'went back'))
         self.assertIn('No space left', self.told()['failed'])
 
@@ -818,7 +894,7 @@ Update.go_back = other"""))
         self.click(14)
         self.assertEqual((self.laptop.runs(), self.ran()[-1], self.told()['state']), ('0.1.1', 'A', 'went back'), self.said)
         folder = self.folder_now()
-        self.assertEqual((folder[COMPOSE], folder[VERSION_FILE]), (compose_file('0.1.1'), '{"version": "0.1.1"}'))
+        self.assertEqual((folder[COMPOSE], folder[VERSION_FILE]), (compose_file('0.1.1'), version_file('0.1.1')))
         self.assertEqual([n for n in folder if n.endswith('.yml.old') or n.endswith('.json.old')], [])
 
     def test_on_a_disk_without_room_for_roots_files_a_runs_again(self):

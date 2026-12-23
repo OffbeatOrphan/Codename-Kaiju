@@ -1,8 +1,8 @@
 name: Package flaws
-# Known flaws in the packages the app ships with and is built with, and in the Go program and its standard library.
-# On every pull request, and once a day, as a flaw can be found in a package that did not change.
-# Fails on a new high or critical one (scripts/package-flaws.mjs; reasons in scripts/unreachable-flaws.json). Go's list
-# gives no severity: any flaw in code the Go program can call fails. Once a day (never on a pull request) it also scans the
+# Known flaws in the packages the app ships with and is built with, and in the Rust program's packages. On every pull
+# request, and once a day, as a flaw can be found in a package that did not change.
+# Fails on a new high or critical one (scripts/package-flaws.mjs; reasons in scripts/unreachable-flaws.json), and on any
+# flaw RustSec lists in a package distributor/Cargo.lock names. Once a day (never on a pull request) it also scans the
 # published image people install, the one the newest published Release's Version file names, with Grype: a high or
 # critical flaw an update can cure fails, which a new Version with the newer base image or package cures.
 on:
@@ -34,17 +34,19 @@ jobs:
           node-version: 24
       - name: The app's and the settings app's packages
         run: node scripts/package-flaws.mjs
-      # The newest Go of go.mod's version, as the image's build takes
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        if: always()
-        with:
-          go-version-file: distributor/go.mod
-          check-latest: true
-          cache: false
-      - name: The Go program
+      - name: The Rust that distributor/rust-toolchain.toml names
         if: always()
         working-directory: distributor
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: always()
+        with:
+          workspaces: distributor
+          cache-targets: false  # nothing is built here: it keeps cargo-audit itself
+      - name: The Rust program
+        if: always()
+        working-directory: distributor
+        run: cargo install --locked --version 0.23.0 cargo-audit && cargo audit
       - name: The published image (once a day, never on a pull request)
         if: always() && github.event_name != 'pull_request'
         env:
@@ -55,4 +57,5 @@ jobs:
           echo "$image"
           # the whole value, not a line of it: only Codename: Kaiju's image, by its fingerprint
           [[ "$image" =~ ^ghcr\.io/offbeatorphan/codename-kaiju@sha256:[0-9a-f]{64}$ ]]
+          # the runner's own Go, which fetches the newer Go Grype asks for by itself
           go run github.com/anchore/grype/cmd/grype@v0.124.0 "registry:$image" --fail-on high --only-fixed

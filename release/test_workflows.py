@@ -1,5 +1,5 @@
 """Tests that hold the workflows to their safety rules: every job a pull request starts runs only in the owner's repo,
-never in a fork's; every action from elsewhere runs by a full commit, every Go tool by an exact version, and no npm
+never in a fork's; every action from elsewhere runs by a full commit, every Go and Cargo tool by an exact version, and no npm
 install runs a package's own scripts. Package flaws also scans the published image once a day, and Package
 staleness runs once a month. The publishing workflow's own: test_publishversion.py.
 
@@ -78,7 +78,27 @@ class WorkflowTest(unittest.TestCase):
                 seen += 1
                 with self.subTest(f'{name}: {tool}'):
                     self.assertRegex(tool, r'^[\w./-]+@v\d+\.\d+\.\d+$')
-        self.assertGreater(seen, 1)
+        self.assertGreater(seen, 0)
+
+    def test_every_cargo_tool_is_installed_by_an_exact_version_with_its_own_lock_file(self):
+        seen = 0
+        for name in sorted(os.listdir(WORKFLOWS)):
+            for command in re.findall(r'\bcargo install [^\n&;|]*', read(name)):
+                seen += 1
+                with self.subTest(f'{name}: {command}'):
+                    self.assertRegex(command.strip(), r'^cargo install --locked --version \d+\.\d+\.\d+ [\w-]+$')
+        self.assertGreater(seen, 0)
+
+    def test_package_flaws_checks_the_rust_program(self):
+        steps = re.split(r'(?m)^(?=      - )', jobs(read('package-flaws.yml'))[0])
+        audits = [s for s in steps if '&& cargo audit\n' in s]
+        self.assertEqual(len(audits), 1, steps)
+        self.assertIn('\n        if: always()\n        working-directory: distributor\n', audits[0])
+
+    def test_no_workflow_reads_the_go_module_that_is_gone(self):
+        for name in sorted(os.listdir(WORKFLOWS)):
+            with self.subTest(name):
+                self.assertNotRegex(read(name), r'go\.mod|govulncheck|distributor/rust/')
 
     def test_no_npm_install_runs_a_packages_own_scripts(self):
         """`npm ci`, also as `npm ci --prefix ui` or `npm --prefix ui ci`, always with --ignore-scripts."""
@@ -104,8 +124,8 @@ class WorkflowTest(unittest.TestCase):
         read_only = {'': {'contents': 'read'}}
         expected = {
             'a4-isolated.yml': read_only,
-            'altmount-watch.yml': {'': {'contents': 'read', 'issues': 'write'}},
             'ci.yml': read_only,
+            'clean-copy-proof.yml': read_only,
             'distributor.yml': read_only,
             'integration-isolated.yml': read_only,
             'measure-brain-reads.yml': read_only,
@@ -114,7 +134,7 @@ class WorkflowTest(unittest.TestCase):
             'publish-version.yml': {'': {}, 'draft': {'contents': 'write', 'packages': 'write'},
                                     'publish': {'contents': 'read', 'packages': 'write'}},
         }
-        optional = {'altmount-watch.yml', 'measure-brain-reads.yml'}
+        optional = {'clean-copy-proof.yml', 'measure-brain-reads.yml'}
         present = {name: permissions(read(name)) for name in sorted(os.listdir(WORKFLOWS))}
         self.assertEqual(present, {name: perms for name, perms in expected.items()
                                    if name not in optional or name in present})

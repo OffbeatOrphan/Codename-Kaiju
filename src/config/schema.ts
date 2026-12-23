@@ -26,10 +26,8 @@ export const NEWEST_VERSION_FILE = path.join(path.dirname(CONFIG_FILE), 'newest-
 /** The "playing" file, beside config.json: there while a video is being sent (src/play/playingFile.ts). */
 export const PLAYING_FILE = path.join(path.dirname(CONFIG_FILE), 'playing');
 
-/** The Distributor's numbers, those that were set (the others default to distributor/internal/settings). Tuned on the Playback page under Distributor Tuning. */
+/** The Yamata Reactor's numbers, those that were set (the others have the defaults of distributorSettings.ts). Tuned on the Playback page. */
 export interface DistributorSettings {
-  kaiju_share_pct?: number;
-  altmount_share_pct?: number;
   piece_inflight?: number;
   stat_inflight?: number;
   send_threshold?: number;
@@ -38,7 +36,6 @@ export interface DistributorSettings {
   gate_wait_sec?: number;
   retry_late_sec?: number;
   silent_provider_sec?: number;
-  quiet_zone_ms?: number;
   check_ahead?: boolean;
   big_hole_pieces?: number;
 }
@@ -56,19 +53,12 @@ export interface ConfigData {
   altmountApiKey?: string;
   altmountCategory?: string;
   /**
-   * The built-in AltMount's login Codename: Kaiju made on first start, the id of the provider it wrote
-   * there and a digest of what it wrote (AltMount never returns a provider's password). `settingsSig`: a digest of AltMount's
-   * own settings as last written and read back (the Distributor in use). Never sent to the UI.
+   * The login an older Version made for its built-in AltMount, and what it wrote there. Nothing uses it; an upgraded
+   * config can still hold it, so it is never sent to the UI and never said in a message (savedSecrets.ts).
    */
   altmountBuiltIn?: { username: string; password: string; providerId?: string; providerSig?: string; settingsSig?: string };
-  /**
-   * The Distributor's login for AltMount, never sent to the UI (kept here because AltMount keeps its own copy), and its
-   * numbers.
-   */
-  distributor?: {
-    altmountLogin?: { username: string; password: string };
-    settings?: DistributorSettings;
-  };
+  /** The Yamata Reactor's numbers. */
+  distributor?: { settings?: DistributorSettings };
   /**
    * First-time setup: false from the moment a fresh install's login is made until setup ends. An install
    * without it counts as set up.

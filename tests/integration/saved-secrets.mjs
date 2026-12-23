@@ -46,9 +46,9 @@ async function indexer(key) {
 /** Every saved secret of this world, each a word found nowhere else. */
 const SECRET = {
   answering: 'marked-answering-indexer-key', refused: 'marked-refused-indexer-key', inAddress: 'marked-indexer-address-password',
-  inQuery: 'marked-indexer-address-key', proxy: 'marked-proxy-password', builtIn: 'marked-built-in-altmount-password',
-  distributor: 'marked-distributor-password', tmdb: TMDB_KEY, tvdb: TVDB_SUBSCRIBER.key, tvdbPin: TVDB_SUBSCRIBER.pin,
-  usenet: USENET_LOGIN.password, added: 'marked-added-indexer-key', altmount: 'synthetic-altmount-key',
+  inQuery: 'marked-indexer-address-key', proxy: 'marked-proxy-password', builtIn: 'marked-old-altmount-password',
+  distributor: 'marked-old-distributor-password', tmdb: TMDB_KEY, tvdb: TVDB_SUBSCRIBER.key, tvdbPin: TVDB_SUBSCRIBER.pin,
+  usenet: USENET_LOGIN.password, added: 'marked-added-indexer-key', altmount: 'marked-old-altmount-key',
 };
 /** This computer's address at home, where the server reaches itself. */
 const HOME = 'http://192.168.1.20:1337';
@@ -71,11 +71,13 @@ try {
     config: {
       indexers, proxyMode: 'http', proxyUrl: PROXY,
       searchConfig: { tmdbApiKey: TMDB_KEY, tvdbApiKey: TVDB_SUBSCRIBER.key, tvdbPin: TVDB_SUBSCRIBER.pin },
+      // What an older Version saved for AltMount.
+      altmountUrl: 'http://10.0.0.3:8080', altmountApiKey: SECRET.altmount,
       altmountBuiltIn: { username: 'codename-kaiju', password: SECRET.builtIn },
       distributor: { altmountLogin: { username: 'altmount', password: SECRET.distributor } },
     },
   });
-  const { base, usenet } = world;
+  const { base, usenet, backend } = world;
   const user = await world.setupUser();
   let token = user.token;
   /** One request; its answer holds no saved secret, in any way one is written. */
@@ -150,7 +152,7 @@ try {
       assert.ok(routes.some((r) => nameOf(r) === known), `${known} is in the server's list: ${routes.map(nameOf).join(', ')}`);
     }
     assert.deepEqual(routes.filter((r) => r.method !== 'GET' && !CHANGES[nameOf(r)]).map(nameOf), [], 'a new route: say in CHANGES what it is asked');
-    // No page called these: the old POST save (a page saves with PUT), the Distributor reset's alias (DELETE) and the AltMount test.
+    // No page called these: the old POST save (a page saves with PUT), the Distributor reset's alias (DELETE) and the old Backend test.
     for (const gone of ['POST /api/settings', 'POST /api/distributor-settings/reset', 'POST /api/play/test']) {
       assert.ok(!routes.some((r) => nameOf(r) === gone), `${gone} is gone`);
     }
@@ -230,7 +232,35 @@ try {
     assert.ok(!JSON.stringify(c).includes(SECRET.proxy), 'its password with it');
     assert.deepEqual(c.searchConfig, { tmdbApiKey: TMDB_KEY, tvdbApiKey: TVDB_SUBSCRIBER.key, tvdbPin: TVDB_SUBSCRIBER.pin });
     assert.equal(world.savedProviders()[0].password, USENET_LOGIN.password);
-    assert.deepEqual([c.altmountApiKey, c.altmountBuiltIn.password, c.distributor.altmountLogin.password], [SECRET.altmount, SECRET.builtIn, SECRET.distributor]);
+    // What an older Version saved for AltMount: its key and login stay for that Version, the Distributor's login to it is gone.
+    assert.deepEqual([c.altmountApiKey, c.altmountBuiltIn.password], [SECRET.altmount, SECRET.builtIn]);
+    assert.ok(!JSON.stringify(c).includes(SECRET.distributor), 'the login the Distributor had for AltMount went at startup');
+  });
+
+  await check('the Reactor is given the provider\'s login and no other saved word, and none on its command line', async () => {
+    const { password: given, ...rest } = backend.configs.at(-1).providers[0];
+    assert.deepEqual([given, rest.host, rest.port, rest.username], [USENET_LOGIN.password, usenet.host, usenet.port, USENET_LOGIN.username], 'the login it needs, in its place');
+    const { usenet: _login, ...others } = SECRET;
+    for (const c of backend.configs) {
+      assert.equal(c.providers.length, 1);
+      assert.deepEqual(marksIn(JSON.stringify(c), others), [], 'nothing else that is saved');
+      assert.deepEqual(marksIn(JSON.stringify({ ...c, providers: c.providers.map((p) => ({ ...p, password: '' })) }), SECRET), [], 'the login nowhere else');
+    }
+    assert.ok(backend.starts().length > 0, 'the server started it');
+    assert.deepEqual(marksIn(JSON.stringify(backend.starts()), SECRET), [], 'every user of the computer can read a command line');
+  });
+
+  await check('a Reactor that refuses its settings and repeats the login in its words: neither the answer nor the log does', async () => {
+    const from = world.log().length;
+    backend.refuseConfigs(`provider "${USENET_LOGIN.username}" with password "${USENET_LOGIN.password}" was refused`);
+    try {
+      const r = await post('/api/usenet/provider', { ...provider, connections: 14 }); // `post` reads the answer for every saved word
+      assert.match(JSON.stringify(r.json), /was refused/, 'the refusal is passed on');
+    } finally { backend.refuseConfigs(undefined); }
+    const said = world.log().slice(from).split('\n').filter((line) => /was refused/.test(line));
+    assert.ok(said.length > 0, 'the log says it');
+    assert.deepEqual(said.filter((line) => marksIn(line, SECRET).length), []);
+    assert.equal((await post('/api/usenet/provider', { ...provider, connections: 12 })).status, 200);
   });
 
   await check('and the log of all that was asked holds none, nor the login\'s password', async () => {

@@ -65,10 +65,6 @@ export const config: Config = {
   get altmountCategory() {
     return envStr('ALTMOUNT_CATEGORY') || configData.altmountCategory || DEFAULT_ALTMOUNT_CATEGORY;
   },
-  get altmountPrepareTimeout() {
-    // A tuning number: env only, with the dev switch on.
-    return Math.max(1, tuningInt('ALTMOUNT_PREPARE_TIMEOUT', 300));
-  },
   /** The TMDB and TVDB keys. The search switches are fixed (searchSwitches.ts). */
   get searchConfig(): SearchConfig {
     return configData.searchConfig || {};

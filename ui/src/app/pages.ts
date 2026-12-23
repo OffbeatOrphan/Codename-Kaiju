@@ -14,7 +14,7 @@ export interface Page {
 export const pages: Page[] = [
   { id: 'status', path: '/status', title: 'Status', summary: 'Whether everything plays, at a glance.' },
   { id: 'indexers', path: '/indexers', title: 'Indexers', summary: 'Where Codename: Kaiju searches for releases.' },
-  { id: 'usenet', path: '/usenet', title: 'Usenet', summary: 'Your Usenet provider and the built-in AltMount.' },
+  { id: 'usenet', path: '/usenet', title: 'Usenet', summary: 'Your Usenet provider and the Yamata Reactor, which streams from it.' },
   { id: 'results', path: '/results', title: 'Results', summary: 'Which releases your player lists, and in what order.' },
   { id: 'playback', path: '/playback', title: 'Playback', summary: 'How Codename: Kaiju starts a play.' },
   { id: 'install', path: '/install', title: 'Install', summary: 'Add Codename: Kaiju to your player.' },

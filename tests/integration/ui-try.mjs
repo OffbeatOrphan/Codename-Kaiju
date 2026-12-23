@@ -4,7 +4,7 @@
 // Usenet provider, the TMDB key and an indexer are added one by one (over the same test-then-save calls Connect uses),
 // then sees it open: Poke the Beast plays The Super Mario Bros. Movie by itself as a showing with no Player: it searches
 // the fake indexer, hunts down the list as Pulse Hunt does (the top Source's articles are missing on the fake news
-// server, so its check fails and the second plays), hands the Source to fake AltMount and says what it proved; the
+// server, so its check fails and the second plays), hands the Source to the fake Yamata Reactor and says what it proved; the
 // Status page shows its showing. Finish setup ends on the Install page with the manifest link. The browser reaches
 // Codename: Kaiju at a network name (codename-kaiju.lan, mapped to loopback), as a viewer on the LAN does.
 import assert from 'node:assert/strict';
@@ -144,24 +144,29 @@ try {
     await tryIt.getByText('2 Sources', { exact: true }).waitFor();
     assert.equal(await page.getByRole('region', { name: 'Locked' }).count(), 0);
     // Codename: Kaiju searched the title by itself, checked both Sources' articles on the news server, and handed the
-    // healthy one to AltMount: a real video. The one whose articles are missing never reached AltMount.
+    // healthy one over to play: a real video. The one whose articles are missing was never handed over.
     assert.ok(indexer.searches.some((s) => s.imdbid === '6718170' || /Mario/i.test(s.q ?? '')), JSON.stringify(indexer.searches));
     const asked = [...news.state.reads, ...news.state.stats].slice(readsBefore);
     assert.ok(asked.some((id) => id.startsWith('ckgone')), 'the top Source was checked: ' + JSON.stringify(asked));
-    assert.ok(backend.submitsFor('cktop') >= 1, 'the second Source was handed to AltMount');
-    assert.equal(backend.submitsFor('ckgone'), 0, 'the Source that failed its check never reached AltMount');
+    assert.ok(backend.handedFor('cktop') >= 1, 'the second Source was handed over to play');
+    assert.equal(backend.handedFor('ckgone'), 0, 'the Source that failed its check was never handed over');
     await page.getByRole('button', { name: 'Finish setup' }).waitFor();
   });
 
-  await check('AltMount refuses the first healthy Source and the next plays: Poke the Beast says played', async () => {
+  await check('the Yamata Reactor refuses the first healthy Source and the next plays: Poke the Beast says played', async () => {
     const refused = { title: 'The.Super.Mario.Bros.Movie.2023.2160p.UHD.BluRay.x265-CKREFUSED', size: 30 * GB };
-    refused.link = backend.addRejected('ckrefused', refused.title);
-    indexer.offer([refused, healthy]);
+    refused.link = backend.addRefused('ckrefused', refused.title);
+    // A Source the Yamata Reactor has not prepared yet: one it has ready plays without waiting for the check above it.
+    const next = { title: 'The.Super.Mario.Bros.Movie.2023.2160p.UHD.BluRay.x265-CKNEXT', size: 18 * GB };
+    next.link = backend.addMovie('cknext', next.title, Buffer.from('synthetic try-it bytes cknext'));
+    indexer.offer([refused, next]);
     try {
       await page.getByRole('region', { name: 'Poke the Beast' }).getByRole('button', { name: 'Try again' }).click();
       await page.getByRole('region', { name: 'Poke the Beast' }).getByRole('status')
         .getByText(/^Codename: Kaiju played The Super Mario Bros\. Movie \(2023\): video in \d+ s, from the 2nd Source; 1 was skipped\.$/).waitFor({ timeout: 30_000 });
-      assert.ok(backend.submitsFor('ckrefused') >= 1, 'the first healthy Source was handed to AltMount, which refused it');
+      assert.ok(backend.preparesFor('ckrefused') >= 1, 'the Yamata Reactor was asked for the first healthy Source, and refused it');
+      assert.equal(backend.handedFor('ckrefused'), 0, 'and it was never handed over to play');
+      assert.equal(backend.handedFor('cknext'), 1, 'the next one was');
     } finally { indexer.offer([gone, healthy]); }
   });
 
@@ -171,7 +176,7 @@ try {
     const lost = { title: 'The.Super.Mario.Bros.Movie.2023.1080p.WEB-DL.x264-CKLOST', size: 6 * GB };
     lost.link = backend.addMovie('cklost', lost.title, Buffer.from('synthetic try-it bytes cklost'), { dead: true });
     const balked = { title: 'The.Super.Mario.Bros.Movie.2023.1080p.WEB-DL.x264-CKBALKED', size: 5 * GB };
-    balked.link = backend.addRejected('ckbalked', balked.title);
+    balked.link = backend.addRefused('ckbalked', balked.title);
     indexer.offer([lost, balked]);
     try {
       const tryIt = page.getByRole('region', { name: 'Poke the Beast' });
@@ -193,7 +198,7 @@ try {
     indexer.offer([dead, gone, healthy, second]);
     const marks = root + '/config/dead-nzbs.json';
     const saved = fs.existsSync(marks) ? JSON.parse(fs.readFileSync(marks, 'utf8')) : {};
-    saved[dead.link] = { title: dead.title, indexerName: 'Release indexer', createdAt: Date.now(), expiresAt: 0,
+    saved[dead.link] = { title: dead.title, indexerName: 'Release indexer', createdAt: Date.now(), expiresAt: 0, backend: 'kaiju',
       error: { message: 'Health check: articles missing', isBadSource: true, isTimeout: false, isEpisodeSpecific: false } };
     fs.writeFileSync(marks, JSON.stringify(saved));
     await world.restart();

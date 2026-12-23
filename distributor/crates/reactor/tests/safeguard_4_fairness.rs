@@ -1,0 +1,238 @@
+//! The provider's connections shared by everyone who wants them: one player's film, another TV's prepare, the check
+//! ahead and a login test, over the real routes and a stand-in provider that counts its connections.
+
+mod stream_world;
+
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+use stream_world::{Fault, World, same, video};
+use tokio::io::AsyncReadExt;
+
+const PIECE: usize = 1000;
+/// How long the provider takes for one article. A connection's articles come one after the other.
+const LATE: Duration = Duration::from_millis(20);
+
+/// How long it takes to greet a new connection.
+const GREETING: Duration = Duration::from_millis(60);
+
+/// In front of the provider: counts the connections, and refuses one more than the plan.
+#[derive(Default)]
+struct Door {
+    open: AtomicUsize,
+    peak: AtomicUsize,
+    refused: AtomicUsize,
+}
+
+impl Door {
+    fn start(self: &Arc<Self>, to: u16, plan: usize) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let port = listener.local_addr().expect("its address").port();
+        let door = Arc::clone(self);
+        thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                // The thread of a connection closed just before this one sees that first.
+                thread::sleep(Duration::from_millis(5));
+                let open = door.open.fetch_add(1, SeqCst) + 1;
+                door.peak.fetch_max(open, SeqCst);
+                let door = Arc::clone(&door);
+                thread::spawn(move || {
+                    if open > plan {
+                        door.refused.fetch_add(1, SeqCst);
+                        let _ = (&client).write_all(b"502 too many connections\r\n");
+                    } else {
+                        thread::sleep(GREETING);
+                        relay(&client, to);
+                    }
+                    door.open.fetch_sub(1, SeqCst);
+                });
+            }
+        });
+        port
+    }
+}
+
+/// Carries both ways until the client hangs up.
+fn relay(client: &TcpStream, to: u16) -> Option<()> {
+    let server = TcpStream::connect(("127.0.0.1", to)).ok()?;
+    let (mut from, mut back) = (server.try_clone().ok()?, client.try_clone().ok()?);
+    let answers = thread::spawn(move || {
+        let _ = std::io::copy(&mut from, &mut back);
+        let _ = back.shutdown(Shutdown::Both);
+    });
+    let (mut client, mut buf) = (client, [0; 4096]);
+    while let Ok(n @ 1..) = client.read(&mut buf) {
+        (&server).write_all(&buf[..n]).ok()?;
+    }
+    let _ = server.shutdown(Shutdown::Both);
+    answers.join().ok()
+}
+
+struct House {
+    world: World,
+    door: Arc<Door>,
+    provider: Value,
+}
+
+impl House {
+    async fn new(plan: usize, check_ahead: bool) -> Self {
+        let world = World::new().await;
+        let door = Arc::<Door>::default();
+        let port = door.start(world.provider.start(), plan);
+        let provider = json!({"id": "one", "host": "127.0.0.1", "port": port, "tls": false, "username": "u",
+                              "password": "p", "connections": plan});
+        world
+            .configure(json!({"providers": [provider], "settings": {"check_ahead": check_ahead}}))
+            .await;
+        Self {
+            world,
+            door,
+            provider,
+        }
+    }
+
+    /// A film TV 1 plays.
+    fn film(&self, pieces: usize) -> Vec<u8> {
+        let film = video(pieces * PIECE);
+        self.world.film("one", "One.mkv", &film, PIECE);
+        self.late("one-", pieces);
+        film
+    }
+
+    fn late(&self, name: &str, pieces: usize) {
+        for i in 0..pieces {
+            let id = format!("{name}{i}@x");
+            self.world.provider.fault(&id, Fault::Late(LATE));
+        }
+    }
+
+    /// What TV 2 asks to prepare.
+    fn second(&self, name: &str, pieces: usize) -> Value {
+        let mut film = video(pieces * PIECE);
+        film[..4].copy_from_slice(&[0x1a, 0x45, 0xdf, 0xa3]); // Matroska's first bytes
+        let posted = self.world.provider.post(name, &film, PIECE);
+        self.late(name, pieces);
+        let mut nzb =
+            format!("<nzb><file subject='\"{name}.2024.mkv\" yEnc (1/{pieces})'><segments>");
+        for (i, piece) in posted.items.iter().enumerate() {
+            let (bytes, number, id) = (piece.size + 30, i + 1, &piece.id);
+            write!(
+                nzb,
+                "<segment bytes='{bytes}' number='{number}'>{id}</segment>"
+            )
+            .expect("text");
+        }
+        nzb += "</segments></file></nzb>";
+        json!({"jobId": name, "key": name, "lane": "blocking", "release": {"title": format!("{name}.2024")},
+               "nzb": base64::engine::general_purpose::STANDARD.encode(nzb)})
+    }
+
+    async fn prepare(&self, asked: &Value) -> Duration {
+        let started = Instant::now();
+        let said = self.world.post("/v1/prepare", asked).await;
+        assert_eq!(said.status, 200, "{}", said.json());
+        started.elapsed()
+    }
+
+    fn login(&self) -> Value {
+        let mut login = self.provider.clone();
+        for more in ["id", "connections"] {
+            login.as_object_mut().expect("an object").remove(more);
+        }
+        login
+    }
+}
+
+/// The most articles one connection is asked for at once: `piece_inflight`, unless a config says otherwise.
+const DEPTH: usize = 4;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_tv_opens_its_film_while_the_first_takes_all_it_can() {
+    let plans = [3, 4, 5].map(|plan| {
+        tokio::spawn(async move {
+            let house = House::new(plan, false).await;
+            house.film(6000);
+            // Three answers at once, each read as fast as it comes: a read that waits, and all it reads ahead.
+            let mut readers = tokio::task::JoinSet::new();
+            for from in [0, 2_000_000, 4_000_000] {
+                let head = format!("Range: bytes={from}-\r\n");
+                let mut player = house.world.open("GET", "/v1/stream/one", &head, "").await;
+                readers.spawn(async move {
+                    let mut buf = vec![0; 1 << 16];
+                    while !matches!(player.read(&mut buf).await, Ok(0) | Err(_)) {}
+                });
+            }
+            let provider = &house.world.provider;
+            stream_world::until("TV 1 has every connection busy", || {
+                provider.asks("BODY", "one-") > 10 * plan * DEPTH
+            })
+            .await;
+            let took = house.prepare(&house.second("two", 60)).await;
+            assert!(
+                readers.try_join_next().is_none(),
+                "plan {plan}: TV 1 played on all the while"
+            );
+            assert!(took < Duration::from_secs(15), "plan {plan}: {took:?}");
+
+            // What TV 1 got between one article of TV 2 and the next: not more than was on the way already, the
+            // article it waited for a place behind and those before it on its connection.
+            let asked = provider.asked();
+            let of_two = |a: &String| a.contains(" two");
+            let first = asked.iter().position(of_two).expect("TV 2 asked");
+            let last = asked.iter().rposition(of_two).expect("TV 2 asked");
+            let gaps: Vec<_> = asked[first..=last].split(of_two).map(<[_]>::len).collect();
+            let longest = gaps.iter().max().copied().unwrap_or(0);
+            assert!(
+                longest <= 2 * plan * DEPTH,
+                "plan {plan}: {longest} articles of TV 1 went before one of TV 2"
+            );
+            assert!(gaps.iter().sum::<usize>() > 0, "plan {plan}: TV 1 went on");
+            let peak = house.door.peak.load(SeqCst);
+            assert_eq!((peak, house.door.refused.load(SeqCst)), (plan, 0));
+        })
+    });
+    for plan in plans {
+        plan.await.expect("this plan");
+    }
+}
+
+/// Prepare, a film and its check ahead at once, and a login test while they are under way.
+async fn all_at_once(plan: usize) {
+    let house = House::new(plan, true).await;
+    let film = house.film(100);
+    let (second, login) = (house.second("two", 30), house.login());
+    let all = async {
+        tokio::join!(house.prepare(&second), house.world.get("one"), async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            house.world.post("/v1/login-test", &login).await
+        },)
+    };
+    let (_, played, tried) = tokio::time::timeout(Duration::from_secs(30), all)
+        .await
+        .expect("nobody waits forever");
+    same(&played.body, &film, "the film");
+    assert_eq!(tried.json()["ok"], true, "plan {plan}: {}", tried.json());
+    let ahead = house.world.provider.asks("STAT", "one-");
+    assert!(ahead > 0, "plan {plan}: the check ahead got its turn");
+    let (peak, refused) = (
+        house.door.peak.load(SeqCst),
+        house.door.refused.load(SeqCst),
+    );
+    assert!(peak <= plan, "plan {plan}: {peak} connections at once");
+    assert_eq!(refused, 0, "plan {plan}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_connection_is_shared_by_all_who_want_it_at_once() {
+    let plans = [1, 2, 3, 4, 5].map(|plan| tokio::spawn(all_at_once(plan)));
+    for plan in plans {
+        plan.await.expect("this plan");
+    }
+}

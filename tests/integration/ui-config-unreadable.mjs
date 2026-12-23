@@ -1,6 +1,6 @@
 // A settings file (config.json) that is there but can't be read when Codename: Kaiju starts is never taken for a new copy and
 // never written over, as its login file is not (ui-users-unreadable.mjs): a copy of it is kept beside it, the settings and
-// the Players' links stay closed and say why, AltMount is not set up anew, and neither /health nor the start-up check the
+// the Players' links stay closed and say why, the Yamata Reactor is given no provider, and neither /health nor the start-up check the
 // Updater reads says all is well. A config.json emptied under a login fails the start-up check too. Mended, it all works again
 // after a restart, and one that only lacks its indexers starts with the rest kept.
 // The real server (ui-world/world.mjs) is restarted over the config folder as a check's reset does; plain HTTP requests, and
@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
-import { createUiWorld, UI_WORLD_BOUNDARIES } from './ui-world/world.mjs';
+import { createUiWorld, UI_WORLD_BOUNDARIES, TMDB_KEY } from './ui-world/world.mjs';
 
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
@@ -30,7 +30,8 @@ const FOLDER = root + '/config', CONFIG = FOLDER + '/config.json', STARTUP_CHECK
 const SAYS = /can't read its settings file, config\/config\.json.*left it as it is/s;
 let world;
 try {
-  world = await createUiWorld({ root, altmountBuiltIn: true });
+  world = await createUiWorld({ root, config: { searchConfig: { tmdbApiKey: TMDB_KEY } } });
+  const { backend } = world;
   const { token, manifestKey } = await world.setupUser();
   const call = async (path, { method = 'GET', body, headers = {} } = {}) => {
     const r = await fetch(world.base + path, { method, body: body && JSON.stringify(body), headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers } });
@@ -56,11 +57,11 @@ try {
     await world.restart();
   };
 
-  await until('AltMount to be set up', () => JSON.parse(fs.readFileSync(CONFIG, 'utf8')).altmountApiKey);
+  await until('the Yamata Reactor to have the provider', () => backend.configs.at(-1)?.providers.length === 1);
   await world.kill();
   const good = fs.readFileSync(CONFIG, 'utf8');
   const cut = good.slice(0, Math.floor(good.length / 2));
-  const askedBefore = world.altmount.requests.length;
+  const configsBefore = backend.configs.length, startsBefore = backend.starts().length;
   await restartOn(cut);
 
   await check('the file is left as it is, with one copy beside it', async () => {
@@ -77,10 +78,10 @@ try {
     assert.match(says.configDetail, SAYS);
   });
 
-  await check('AltMount is not set up anew with a login of its own', async () => {
-    // The first pass would stop at the refused save; the one a second later would reach AltMount with a login never saved.
-    await new Promise((r) => setTimeout(r, 4000));
-    assert.deepEqual(world.altmount.requests.slice(askedBefore).filter((r) => !r.startsWith('GET ')), []);
+  await check('the Yamata Reactor starts and is given no provider: none is read from the damaged file', async () => {
+    await until('the Yamata Reactor to get its config', () => backend.configs.length > configsBefore);
+    assert.equal(backend.starts().length, startsBefore + 1, 'started once');
+    assert.deepEqual(backend.configs.slice(configsBefore).flatMap((c) => c.providers), []);
   });
 
   await check('the settings and the Players\' links stay closed and say why, with a login too', async () => {
@@ -136,7 +137,7 @@ try {
     assert.deepEqual([(await call('/health')).json.status, (await call('/health')).json.indexers], ['ok', 0]);
     assert.equal((await call('/api/indexers', { headers: signedIn })).status, 200);
     const kept = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
-    for (const k of ['healthChecks', 'altmountApiKey', 'setupFinished']) assert.deepEqual(kept[k], rest[k], k);
+    for (const k of ['healthChecks', 'searchConfig', 'setupFinished']) assert.deepEqual(kept[k], rest[k], k);
   });
 
   await check('mended, it all works again after a restart', async () => {
@@ -146,6 +147,7 @@ try {
     assert.equal((await call('/api/config', { headers: signedIn })).status, 200);
     assert.equal((await call(`/${manifestKey}/manifest.json`)).status, 200);
     assert.ok(!('config' in await startupCheck()));
+    await until('the Yamata Reactor to have the provider again', () => backend.configs.at(-1).providers.length === 1);
     assert.equal(copies().length, 1, 'the copy stays, for its user to remove');
   });
 

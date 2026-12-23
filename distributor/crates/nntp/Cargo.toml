@@ -1,0 +1,49 @@
+[package]
+name = "infinidysk-nntp"
+description = "NNTP client for streaming yEnc article bodies from Usenet providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Codename: Kaiju: its own tests need the testkit crate, which is not vendored (VENDORED.md).
+[lib]
+test = false
+
+[features]
+# Developer diagnostics: `spawn_named` gives each task a name and a span of its own for
+# tokio-console. It needs RUSTFLAGS="--cfg tokio_unstable". The `tokio-console` feature of
+# the infinidysk package turns it on; no release build does.
+tokio-console = ["tokio/tracing"]
+
+[dependencies]
+bytes.workspace = true
+infinidysk-core.workspace = true
+simd-yenc.workspace = true
+nix = { workspace = true, features = ["dir", "fs"] }
+sha2.workspace = true
+rustls.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+webpki-roots.workspace = true
+
+[target.'cfg(turmoil)'.dependencies]
+turmoil.workspace = true
+
+[build-dependencies]
+toml.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tracing-subscriber.workspace = true
+
+[target.'cfg(infinidysk_loom)'.dev-dependencies]
+loom.workspace = true
+
+[lints]
+workspace = true

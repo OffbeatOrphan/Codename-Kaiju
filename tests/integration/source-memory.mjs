@@ -28,13 +28,13 @@ const saved = {
   refused: { nzbUrl: 'http://127.0.0.1:1/api?t=get&id=saved-refused', title: 'Saved.Movie.2026.2160p.WEB-DL.H265-LIMIT' },
   refusedEpisode: { nzbUrl: 'http://127.0.0.1:1/api?t=get&id=saved-refused-e01', title: 'The.Witcher.S01E01.1080p.WEB.H264-LIMIT' },
 };
-const savedVideo = name => ({ nzoId: 'altmount-job', videoPath: `/saved/${name}.mkv`, videoSize: 2048 });
+const savedVideo = name => ({ nzoId: 'saved-job', videoPath: `f-saved-${name}`, videoSize: 2048 });
 fs.mkdirSync(root + '/config', { recursive: true });
 fs.writeFileSync(root + '/config/healthy-nzbs.json', JSON.stringify({
-  [`${saved.episode.nzbUrl}::${saved.episode.title}:${S01E01}`]: { data: savedVideo('episode'), indexerName: 'Saved', createdAt: Date.now(), expiresAt: hour, backend: 'altmount' },
+  [`${saved.episode.nzbUrl}::${saved.episode.title}:${S01E01}`]: { data: savedVideo('episode'), indexerName: 'Saved', createdAt: Date.now(), expiresAt: hour, backend: 'kaiju' },
 }));
 fs.writeFileSync(root + '/config/dead-nzbs.json', JSON.stringify({
-  [saved.dead.nzbUrl]: { title: saved.dead.title, indexerName: 'Saved', error: { message: 'Health check: blocked', isBadSource: true, isTimeout: false, isEpisodeSpecific: false }, createdAt: Date.now(), expiresAt: hour },
+  [saved.dead.nzbUrl]: { title: saved.dead.title, indexerName: 'Saved', error: { message: 'Health check: blocked', isBadSource: true, isTimeout: false, isEpisodeSpecific: false }, createdAt: Date.now(), expiresAt: hour, backend: 'kaiju' },
   [`${saved.deadEpisode.nzbUrl}::${S01E01}`]: { title: saved.deadEpisode.title, indexerName: 'Saved', error: { message: 'Episode not in the pack', isBadSource: true, isTimeout: false, isEpisodeSpecific: true }, createdAt: Date.now(), expiresAt: hour },
   // expiresAt 0: saved in storage mode (the default), where a mark never expires by time.
   [saved.refused.nzbUrl]: { title: saved.refused.title, indexerName: 'Saved', error: { message: 'Indexer returned error: Request limit reached', isBadSource: true, isTimeout: false, isEpisodeSpecific: false }, createdAt: Date.now(), expiresAt: 0 },
@@ -48,7 +48,7 @@ try {
   const { sourceFailure } = await load('backends/types');
   const witcher = (episode = 1) => makePlayContext({ manifestKey: 'synthetic-manifest', type: 'series', imdbId: 'tt5180504', season: 1, episode, aired: '2019-12-20', episodesInSeason: 8 });
   const movie = makePlayContext({ manifestKey: 'synthetic-manifest', type: 'movie', imdbId: 'tt0000247' });
-  const video = (name) => ({ nzoId: 'altmount-job', videoPath: `/tv/The.Witcher/${name}.mkv`, videoSize: 4096 });
+  const video = (name) => ({ nzoId: 'synthetic-job', videoPath: `f-witcher-${name}`, videoSize: 4096 });
 
   await scenario('a-ready-source-for-a-dated-episode-is-recalled', () => {
     const source = { nzbUrl: 'http://127.0.0.1:1/api?t=get&id=witcher-s01e01', title: 'The.Witcher.S01E01.1080p.WEB.H264-GRP', indexerName: 'Parity' };
@@ -102,7 +102,7 @@ try {
     const timedOut = { nzbUrl: 'http://127.0.0.1:1/api?t=get&id=fixed-timeout', title: 'Fixed.Timeout.2026.1080p.WEB-DL.H264-GRP', indexerName: 'Parity' };
     const before = Date.now();
     remember({ source: ready, play: movie, ready: video('fixed-ready') });
-    const timeout = Object.assign(sourceFailure('AltMount did not prepare it in time'), { isTimeout: true });
+    const timeout = Object.assign(sourceFailure('the Yamata Reactor did not answer in time'), { isTimeout: true });
     remember({ source: timedOut, play: movie, dead: timeout });
     const after = Date.now();
     const readyOnDisk = Object.entries(JSON.parse(fs.readFileSync(root + '/config/healthy-nzbs.json', 'utf8'))).find(([k]) => k.includes('fixed-ready'))?.[1];
@@ -110,7 +110,7 @@ try {
     const deadOnDisk = Object.entries(JSON.parse(fs.readFileSync(root + '/config/dead-nzbs.json', 'utf8'))).find(([k]) => k.includes('fixed-timeout'))?.[1];
     assert.ok(deadOnDisk, 'the timed-out play is remembered on disk');
     assert.equal(deadOnDisk.expiresAt, 0, 'a dead mark has no end time');
-    assert.equal(recall(timedOut, movie).dead?.message, 'AltMount did not prepare it in time');
+    assert.equal(recall(timedOut, movie).dead?.message, 'the Yamata Reactor did not answer in time');
   });
 
   report.status = report.results.every(r => r.status === 'pass') ? 'pass' : 'fail';

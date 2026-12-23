@@ -1,7 +1,7 @@
 // Distributor Tuning API & validation unit tests:
-// Covers GET defaults, PUT valid settings (saved + persisted), PUT invalid values (400 matching
-// distributor/internal/settings/settings.go), non-fatal configure() errors, reset to defaults,
-// and verifying configData.distributor.altmountLogin is never leaked and always preserved.
+// Covers GET defaults, PUT valid settings (saved + persisted), PUT invalid values (400, by the Yamata Reactor's
+// own ranges), non-fatal configure() errors, reset to defaults, and that the ten numbers and their defaults are those
+// of its CONTRACT.md.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,8 +14,6 @@ import {
   parseDistributorSettings,
 } from '../../src/config/distributorSettings.ts';
 import { createDistributorSettingsRoutes } from '../../src/routes/distributorSettings.ts';
-
-const SECRET_LOGIN = { username: 'am-secret-user-01', password: 'super-secret-altmount-password-99' };
 
 async function withServer(
   opts: { inUse?: boolean; configure?: () => Promise<string> } = {},
@@ -77,27 +75,14 @@ async function withServer(
   }
 }
 
-function assertNoSecretLeak(rawText: string, allowKeyName = false): void {
-  assert.equal(rawText.includes(SECRET_LOGIN.username), false, 'altmountLogin username must never leak');
-  assert.equal(rawText.includes(SECRET_LOGIN.password), false, 'altmountLogin password must never leak');
-  if (!allowKeyName) {
-    assert.equal(rawText.includes('altmountLogin'), false, 'altmountLogin key must never appear in response');
-  }
-}
-
-test('GET returns exact defaults from settings.go, inUse flag, and never leaks altmountLogin', async () => {
+test('GET returns the exact defaults and the inUse flag', async () => {
   await withServer({ inUse: true }, async ({ call }) => {
-    configData.distributor = { altmountLogin: { ...SECRET_LOGIN } };
-
     const res = await call('GET');
     assert.equal(res.status, 200);
-    assertNoSecretLeak(res.text);
     assert.equal(res.json.inUse, true);
     assert.deepEqual(res.json.overrides, {});
     assert.deepEqual(res.json.defaults, DISTRIBUTOR_SETTINGS_DEFAULTS);
     assert.deepEqual(res.json.settings, {
-      kaiju_share_pct: 60,
-      altmount_share_pct: 40,
       piece_inflight: 4,
       stat_inflight: 10,
       send_threshold: 300,
@@ -106,20 +91,15 @@ test('GET returns exact defaults from settings.go, inUse flag, and never leaks a
       gate_wait_sec: 2,
       retry_late_sec: 0.5,
       silent_provider_sec: 2,
-      quiet_zone_ms: 120,
       check_ahead: true,
       big_hole_pieces: 5,
     });
   });
 });
 
-test('PUT valid settings saves to configData, persists to disk, calls configure(), preserves altmountLogin, and never leaks it', async () => {
+test('PUT valid settings saves to configData, persists to disk and calls configure()', async () => {
   await withServer({ inUse: true }, async ({ call, configureCalls }) => {
-    configData.distributor = { altmountLogin: { ...SECRET_LOGIN } };
-
     const updated = {
-      kaiju_share_pct: 50,
-      altmount_share_pct: 50,
       piece_inflight: 8,
       stat_inflight: 20,
       send_threshold: 250,
@@ -128,14 +108,12 @@ test('PUT valid settings saves to configData, persists to disk, calls configure(
       gate_wait_sec: 3,
       retry_late_sec: 0.75,
       silent_provider_sec: 4.5,
-      quiet_zone_ms: 150,
       check_ahead: false,
       big_hole_pieces: 8,
     };
 
     const putRes = await call('PUT', '', updated);
     assert.equal(putRes.status, 200);
-    assertNoSecretLeak(putRes.text);
     assert.equal(putRes.json.warning, undefined);
     assert.equal(configureCalls(), 1);
     assert.deepEqual(putRes.json.settings, updated);
@@ -143,27 +121,22 @@ test('PUT valid settings saves to configData, persists to disk, calls configure(
     assert.deepEqual(putRes.json.defaults, DISTRIBUTOR_SETTINGS_DEFAULTS);
 
     // Preserved in memory and persisted on disk
-    assert.deepEqual(configData.distributor?.altmountLogin, SECRET_LOGIN);
     assert.deepEqual(configData.distributor?.settings, updated);
 
     const disk = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
     assert.deepEqual(disk.distributor?.settings, updated);
-    assert.deepEqual(disk.distributor?.altmountLogin, SECRET_LOGIN);
 
-    // Subsequent GET reflects saved settings and still hides altmountLogin
+    // Subsequent GET reflects saved settings
     const getRes = await call('GET');
     assert.equal(getRes.status, 200);
-    assertNoSecretLeak(getRes.text);
     assert.deepEqual(getRes.json.settings, updated);
     assert.deepEqual(getRes.json.overrides, updated);
   });
 });
 
-test('PUT accepts boundary values matching settings.go exactly', async () => {
+test('PUT accepts both ends of every range', async () => {
   await withServer({}, async ({ call }) => {
     const lowBounds = {
-      kaiju_share_pct: 1,
-      altmount_share_pct: 1,
       piece_inflight: 1,
       stat_inflight: 1,
       send_threshold: 100,
@@ -172,7 +145,6 @@ test('PUT accepts boundary values matching settings.go exactly', async () => {
       gate_wait_sec: 1,
       retry_late_sec: 0.1,
       silent_provider_sec: 0.2,
-      quiet_zone_ms: 0,
       check_ahead: false,
       big_hole_pieces: 1,
     };
@@ -181,8 +153,6 @@ test('PUT accepts boundary values matching settings.go exactly', async () => {
     assert.deepEqual(lowRes.json.settings, lowBounds);
 
     const highBounds = {
-      kaiju_share_pct: 99,
-      altmount_share_pct: 1,
       piece_inflight: 20,
       stat_inflight: 100,
       send_threshold: 2000,
@@ -191,7 +161,6 @@ test('PUT accepts boundary values matching settings.go exactly', async () => {
       gate_wait_sec: 10,
       retry_late_sec: 10,
       silent_provider_sec: 30,
-      quiet_zone_ms: 500,
       check_ahead: true,
       big_hole_pieces: 100,
     };
@@ -205,12 +174,10 @@ test('PUT rejects every out-of-range, cross-field, type, and unknown-key violati
   const invalidCases: [string, unknown][] = [
     ['non-object array body', [1, 2, 3]],
     ['unknown setting key', { bogus_setting: 5 }],
-    ['attempt to write altmountLogin', { altmountLogin: { username: 'x', password: 'y' } }],
-    ['kaiju_share_pct below 1', { kaiju_share_pct: 0 }],
-    ['kaiju_share_pct above 99', { kaiju_share_pct: 100, altmount_share_pct: 0 }],
-    ['altmount_share_pct below 1', { altmount_share_pct: 0 }],
-    ['kaiju + altmount share over 100 (explicit)', { kaiju_share_pct: 61, altmount_share_pct: 40 }],
-    ['kaiju + altmount share over 100 (implicit default altmount=40)', { kaiju_share_pct: 70 }],
+    ['AltMount\'s login, which is gone', { altmountLogin: { username: 'x', password: 'y' } }],
+    ['AltMount\'s connection share, which is gone', { altmount_share_pct: 40 }],
+    ['the other connection share', { kaiju_share_pct: 60 }],
+    ['the quiet zone', { quiet_zone_ms: 120 }],
     ['piece_inflight below 1', { piece_inflight: 0 }],
     ['piece_inflight above 20', { piece_inflight: 21 }],
     ['piece_inflight non-integer', { piece_inflight: 4.5 }],
@@ -229,9 +196,6 @@ test('PUT rejects every out-of-range, cross-field, type, and unknown-key violati
     ['retry_late_sec above 10', { retry_late_sec: 10.1 }],
     ['silent_provider_sec below 0.2', { silent_provider_sec: 0.19 }],
     ['silent_provider_sec above 30', { silent_provider_sec: 30.1 }],
-    ['quiet_zone_ms below 0', { quiet_zone_ms: -1 }],
-    ['quiet_zone_ms above 500', { quiet_zone_ms: 501 }],
-    ['quiet_zone_ms non-integer', { quiet_zone_ms: 120.5 }],
     ['check_ahead non-boolean', { check_ahead: 'true' }],
     ['big_hole_pieces below 1', { big_hole_pieces: 0 }],
     ['big_hole_pieces above 100', { big_hole_pieces: 101 }],
@@ -240,19 +204,17 @@ test('PUT rejects every out-of-range, cross-field, type, and unknown-key violati
   ];
 
   await withServer({}, async ({ call, configureCalls }) => {
-    configData.distributor = { altmountLogin: { ...SECRET_LOGIN }, settings: { piece_inflight: 6 } };
+    configData.distributor = { settings: { piece_inflight: 6 } };
 
     for (const [label, payload] of invalidCases) {
       const res = await call('PUT', '', payload);
       assert.equal(res.status, 400, `${label}: expected 400, got ${res.status} (${res.text})`);
       assert.equal(typeof res.json.error, 'string', `${label}: expected error string`);
       assert.ok(res.json.error.length > 0, `${label}: non-empty error message`);
-      assertNoSecretLeak(res.text, label.includes('altmountLogin'));
     }
 
     assert.equal(configureCalls(), 0, 'configure() is never called on invalid input');
     assert.deepEqual(configData.distributor?.settings, { piece_inflight: 6 }, 'existing settings untouched');
-    assert.deepEqual(configData.distributor?.altmountLogin, SECRET_LOGIN, 'altmountLogin untouched');
   });
 });
 
@@ -260,11 +222,8 @@ test('non-fatal configure() error still saves settings and reports warning clean
   await withServer(
     { inUse: true, configure: async () => 'the Distributor is not running' },
     async ({ call, configureCalls }) => {
-      configData.distributor = { altmountLogin: { ...SECRET_LOGIN } };
-
       const res = await call('PUT', '', { piece_inflight: 6 });
       assert.equal(res.status, 200);
-      assertNoSecretLeak(res.text);
       assert.equal(configureCalls(), 1);
       assert.equal(res.json.settings.piece_inflight, 6);
       assert.match(res.json.warning, /Yamata Reactor is not running/);
@@ -275,92 +234,34 @@ test('non-fatal configure() error still saves settings and reports warning clean
   );
 });
 
-test('reset to defaults via DELETE and via PUT {} clears overrides to {} while preserving altmountLogin', async () => {
+test('DELETE resets to the defaults; a PUT keeps every number it leaves out', async () => {
   await withServer({ inUse: false }, async ({ call, configureCalls }) => {
     configData.distributor = {
-      altmountLogin: { ...SECRET_LOGIN },
-      settings: { piece_inflight: 12, check_ahead: false, quiet_zone_ms: 250 },
+      settings: { piece_inflight: 12, check_ahead: false, retry_late_sec: 1.5 },
     };
 
     // Reset via DELETE
     const delRes = await call('DELETE');
     assert.equal(delRes.status, 200);
-    assertNoSecretLeak(delRes.text);
     assert.equal(configureCalls(), 1);
     assert.deepEqual(delRes.json.overrides, {});
     assert.deepEqual(delRes.json.settings, DISTRIBUTOR_SETTINGS_DEFAULTS);
     assert.deepEqual(configData.distributor?.settings, {});
-    assert.deepEqual(configData.distributor?.altmountLogin, SECRET_LOGIN);
 
     const diskAfterDelete = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
     assert.deepEqual(diskAfterDelete.distributor?.settings, {});
-    assert.deepEqual(diskAfterDelete.distributor?.altmountLogin, SECRET_LOGIN);
 
-    // Save an override, then reset via PUT {}
-    const saveRes = await call('PUT', '', { big_hole_pieces: 15 });
-    assert.equal(saveRes.status, 200);
-    assert.deepEqual(configData.distributor?.settings, { big_hole_pieces: 15 });
-
-    const emptyPutRes = await call('PUT', '', {});
-    assert.equal(emptyPutRes.status, 200);
-    assertNoSecretLeak(emptyPutRes.text);
-    assert.deepEqual(emptyPutRes.json.overrides, {});
-    assert.deepEqual(emptyPutRes.json.settings, DISTRIBUTOR_SETTINGS_DEFAULTS);
-    assert.deepEqual(configData.distributor?.settings, {});
-    assert.deepEqual(configData.distributor?.altmountLogin, SECRET_LOGIN);
+    // A form that shows only some of the numbers saves those alone.
+    assert.equal((await call('PUT', '', { big_hole_pieces: 15, retry_late_sec: 1.5 })).status, 200);
+    const partial = await call('PUT', '', { big_hole_pieces: 5, piece_inflight: 8 });
+    assert.equal(partial.status, 200);
+    assert.deepEqual(partial.json.overrides, { piece_inflight: 8, retry_late_sec: 1.5 }, 'one back at its default is no override');
+    assert.deepEqual(partial.json.settings, { ...DISTRIBUTOR_SETTINGS_DEFAULTS, piece_inflight: 8, retry_late_sec: 1.5 });
+    assert.deepEqual(configData.distributor?.settings, partial.json.overrides);
+    assert.equal((await call('PUT', '', {})).status, 200);
+    assert.deepEqual(configData.distributor?.settings, partial.json.overrides);
   });
 });
-
-interface GoField {
-  goName: string;
-  goType: 'int' | 'Seconds' | 'bool';
-  jsonKey: string;
-}
-
-interface GoRange {
-  jsonKey: string;
-  loExpr: string;
-  hiExpr: string;
-}
-
-function readGoSettings(): {
-  fields: GoField[];
-  defaults: Record<string, number | boolean>;
-  ranges: GoRange[];
-} {
-  const goSource = fs.readFileSync(
-    new URL('../../distributor/internal/settings/settings.go', import.meta.url),
-    'utf8',
-  );
-
-  const structMatch = goSource.match(/type Settings struct \{([\s\S]*?)\n\}/);
-  assert.ok(structMatch, 'type Settings struct found in settings.go');
-  const fields: GoField[] = [];
-  for (const m of structMatch[1].matchAll(/^\s+(\w+)\s+(int|Seconds|bool)\s+`json:"(\w+)"`/gm)) {
-    fields.push({ goName: m[1], goType: m[2] as GoField['goType'], jsonKey: m[3] });
-  }
-  assert.ok(fields.length > 0, 'Settings struct fields parsed from settings.go');
-  const byGoName = new Map(fields.map((f) => [f.goName, f]));
-
-  const defaultMatch = goSource.match(/func Default\(\) Settings \{\s*return Settings\{([\s\S]*?)\n\t\}\s*\n\}/);
-  assert.ok(defaultMatch, 'Default() Settings found in settings.go');
-  const defaults: Record<string, number | boolean> = {};
-  for (const m of defaultMatch[1].matchAll(/(\w+)\s*:\s*(true|false|-?\d+(?:\.\d+)?)/g)) {
-    const field = byGoName.get(m[1]);
-    assert.ok(field, `Default() field ${m[1]} exists in Settings struct`);
-    defaults[field.jsonKey] = m[2] === 'true' ? true : m[2] === 'false' ? false : Number(m[2]);
-  }
-
-  const validateMatch = goSource.match(/func \(s Settings\) Validate\(\) error \{([\s\S]*?)\n\}/);
-  assert.ok(validateMatch, 'Validate() error found in settings.go');
-  const ranges: GoRange[] = [];
-  for (const m of validateMatch[1].matchAll(/in\("(\w+)",\s*float64\(s\.\w+\),\s*([^,]+),\s*([^)]+\)?)\)/g)) {
-    ranges.push({ jsonKey: m[1], loExpr: m[2].trim(), hiExpr: m[3].trim() });
-  }
-  assert.ok(ranges.length > 0, 'Validate() ranges parsed from settings.go');
-
-  return { fields, defaults, ranges };
-}
 
 // The reset is DELETE: the POST alias no page called is gone, and asking it changes nothing.
 test('POST /reset is not a route: the overrides stay', async () => {
@@ -373,66 +274,29 @@ test('POST /reset is not a route: the overrides stay', async () => {
   });
 });
 
-test('settings.go fields, defaults, and ranges match src/config/distributorSettings.ts', () => {
-  const { fields, defaults, ranges } = readGoSettings();
+test('the numbers, their order and their defaults are those of the Yamata Reactor\'s CONTRACT.md', () => {
+  const contract = ['distributor/CONTRACT.md', 'distributor/rust/CONTRACT.md'].find(f => fs.existsSync(f));
+  assert.ok(contract, 'its CONTRACT.md is there');
+  const line = fs.readFileSync(contract, 'utf8').split('\n').find(l => l.startsWith('- `settings`: '));
+  assert.ok(line, `${contract} lists the settings`);
+  const listed = [...line.matchAll(/`(\w+)` (true|false|\d+(?:\.\d+)?)(?=[,.])/g)].map(([, key, value]) => [key, JSON.parse(value)]);
+  assert.equal(listed.length, 10);
+  assert.deepEqual(listed, Object.entries(DISTRIBUTOR_SETTINGS_DEFAULTS));
+  assert.deepEqual(listed.map(([key]) => key), [...DISTRIBUTOR_SETTINGS_KEYS]);
+});
 
-  assert.deepEqual(
-    fields.map((f) => f.jsonKey),
-    [...DISTRIBUTOR_SETTINGS_KEYS],
-    'field list and order match settings.go',
-  );
-  assert.deepEqual(DISTRIBUTOR_SETTINGS_DEFAULTS, defaults, 'defaults match settings.go Default()');
-
-  const fieldByKey = new Map(fields.map((f) => [f.jsonKey, f]));
-  const numericKeys = fields.filter((f) => f.goType !== 'bool').map((f) => f.jsonKey);
-  assert.deepEqual(
-    [...ranges.map((r) => r.jsonKey)].sort(),
-    [...numericKeys].sort(),
-    'every numeric field in settings.go has a Validate() range',
-  );
-
-  for (const { jsonKey, loExpr, hiExpr } of ranges) {
-    const field = fieldByKey.get(jsonKey);
-    assert.ok(field && field.goType !== 'bool', `${jsonKey} is a numeric Settings field`);
-    const lo = Number(loExpr);
-    assert.ok(Number.isFinite(lo), `${jsonKey} lower bound "${loExpr}" is a number`);
-    const eps = field.goType === 'int' ? 1 : 0.001;
-    const belowLo = Number((lo - eps).toFixed(6));
-
-    if (/^-?\d+(?:\.\d+)?$/.test(hiExpr)) {
-      const hi = Number(hiExpr);
-      const aboveHi = Number((hi + eps).toFixed(6));
-      const base: Record<string, number> = {};
-      if (jsonKey === 'kaiju_share_pct') base.altmount_share_pct = 1;
-      if (jsonKey === 'gate_threshold') base.send_threshold = Math.min(defaults.send_threshold as number, lo);
-
-      assert.doesNotThrow(() => parseDistributorSettings({ ...base, [jsonKey]: lo }), `${jsonKey} accepts Go min ${lo}`);
-      assert.doesNotThrow(() => parseDistributorSettings({ ...base, [jsonKey]: hi }), `${jsonKey} accepts Go max ${hi}`);
-      assert.throws(() => parseDistributorSettings({ ...base, [jsonKey]: belowLo }), `${jsonKey} rejects below Go min ${belowLo}`);
-      assert.throws(() => parseDistributorSettings({ ...base, [jsonKey]: aboveHi }), `${jsonKey} rejects above Go max ${aboveHi}`);
-
-      if (field.goType === 'int') {
-        assert.throws(() => parseDistributorSettings({ ...base, [jsonKey]: lo + 0.5 }), `${jsonKey} rejects fractional value`);
-      } else if (lo + 0.05 <= hi) {
-        assert.doesNotThrow(() => parseDistributorSettings({ ...base, [jsonKey]: Number((lo + 0.05).toFixed(6)) }), `${jsonKey} accepts decimal value`);
-      }
-    } else if (hiExpr === 'float64(100-s.KaijuSharePct)') {
-      assert.doesNotThrow(() => parseDistributorSettings({ kaiju_share_pct: 50, [jsonKey]: lo }), `${jsonKey} accepts Go min ${lo}`);
-      assert.throws(() => parseDistributorSettings({ kaiju_share_pct: 50, [jsonKey]: belowLo }), `${jsonKey} rejects below Go min ${belowLo}`);
-      for (const kaijuShare of [25, 60, 99]) {
-        const hi = 100 - kaijuShare;
-        assert.doesNotThrow(() => parseDistributorSettings({ kaiju_share_pct: kaijuShare, [jsonKey]: hi }), `${jsonKey} accepts ${hi} when kaiju_share_pct=${kaijuShare}`);
-        assert.throws(() => parseDistributorSettings({ kaiju_share_pct: kaijuShare, [jsonKey]: hi + 1 }), `${jsonKey} rejects ${hi + 1} when kaiju_share_pct=${kaijuShare}`);
-      }
-    } else if (hiExpr === 'float64(s.GateThreshold)') {
-      assert.doesNotThrow(() => parseDistributorSettings({ gate_threshold: 500, [jsonKey]: lo }), `${jsonKey} accepts Go min ${lo}`);
-      assert.throws(() => parseDistributorSettings({ gate_threshold: 500, [jsonKey]: belowLo }), `${jsonKey} rejects below Go min ${belowLo}`);
-      for (const gateThreshold of [300, 750, 2000]) {
-        assert.doesNotThrow(() => parseDistributorSettings({ gate_threshold: gateThreshold, [jsonKey]: gateThreshold }), `${jsonKey} accepts ${gateThreshold} when gate_threshold=${gateThreshold}`);
-        assert.throws(() => parseDistributorSettings({ gate_threshold: gateThreshold, [jsonKey]: gateThreshold + 1 }), `${jsonKey} rejects ${gateThreshold + 1} when gate_threshold=${gateThreshold}`);
-      }
-    } else {
-      assert.fail(`unrecognized Go upper bound expression for ${jsonKey}: ${hiExpr}`);
-    }
+test('every number\'s range is the one the Yamata Reactor\'s own config.rs checks', () => {
+  const rules = ['distributor/crates/reactor/src/config.rs', 'distributor/rust/crates/reactor/src/config.rs'].find(f => fs.existsSync(f));
+  assert.ok(rules, 'its config.rs is there');
+  const ranges = [...fs.readFileSync(rules, 'utf8').matchAll(/within\("(\w+)", s\.\w+, ([\d.]+), ([\w.]+)\)/g)].map(([, key, lo, hi]) => ({ key, lo: Number(lo), hi }));
+  assert.deepEqual(ranges.map(r => r.key).sort(), DISTRIBUTOR_SETTINGS_KEYS.filter(k => k !== 'check_ahead').sort(), 'every number has a range');
+  for (const { key, lo, hi } of ranges) {
+    // The send threshold goes up to the gate's, whatever that is.
+    const beside = key === 'gate_threshold' ? { send_threshold: 100 } : key === 'send_threshold' ? { gate_threshold: 500 } : {};
+    const most = hi === 's.gate_threshold' ? 500 : Number(hi);
+    assert.ok(Number.isFinite(most), `${key} goes up to a number: ${hi}`);
+    const step = Number.isInteger(DISTRIBUTOR_SETTINGS_DEFAULTS[key as keyof typeof DISTRIBUTOR_SETTINGS_DEFAULTS]) && !key.endsWith('_sec') ? 1 : 0.001;
+    for (const good of [lo, most]) assert.doesNotThrow(() => parseDistributorSettings({ ...beside, [key]: good }), `${key} takes ${good}`);
+    for (const bad of [lo - step, most + step]) assert.throws(() => parseDistributorSettings({ ...beside, [key]: bad }), /must be between/, `${key} refuses ${bad}`);
   }
 });

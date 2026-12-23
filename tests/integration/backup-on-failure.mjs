@@ -18,7 +18,7 @@ process.env.PLAY_FIRST_SOURCE_SWITCH_MS = String(SWITCH_MS);
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-BACKUP-ON-FAILURE-001', backend: 'altmount', boundaries: PLAY_TIME_BOUNDARIES };
+const report = { id: 'INT-BACKUP-ON-FAILURE-001', backend: 'kaiju', boundaries: PLAY_TIME_BOUNDARIES };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 

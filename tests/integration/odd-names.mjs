@@ -14,7 +14,7 @@ const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-ODD-NAMES-001', backend: 'altmount', boundaries: PLAY_TIME_BOUNDARIES };
+const report = { id: 'INT-ODD-NAMES-001', backend: 'kaiju', boundaries: PLAY_TIME_BOUNDARIES };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 
@@ -306,11 +306,11 @@ const scenarios = [
       const { result: r, lines } = await withLogs(() => w.tryIt());
       assert.equal(r.status, 200, JSON.stringify(r.json));
       assert.equal(r.json.ok, false, `nothing plays: ${JSON.stringify(r.json)}`);
-      assert.equal(w.backend.submitsFor(other.tag), 0, 'the other film was never handed to AltMount');
+      assert.equal(w.backend.handedFor(other.tag), 0, 'the other film was never handed over');
       assert.equal(grabbed(w, other.tag), 0, 'never grabbed');
       assert.ok(w.cinemeta.searched.includes('Codename Kaiju Plumber Brothers'), 'its name was looked up, on Cinemeta');
       assert.ok(!huntSkipped(lines, other.title), 'dropped from the list, so never in its hunt');
-      assert.ok(w.backend.submitsFor(dead.tag) === 0, 'the dead one failed its check');
+      assert.ok(w.backend.handedFor(dead.tag) === 0, 'the dead one failed its check');
     }),
   },
 ];

@@ -13,6 +13,34 @@ const UPTIME_RESET_MS = 60_000;
 const STOP_SIGTERM_MS = 1_500;
 const STOP_SIGKILL_MS = 2_500;
 
+const SAFE_CHILD_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'TZ',
+  'LANG',
+  'LC_ALL',
+  'RUST_LOG',
+  'RUST_BACKTRACE',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'STANDIN_NOTES',
+  'STANDIN_STATE',
+  'STANDIN_LOGIN',
+] as const;
+
+/** Minimal runtime environment for the child process so parent API keys and passwords never enter its environment. */
+export function filteredChildEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const key of SAFE_CHILD_ENV_KEYS) {
+    const val = source[key];
+    if (val !== undefined) out[key] = val;
+  }
+  return out;
+}
+
 export interface Program {
   readonly running: boolean;
   start(): void;
@@ -22,6 +50,8 @@ export interface Program {
 interface ProgramDeps {
   /** The program and its arguments, for a child with this control socket. */
   command: (socketPath: string) => [file: string, args: string[]];
+  /** Filtered environment for the child process (defaults to `filteredChildEnv`). */
+  env?: () => NodeJS.ProcessEnv;
   log: (message: string) => void;
   /** The child listens on its control socket, a path no other child has. */
   onReady: (socketPath: string) => void;
@@ -30,10 +60,10 @@ interface ProgramDeps {
 }
 
 /**
- * Runs the Distributor's program as a child process and keeps it running: started again when it stops, at once the first
+ * Runs the Yamata Reactor's program as a child process and keeps it running: started again when it stops, at once the first
  * time, then after a wait that doubles until a child stays up for a minute.
  */
-export function createProgram({ command, log, onReady, onGone }: ProgramDeps): Program {
+export function createProgram({ command, env = filteredChildEnv, log, onReady, onGone }: ProgramDeps): Program {
   let running = false;
   let child: ChildProcess | null = null;
   let restarts = 0;
@@ -78,7 +108,7 @@ export function createProgram({ command, log, onReady, onGone }: ProgramDeps): P
       process.once('exit', removeFolder);
       const socketPath = path.join(folder, 'control.sock');
       const [file, args] = command(socketPath);
-      const started = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+      const started = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], env: env() });
       child = proc = started;
       started.stdin.on('error', () => {}); // it ended first
 
@@ -110,7 +140,7 @@ export function createProgram({ command, log, onReady, onGone }: ProgramDeps): P
       if (running) return;
       running = true;
       restarts = 0;
-      // The doors' ports are free again only once the last child is gone.
+      // The last child lets go of the catalog and the cache folder only once it is gone.
       if (stopping) void stopping.then(() => { if (running && !child) startChild(); });
       else startChild();
     },

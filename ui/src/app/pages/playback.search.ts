@@ -13,6 +13,6 @@ export const entries: SearchEntry[] = [
   },
   {
     id: 'setting-distributor-tuning', group: 'Settings', label: 'Yamata Reactor', detail: 'Playback',
-    words: 'distributor tuning usenet connection share inflight threshold gate egress exit timeout quiet zone check ahead big hole', to: '/playback', target: 'distributor-tuning',
+    words: 'distributor tuning usenet connection inflight threshold gate egress exit timeout check ahead big hole', to: '/playback', target: 'distributor-tuning',
   },
 ];

@@ -41,7 +41,7 @@ const SECRETS = {
   'the indexer key': 'marked-indexer-key', 'a link\'s own key': 'marked-link-key', 'the Usenet password': 'marked+news/pass word',
   'the proxy password': 'marked-proxy-password', 'the repeating indexer\'s key': 'marked-repeating-indexer-key',
   'the password in an indexer\'s address': 'marked-address-password', 'the key in an indexer\'s address': 'marked-address-key',
-  'AltMount\'s own password': 'marked-altmount-password', 'the Distributor\'s password': 'marked-distributor-password', 'the TMDB key': TMDB_KEY, 'the TVDB key': TVDB_KEY, 'the login\'s password': VIEWER.password,
+  'the password an older Version made for AltMount': 'marked-old-altmount-password', 'the Distributor\'s old login': 'marked-old-distributor-password', 'the TMDB key': TMDB_KEY, 'the TVDB key': TVDB_KEY, 'the login\'s password': VIEWER.password,
   'the key an oversized indexer was sent': 'marked-big-indexer-key', 'the password in a refused address': 'marked-refused-password', 'the key in a refused address': 'marked-refused-key',
 };
 /** Words only the titles, their releases and the usernames hold. */
@@ -92,7 +92,7 @@ try {
     root,
     env: { NODE_OPTIONS: `--import ${root}/ui-world/route-list.mjs --import ${root}/ui-world/lower-limits.mjs`, KAIJU_TEST_ROUTE_LIST: ROUTES,
       KAIJU_TEST_LIMITS: JSON.stringify(LIMITS), KAIJU_TEST_LIMITS_FILE: pathToFileURL(root + '/dist/limits.js').href },
-    config: { altmountBuiltIn: { username: 'codename-kaiju', password: SECRETS['AltMount\'s own password'] }, distributor: { altmountLogin: { username: 'altmount', password: SECRETS['the Distributor\'s password'] } },
+    config: { altmountBuiltIn: { username: 'codename-kaiju', password: SECRETS['the password an older Version made for AltMount'] }, distributor: { altmountLogin: { username: 'altmount', password: SECRETS['the Distributor\'s old login'] } },
       indexers: [{ name: 'Repeating indexer', url: `${repeating.replace('://', `://viewer:${SECRETS['the password in an indexer\'s address']}@`)}/api?key=${SECRETS['the key in an indexer\'s address']}`,
         apiKey: SECRETS['the repeating indexer\'s key'], enabled: true, caps: { version: 2, movieSearchParams: ['q'], tvSearchParams: ['q'] } },
         { name: 'Oversized indexer', url: `${oversizedIndexer}/api`, apiKey: SECRETS['the key an oversized indexer was sent'], enabled: true, caps: { version: 2, movieSearchParams: ['q'], tvSearchParams: ['q'] } }], searchConfig: { tmdbApiKey: TMDB_KEY, tvdbApiKey: TVDB_KEY }, proxyUrl: `http://someone:${SECRETS['the proxy password']}@127.0.0.1:9` },
@@ -106,13 +106,13 @@ try {
   const films = ['2160p.UHD.BluRay.REMUX.x265-QZGRPGONE', '2160p.UHD.BluRay.x265-QZGRPREFUSED', '2160p.WEB-DL.x265-QZGRPMOVED', '2160p.WEB-DL.H265-QZGRPTOP', '1080p.BluRay.x264-QZGRPTWO']
     .map((tail, i) => ({ title: `Quokkazilla.Returns.2023.${tail}`, size: Math.round(60 * 0.6 ** i * GB), tag: `qz${i}` }));
   films[0].link = keyed(backend.addMovie('qz0', films[0].title, bytes('qz0'), { dead: true }));
-  films[1].link = keyed(backend.addRejected('qz1', films[1].title));
+  films[1].link = keyed(backend.addRefused('qz1', films[1].title));
   films[2].link = `${moved}/qz2.nzb?apikey=${key}`;
-  // AltMount's own words for a failure can name the film: in a short answer, in one too long to be kept whole, and in none of JSON's.
-  const said500 = { error: `could not import "Quokkazilla Returns" (2023): ${'a part of it is missing, '.repeat(20)}` };
-  films.push(...[[500, { error: 'no video in Quokkazilla Returns' }], [500, said500], [400, 'Quokkazilla Returns is already here']].map(([status, body], i) => {
+  // The Reactor's own words for a refusal can name the film and repeat the login: in a short answer and in a long one.
+  const login = `marked-news-user / ${SECRETS['the Usenet password']}`;
+  films.push(...['no video in Quokkazilla Returns', `could not read "Quokkazilla Returns" (2023) as ${login}: ${'a part of it is missing, '.repeat(20)}`, `Quokkazilla Returns: ${login}`].map((said, i) => {
     const title = `Quokkazilla.Returns.2023.720p.WEB-DL.x264-QZGRPSAID${i}`;
-    return { title, size: Math.round((2 - i * 0.6) * GB), tag: `qzsaid${i}`, link: keyed(backend.addScripted(`qzsaid${i}`, title, status, body)) };
+    return { title, size: Math.round((2 - i * 0.6) * GB), tag: `qzsaid${i}`, link: keyed(backend.addRefused(`qzsaid${i}`, title, 'no_video', said)) };
   }));
   films.push({ title: 'Quokkazilla.Returns.2023.720p.WEB-DL.x264-QZGRPBIGNZB', size: Math.round(0.3 * GB), tag: 'qzbig', link: `${oversizedNzb}/big.nzb?apikey=${key}` });
   films[3].link = keyed(backend.addMovie('qz3', films[3].title, bytes('qz3')));
@@ -203,6 +203,14 @@ try {
     const answered = (await call(`/stremio/${installKey}/stream/movie/${FILM}.json`)).text;
     assert.ok(JSON.parse(answered).streams.length >= 3, 'the other releases are still listed');
     assert.ok(world.log().split('\n').some((l) => /Oversized indexer/.test(l)), 'the indexer past its limit is named in the log');
+  });
+
+  await check('the Reactor has the provider\'s login, and nobody else\'s words', async () => {
+    const [p] = backend.configs.at(-1).providers;
+    assert.deepEqual([p.username, p.password], ['marked-news-user', SECRETS['the Usenet password']]);
+    const { 'the Usenet password': _login, ...others } = SECRETS;
+    assert.deepEqual(marksIn(JSON.stringify([backend.configs, backend.starts()]), others), []);
+    assert.ok(['qzsaid0', 'qzsaid1', 'qzsaid2'].every((tag) => backend.preparesFor(tag) > 0), 'each refusal that repeats a name or the login was met');
   });
 
   await check('and the log still says which indexer was asked and where each NZB came from', async () => {

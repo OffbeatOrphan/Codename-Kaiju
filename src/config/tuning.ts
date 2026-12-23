@@ -15,12 +15,10 @@ export const TUNING_NUMBERS = [
   'PLAY_CANDIDATE_COUNT',
   // When the Play entry begins: the env override (the saved setting still applies).
   'PLAY_WHEN_TO_RESOLVE',
-  // The AltMount prepare cap.
-  'ALTMOUNT_PREPARE_TIMEOUT',
   // The 25 s switch to the next Source.
   'PLAY_FIRST_SOURCE_SWITCH_MS',
-  // The reconnect limit of a play (STREAM_MAX_RECONNECTS works too) and its self-redirect limit.
-  'PLAY_STREAM_MAX_RECONNECTS', 'STREAM_MAX_RECONNECTS', 'PLAY_MAX_SELF_REDIRECTS',
+  // The self-redirect limit of a play.
+  'PLAY_MAX_SELF_REDIRECTS',
 ] as const;
 
 export type TuningNumber = typeof TUNING_NUMBERS[number];

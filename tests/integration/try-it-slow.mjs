@@ -12,25 +12,24 @@ const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-TRY-IT-SLOW-001', backend: 'altmount', boundaries: [...PLAY_TIME_BOUNDARIES, 'Setup\'s Poke the Beast route, mounted as server.ts mounts it'] };
+const report = { id: 'INT-TRY-IT-SLOW-001', backend: 'kaiju', boundaries: [...PLAY_TIME_BOUNDARIES, 'Setup\'s Poke the Beast route, mounted as server.ts mounts it'] };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 
-/** How long fake AltMount takes to import the one Source: past the Slow showing's 60 s. */
+/** How long the fake Reactor takes to import the one Source: past the Slow showing's 60 s. */
 const IMPORT_MS = 65_000;
 
 const results = [];
 try {
   const w = tryItIn(await createPlayTimeWorld({ root, listen }));
-  // AltMount is given time for the slow import (env only; tuning numbers, so with the dev switch on): the
-  // movies' wait (0: no limit of Codename: Kaiju's; else 30 s) and AltMount's own prepare timeout (the fake's setup sets 20 s).
+  // the Reactor is given time for the slow import (env only; tuning numbers, so with the dev switch on): the
+  // movies' wait (0: no limit of Codename: Kaiju's; else 30 s).
   w.configData.devDiagnostics = true;
   process.env.PLAY_MOVIES_TIMEOUT = '0';
-  process.env.ALTMOUNT_PREPARE_TIMEOUT = '120';
   const started = Date.now();
   try {
     const [slow] = offerMario(w, [{ kind: 'healthy' }]);
-    w.backend.slowImports(slow.tag, IMPORT_MS);
+    w.backend.slowPrepares(slow.tag, IMPORT_MS);
     const first = await w.tryIt('POST');
     const waited = Date.now() - started;
     assert.equal(first.status, 200, JSON.stringify(first.json));

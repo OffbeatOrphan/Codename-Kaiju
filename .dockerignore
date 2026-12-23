@@ -13,6 +13,7 @@
 # A local build's leftovers inside the allowed folders
 **/node_modules
 **/dist
+**/target
 **/*.log
 **/.env
 **/.env.*

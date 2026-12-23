@@ -14,6 +14,7 @@ export interface Connection {
   tone: Tone;
   state: string;
   detail?: string;
+  label?: string;
 }
 
 export interface PlayRecord {
@@ -38,6 +39,7 @@ export interface StatusData {
   verdict: Verdict;
   connections: {
     checkedAt: string;
+    /** The Backend's state; the field keeps its first name. */
     altmount: Connection;
     provider: Connection;
     indexers: Connection & { list: { name: string; tone: 'ok' | 'danger'; message: string }[]; off: number };
@@ -46,6 +48,8 @@ export interface StatusData {
   plays: PlayRecord[];
   today: { plays: number; failed: number; medianSeconds: number | null };
   version: string;
+  /** Whether the Backend keeps video here, which Clear cache then empties. */
+  cachesVideo?: boolean;
 }
 
 /** Why a call failed, in words; `signedOut` when the server wants a sign-in. */

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run-ci.sh [suite ...]: run the integration suites (tests/integration/<suite>.mjs) in an isolated network namespace;
-# with names, only those (`npm run test:integration -- parity-altmount discovery-stream`).
+# with names, only those (`npm run test:integration -- parity-stuck-nzb discovery-stream`).
 set -euo pipefail
 only="$*"
 cd "$(git rev-parse --show-toplevel)"

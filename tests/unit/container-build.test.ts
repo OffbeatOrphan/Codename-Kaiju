@@ -2,7 +2,7 @@
 // - The editable vector logo stays in ui/assets/icon.svg, never copied into ui/dist/, while ui/public/ keeps the
 //   served runtime assets.
 // - Production backend and UI builds emit no .js.map source maps.
-// - Dockerfile Stage 4 strips unused package-manager tools from the running container while keeping node and wget.
+// - The runtime stage strips unused package-manager tools from the running container while keeping node and wget.
 // - Every base image is named by its tag and its fingerprint, and no npm install runs a package's own scripts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -88,7 +88,7 @@ test('backend TypeScript build omits .js.map source maps', () => {
   }
 });
 
-test('Dockerfile build stages delete any .map files before Stage 4 copies dist', () => {
+test('Dockerfile build stages delete any .map files before Stage 5 copies dist', () => {
   const dockerfile = readFileSync(join(REPO, 'Dockerfile'), 'utf8');
   const uiStage = /^FROM node:\S+ AS ui-builder[\s\S]*?(?=^FROM )/m.exec(dockerfile)?.[0] ?? '';
   const backendStage = /^FROM node:\S+ AS backend-builder[\s\S]*?(?=^FROM )/m.exec(dockerfile)?.[0] ?? '';
@@ -98,7 +98,7 @@ test('Dockerfile build stages delete any .map files before Stage 4 copies dist',
   assert.match(backendStage, deleteMaps, 'backend-builder stage must delete any .map files from dist');
 });
 
-test('Dockerfile Stage 4 runtime trims npm, corepack, and yarn while keeping node and wget', () => {
+test('Dockerfile Stage 5 runtime trims npm, corepack, and yarn while keeping node and wget', () => {
   const dockerfile = readFileSync(join(REPO, 'Dockerfile'), 'utf8');
   const runtimeStage = /^FROM node:\S+ AS runtime[\s\S]*$/m.exec(dockerfile)?.[0] ?? '';
   assert.ok(runtimeStage.length > 0, 'Dockerfile must define a Node runtime stage');
@@ -137,6 +137,30 @@ test('Dockerfile names every base image by its tag and its fingerprint', () => {
   }
 });
 
+test('the Yamata Reactor is built on Alpine with the Rust its workspace names, and is the one program built beside the app', () => {
+  const dockerfile = readFileSync(join(REPO, 'Dockerfile'), 'utf8');
+  const channel = /^channel = "([\d.]+)"$/m.exec(readFileSync(join(REPO, 'distributor/rust-toolchain.toml'), 'utf8'))![1];
+  const stage = /^FROM rust:\S+ AS reactor-builder[\s\S]*?(?=^FROM )/m.exec(dockerfile)?.[0] ?? '';
+  assert.ok(stage.startsWith(`FROM rust:${channel}-alpine`), `the image builds with another Rust than ${channel}: ${stage.split('\n')[0]}`);
+  assert.equal(stage.match(/cargo build --release --locked -p reactor/g)?.length, 2, 'the packages first, then the program');
+
+  // The first build's layer lasts only while no source of the reactor's own is copied before it
+  const own = stage.indexOf('COPY distributor/crates/reactor/src/');
+  assert.ok(own > stage.indexOf('cargo build'), 'the reactor\'s own source is copied after the packages are built');
+  assert.doesNotMatch(stage.slice(0, own), /^COPY distributor\/(?:crates\/)?(?:reactor\/)? /m);
+
+  // Every member of the workspace is there for the first build
+  for (const crate of readdirSync(join(REPO, 'distributor/crates'))) {
+    assert.match(stage.slice(0, own), new RegExp(`^COPY distributor/crates/${crate}/`, 'm'), `crates/${crate} is not copied`);
+  }
+
+  const copied = [...dockerfile.matchAll(/^COPY --from=(\S+-builder) (\S*kaiju-distributor) (\S+)$/gm)].map(m => m.slice(1));
+  assert.deepEqual(copied, [
+    ['reactor-builder', '/app/kaiju-distributor', '/app/kaiju-distributor'],
+  ]);
+  assert.match(stage, /&& install -D target\/release\/kaiju-distributor \/app\/kaiju-distributor$/m);
+});
+
 test('Dockerfile runs no package\'s own install scripts', () => {
   // Commands only: comment lines dropped, backslash-continued lines joined
   const dockerfile = readFileSync(join(REPO, 'Dockerfile'), 'utf8').replace(/^\s*#.*$/gm, '').replace(/\\\r?\n\s*/g, ' ');
@@ -144,4 +168,39 @@ test('Dockerfile runs no package\'s own install scripts', () => {
   const installs = dockerfile.match(/\bnpm (?:--prefix[= ]\S+ )?(?:ci|install|i)\b[^\n&;|]*/g) ?? [];
   assert.equal(installs.length, 3, `Dockerfile must install packages in three stages: ${installs.join(' | ')}`);
   for (const install of installs) assert.ok(install.split(/\s+/).includes('--ignore-scripts'), install);
+});
+
+test('Dockerfile runtime stage owns /app/config as node:node (0700) and declares USER node before ENTRYPOINT so non-root runs enforce umask 077', () => {
+  const dockerfile = readFileSync(join(REPO, 'Dockerfile'), 'utf8');
+  const runtimeStage = /^FROM node:\S+ AS runtime[\s\S]*$/m.exec(dockerfile)?.[0] ?? '';
+  assert.ok(runtimeStage.length > 0, 'Dockerfile must define a runtime stage');
+
+  assert.match(runtimeStage, /chown\s+-R\s+node:node\s+\/app\/config\b/, 'runtime stage must chown /app/config to node:node');
+  assert.match(runtimeStage, /chmod\s+0?700\s+\/app\/config\b/, 'runtime stage must set /app/config mode 0700');
+
+  const userMatch = /^USER\s+(\S+)\s*$/m.exec(runtimeStage);
+  assert.ok(userMatch, 'runtime stage must set a non-root USER directive');
+  assert.equal(userMatch[1], 'node', 'runtime USER must be node (UID 1000, matching docker-compose default)');
+  const entrypointIdx = runtimeStage.search(/^ENTRYPOINT\b/m);
+  assert.ok(entrypointIdx > (userMatch.index ?? Infinity), 'USER node must appear before ENTRYPOINT');
+
+  const cfgDir = mkdtempSync(join(tmpdir(), 'ck-entrypoint-umask-'));
+  const fakeBin = mkdtempSync(join(tmpdir(), 'ck-entrypoint-bin-'));
+  try {
+    // Simulate USER node (UID 1000) even if the test runner itself ever executes as UID 0.
+    const idBin = join(fakeBin, 'id');
+    spawnSync('/bin/sh', ['-c', 'printf "#!/bin/sh\\n[ \\"\\$*\\" = -u ] && echo 1000 || exec /usr/bin/id \\"\\$@\\"\\n" > "$1" && chmod 0755 "$1"', '--', idBin]);
+    const r = spawnSync('/bin/sh', ['-c', 'umask 022; exec "$1" /bin/sh -c umask', '--', join(REPO, 'scripts/docker-entrypoint.sh')], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? '/usr/bin:/bin'}`, KAIJU_CONFIG_DIR: cfgDir },
+    });
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout.trim().split('\n').at(-1) ?? '', /^0*77$/, `non-root USER node run must set umask 077, got: ${r.stdout}`);
+    const createdCfg = join(cfgDir, 'config.json');
+    assert.ok(existsSync(createdCfg), 'entrypoint must create default config.json');
+    assert.equal(statSync(createdCfg).mode & 0o777, 0o600, 'default config.json must be created with 0600 permissions');
+  } finally {
+    rmSync(cfgDir, { recursive: true, force: true });
+    rmSync(fakeBin, { recursive: true, force: true });
+  }
 });

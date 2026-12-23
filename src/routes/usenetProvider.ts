@@ -3,10 +3,11 @@
  * use it.
  *   GET  /api/usenet/provider — Codename: Kaiju's provider as the form shows it (never the password), or null
  *   POST /api/usenet/provider — Save and test: logs in to the provider and, only when that works, saves it for the
- *                               Play-time check and writes it to the built-in AltMount. The result is said in words.
+ *                               Yamata Reactor and hands it over. The result is said in words.
  *                               `verifyTlsCertificates` (the Usenet page's Advanced), when sent, is tested and
  *                               saved with it; left out, the saved setting is used and kept.
- *   GET  /api/usenet/altmount — AltMount's state in words for the Usenet page's status line.
+ *   GET  /api/usenet/altmount — the Yamata Reactor's state in words for the Usenet page's rail, with its connections
+ *                               (`reactor`). The path keeps its old name: a page already open still asks it.
  * Codename: Kaiju's provider is `appProvider` (its first switched-on main provider with an address); a save changes
  * that one, or adds it when there is none.
  * A save with no password keeps the saved one, so the form never needs it back; another server, port, TLS setting or
@@ -15,21 +16,22 @@
 
 import { Router } from 'express';
 import type { UsenetProvider } from '../types.js';
-import type { LoginResult, UsenetLogin } from '../health/usenetLoginTest.js';
+import type { LoginResult, UsenetLogin } from '../setup/loginResult.js';
 import { appProvider } from '../config/providerCrud.js';
+import type { BackendHealth, BackendId, BackendStatus } from '../backends/index.js';
 
 interface UsenetProviderDeps {
   getProviders: () => UsenetProvider[];
   addProvider: (provider: Omit<UsenetProvider, 'id'>) => UsenetProvider;
   updateProvider: (id: string, updates: Partial<UsenetProvider>) => UsenetProvider;
   testLogin: (login: UsenetLogin) => Promise<LoginResult>;
-  /** After a save: the Distributor and the built-in AltMount get it. Resolves to which did not take it and why, or ''. */
+  /** After a save: the Yamata Reactor gets it. Resolves to why it did not take it, or ''. */
   onProviderSaved: () => Promise<string>;
-  /** "Verify TLS certificates" (one setting for every provider connection, Codename: Kaiju's and AltMount's). */
+  /** "Verify TLS certificates" (one setting for every provider connection). */
   getVerifyTlsCertificates: () => boolean;
   setVerifyTlsCertificates: (on: boolean) => void;
-  /** AltMount's state: whether Codename: Kaiju runs it, its last setup error, and whether it answers. */
-  altmount: () => Promise<{ builtIn: boolean; setupError: string; ok: boolean; httpStatus: number; message: string }>;
+  /** The Yamata Reactor's state: its own status (`ok`: it answers), and its health (null: none came). */
+  altmount: () => Promise<Partial<BackendStatus> & { backend: BackendId; ok: boolean; reactor?: BackendHealth | null }>;
 }
 
 /** What the form shows. */
@@ -71,9 +73,10 @@ export function createUsenetProviderRoutes(deps: UsenetProviderDeps): Router {
     if (connections === null) return refuse('Connections is a whole number from 1 to 1000: how many your plan allows.');
 
     const existing = mainProvider();
+    const disablingTlsVerify = deps.getVerifyTlsCertificates() && !verifyTlsCertificates;
     let password = typeof body.password === 'string' ? body.password : '';
-    if (!password && existing && existing.host === host && existing.port === port && (existing.useTLS !== false) === useTLS && existing.username === username) password = existing.password;
-    if (username && !password) return refuse('Enter the password for this account.');
+    if (!password && !disablingTlsVerify && existing && existing.host === host && existing.port === port && (existing.useTLS !== false) === useTLS && existing.username === username) password = existing.password;
+    if ((username || (disablingTlsVerify && existing?.password)) && !password) return refuse('Enter the password for this account.');
 
     const tested = await deps.testLogin({ host, port, useTLS, username, password, verifyTlsCertificates });
     if (!tested.ok) return res.status(422).json({ ok: false, message: tested.message });
@@ -92,21 +95,12 @@ export function createUsenetProviderRoutes(deps: UsenetProviderDeps): Router {
     });
   });
 
-  // The built-in AltMount is said in Codename: Kaiju's words, with what the viewer can do (they never open AltMount itself).
-  // An AltMount of the viewer's own (not the built-in one) gets its check's message as it is.
   router.get('/altmount', async (_req, res) => {
-    const a = await deps.altmount();
-    const { builtIn } = a;
-    if (a.ok) return res.json({ ok: true, state: builtIn ? 'Connected, built in' : 'Connected', builtIn });
-    if (!builtIn) return res.json({ ok: false, state: 'Not answering', detail: a.message, builtIn });
-    if (a.httpStatus === 500) {
-      return res.json({ ok: false, state: 'Not answering', builtIn,
-        detail: 'Codename: Kaiju can\'t reach the built-in AltMount. Check that it is running beside Codename: Kaiju (docker compose ps), then check again.' });
-    }
-    // Codename: Kaiju's own setup error names the fix (a restart repeats a failed setup); "restart" fits only Not ready.
-    if (a.setupError) return res.json({ ok: false, state: 'Not set up', builtIn, detail: a.setupError });
-    res.json({ ok: false, state: 'Not ready', builtIn,
-      detail: 'The built-in AltMount answers but doesn\'t take Codename: Kaiju\'s streams. Restart Codename: Kaiju so it sets AltMount up again, then check again.' });
+    const { backend, ok, reactor } = await deps.altmount();
+    res.json({
+      ok, state: ok ? 'Running, built in' : 'Not answering', builtIn: true, backend, ...(reactor ? { reactor } : {}),
+      ...(ok ? {} : { detail: 'The Yamata Reactor, which streams your videos, does not answer. If this stays, restart Codename: Kaiju, then check again.' }),
+    });
   });
 
   return router;

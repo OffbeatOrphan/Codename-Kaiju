@@ -13,7 +13,7 @@ const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-DEV-SWITCH-TUNING-001', backend: 'altmount', boundaries: PLAY_TIME_BOUNDARIES };
+const report = { id: 'INT-DEV-SWITCH-TUNING-001', backend: 'kaiju', boundaries: PLAY_TIME_BOUNDARIES };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 
@@ -21,8 +21,8 @@ const listen = async handler => { const s = http.createServer(handler); await ne
 const EVERY_TUNING_NUMBER = {
   PLAY_MOVIES_TIMEOUT: '7', PLAY_TV_TIMEOUT: '7', PLAY_SEASON_PACK_TIMEOUT: '7',
   PLAY_CANDIDATE_COUNT: '1', PLAY_WHEN_TO_RESOLVE: 'on-tile-selection',
-  ALTMOUNT_PREPARE_TIMEOUT: '40', PLAY_FIRST_SOURCE_SWITCH_MS: '9000',
-  PLAY_STREAM_MAX_RECONNECTS: '4', STREAM_MAX_RECONNECTS: '4', PLAY_MAX_SELF_REDIRECTS: '9',
+  PLAY_FIRST_SOURCE_SWITCH_MS: '9000',
+  PLAY_MAX_SELF_REDIRECTS: '9',
 };
 
 /** Codename: Kaiju started with this dev switch and env: { atOnce (Sources its Play entry checked at once), ignored (its

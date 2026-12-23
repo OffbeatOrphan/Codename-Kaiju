@@ -21,10 +21,11 @@ export function verdictOf(c: Connections): Verdict {
   if (notSetUp) {
     return { level: 'warn', text: 'Codename: Kaiju is not set up yet.', reason: 'Three short steps: create a login, connect, then install.', action: { label: 'Finish setup', to: '/setup/connect' } };
   }
+  const engine = c.altmount.label ?? 'Yamata Reactor';
   if (c.altmount.tone === 'danger' || c.altmount.tone === 'off') {
     return {
       level: 'danger',
-      text: c.altmount.tone === 'off' ? 'Nothing can play: AltMount is not set up.' : 'Nothing can play: AltMount is not answering.',
+      text: c.altmount.tone === 'off' ? `Nothing can play: ${engine} is not set up.` : `Nothing can play: ${engine} is not answering.`,
       reason: c.altmount.detail ? `${c.altmount.detail}. If this stays, restart Codename: Kaiju.` : 'If this stays, restart Codename: Kaiju.',
       action: { label: 'Check again', check: true },
     };
@@ -68,5 +69,5 @@ export function verdictOf(c: Connections): Verdict {
   if (c.lookups.tvdb === 'danger') {
     return { level: 'warn', text: 'Everything plays. The TVDB key is not working.', reason: c.lookups.detail, action: { label: 'Update TVDB key', to: '/indexers' } };
   }
-  return { level: 'ok', text: 'Everything plays.', reason: 'AltMount, your provider, every indexer and TMDB answer.' };
+  return { level: 'ok', text: 'Everything plays.', reason: `${engine}, your provider, every indexer and TMDB answer.` };
 }

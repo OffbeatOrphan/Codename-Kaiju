@@ -14,6 +14,13 @@ npm ci
 npm run build
 ```
 
+The Yamata Reactor, the Rust program that checks, prepares and streams (`distributor/`, its contract in [distributor/CONTRACT.md](distributor/CONTRACT.md)), needs the Rust that `distributor/rust-toolchain.toml` names. In the image it is `/app/kaiju-distributor`; `KAIJU_REACTOR_BIN` names another one to run.
+
+```sh
+cd distributor
+cargo build --locked --bin kaiju-distributor   # makes target/debug/kaiju-distributor
+```
+
 ## Testing it
 
 ```sh
@@ -24,6 +31,8 @@ npm run test:a4            # the built app in a sealed network namespace, on syn
 npm run check:release      # the Installer and what publishes a Version: compile, lint, tests
 npm run check:upstream     # the upstream guard alone: nothing of the upstream project is left, in the files or in the build
 ```
+
+The Yamata Reactor's own tests, in `distributor/`: `cargo fmt --check` and `cargo test --workspace --locked`.
 
 Use fabricated credentials and synthetic fixtures for testing.
 
@@ -50,14 +59,12 @@ The tuning numbers are env-only values that change how Codename: Kaiju plays. Th
 
 | Env | What it sets | Default |
 |---|---|---|
-| `PLAY_MOVIES_TIMEOUT` | How long the Play entry waits for the Backend to prepare a film's Source, in seconds (0 to 90; 0 waits without a limit) | 30 |
+| `PLAY_MOVIES_TIMEOUT` | How long the Play entry waits for the Backend to prepare a film's Source, in seconds (0 to 90; 0 sets no limit here). The Yamata Reactor itself gives up after 30 | 30 |
 | `PLAY_TV_TIMEOUT` | The same for an episode | 15 |
 | `PLAY_SEASON_PACK_TIMEOUT` | The same for an episode in a season pack | 30 |
 | `PLAY_CANDIDATE_COUNT` | The Sources the Play-time check checks at once, from the top of the list down (1 to 10) | 3 |
 | `PLAY_WHEN_TO_RESOLVE` | When the Play entry begins: `on-results` (the Head start: as soon as a player asks for the list) or `on-tile-selection` (on a press of the Play entry). It overrides the Playback page's Head start setting; with the dev switch off that setting applies | the saved setting, else `on-results` |
-| `ALTMOUNT_PREPARE_TIMEOUT` | The AltMount prepare cap: how long AltMount may take to prepare a Source, in seconds (at least 1) | 300 |
 | `PLAY_FIRST_SOURCE_SWITCH_MS` | The switch to the next Source: a clicked list entry still loading after this long gets the next Source prepared beside it, and whichever is ready first plays, in milliseconds (0 turns it off) | 25000 |
-| `PLAY_STREAM_MAX_RECONNECTS` | The reconnect limit of a play: how many reconnects in a row with no film between them Codename: Kaiju makes to the Backend before it gives up a stream (one after film came through does not count; `STREAM_MAX_RECONNECTS` works too) | 30 |
 | `PLAY_MAX_SELF_REDIRECTS` | The self-redirect limit of a play: how often Codename: Kaiju answers a waiting player with a redirect to itself before it stops redirecting | 500 |
 
-The settings env can set for a user are not tuning numbers and work with the dev switch off: the indexers' search timeout (`SEARCH_TIMEOUT`), AltMount's address (`ALTMOUNT_URL`, `ALTMOUNT_API_KEY`, `ALTMOUNT_CATEGORY`) and the User-Agent override (`CODENAME_KAIJU_USER_AGENT`). They are in [.env.example](.env.example).
+The settings env can set for a user are not tuning numbers and work with the dev switch off: the indexers' search timeout (`SEARCH_TIMEOUT`) and the User-Agent override (`CODENAME_KAIJU_USER_AGENT`). They are in [.env.example](.env.example).

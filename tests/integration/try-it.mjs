@@ -1,8 +1,8 @@
 // Setup's Poke the Beast is a showing with no Player, as a press of Pulse Hunt would be: in the play-time world
 // (parity/play-time-world.mjs), through setup's own route (`POST /api/setup/try`, mounted as server.ts mounts it), Poke the Beast
 // searches The Super Mario Bros. Movie (2023) on the fake indexer, hunts down the list the Player would get as a press of
-// Pulse Hunt does, hands the first healthy Source to fake AltMount and waits for its video. Each scenario offers its own
-// Sources for the title and asserts on Poke the Beast's answer, what reached fake AltMount and the Status page.
+// Pulse Hunt does, hands the first healthy Source to the fake Reactor and waits for its video. Each scenario offers its own
+// Sources for the title and asserts on Poke the Beast's answer, what reached the fake Reactor and the Status page.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +16,7 @@ const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-TRY-IT-001', backend: 'altmount', boundaries: [...PLAY_TIME_BOUNDARIES, 'Setup\'s Poke the Beast route, mounted as server.ts mounts it'] };
+const report = { id: 'INT-TRY-IT-001', backend: 'kaiju', boundaries: [...PLAY_TIME_BOUNDARIES, 'Setup\'s Poke the Beast route, mounted as server.ts mounts it'] };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 
@@ -32,9 +32,9 @@ const scenarios = [
       assert.equal(r.json.played?.place, 2, JSON.stringify(r.json));
       assert.equal(r.json.skipped, 1, JSON.stringify(r.json));
       assert.match(r.json.message, /^Codename: Kaiju played The Super Mario Bros\. Movie \(2023\): video in \d+ s, from the 2nd Source; 1 was skipped\.$/, r.json.message);
-      // A real video: the second Source was handed to AltMount; the top one never was.
-      assert.ok(w.backend.submitsFor(second.tag) >= 1, 'the second Source was handed to AltMount');
-      assert.equal(w.backend.submitsFor(top.tag), 0, 'the top Source failed its check: never handed to AltMount');
+      // A real video: the second Source was handed over; the top one never was.
+      assert.ok(w.backend.handedFor(second.tag) >= 1, 'the second Source was handed over');
+      assert.equal(w.backend.handedFor(top.tag), 0, 'the top Source failed its check: never handed over');
     },
   },
   {
@@ -45,14 +45,14 @@ const scenarios = [
       const r = await w.tryIt();
       assert.equal(r.json.ok, true, JSON.stringify(r.json));
       assert.equal(r.json.found, 2, 'two uploads are two Sources: ' + JSON.stringify(r.json));
-      assert.equal(w.backend.submitsFor(dead.tag), 0);
-      assert.ok(w.backend.submitsFor(second.tag) >= 1, 'the second upload was handed to AltMount');
+      assert.equal(w.backend.handedFor(dead.tag), 0);
+      assert.ok(w.backend.handedFor(second.tag) >= 1, 'the second upload was handed over');
       assert.equal(r.json.played?.place, 2, JSON.stringify(r.json));
       assert.match(r.json.message, /, from the 2nd Source; 1 was skipped\.$/, r.json.message);
     },
   },
   {
-    id: 'AltMount refuses the first healthy Source and the next plays: Poke the Beast says played',
+    id: 'the Reactor refuses the first Source for good and the next plays: Poke the Beast says played',
     async run(w) {
       const [refused, next] = offerMario(w, [{ kind: 'rejected' }, { kind: 'healthy' }]);
       const r = await w.tryIt();
@@ -60,8 +60,8 @@ const scenarios = [
       assert.equal(r.json.ok, true, JSON.stringify(r.json));
       assert.equal(r.json.played?.title, next.title, JSON.stringify(r.json));
       assert.match(r.json.message, /^Codename: Kaiju played The Super Mario Bros\. Movie \(2023\): video in \d+ s, from the 2nd Source; 1 was skipped\.$/, r.json.message);
-      assert.ok(w.backend.submitsFor(refused.tag) >= 1, 'the first healthy Source was handed to AltMount, which refused it');
-      assert.ok(w.backend.submitsFor(next.tag) >= 1, 'the next Source was handed to AltMount');
+      assert.ok(w.backend.preparesFor(refused.tag) >= 1, 'the first Source was asked for, and refused');
+      assert.ok(w.backend.handedFor(next.tag) >= 1, 'the next Source was handed over');
     },
   },
   {
@@ -72,8 +72,8 @@ const scenarios = [
       assert.equal(r.status, 200, JSON.stringify(r.json));
       assert.equal(r.json.ok, false, JSON.stringify(r.json));
       assert.equal(r.json.played, undefined, JSON.stringify(r.json));
-      assert.equal(w.backend.submitsFor(dead.tag), 0, 'the Source that failed its check was never handed to AltMount');
-      assert.ok(w.backend.submitsFor(refused.tag) >= 1, 'the healthy one was handed to AltMount, which refused it');
+      assert.equal(w.backend.handedFor(dead.tag), 0, 'the Source that failed its check was never handed over');
+      assert.ok(w.backend.preparesFor(refused.tag) >= 1, 'the other one was asked for, and refused');
       // A Player presses Pulse Hunt on the same title, its list the same Sources (new uploads of each: Poke the Beast's dead
       // marks would keep the first ones out): it gets the failure video, and the reason its showing records is the one
       // Poke the Beast gave.
@@ -112,7 +112,7 @@ const scenarios = [
       assert.ok(lines.filter(l => ['play_check', 'nzb_fetch', 'first_byte', 'played'].includes(l.step)).every(l => l.by === 'try-it'),
         'every showing line of Poke the Beast is marked: ' + JSON.stringify(lines));
       // Its marks are any showing's: the Source that failed its check is dead to a Player's list, and the one it played
-      // is ready, so the Player's showing of it starts at once (nothing handed to AltMount again).
+      // is ready, so the Player's showing of it starts at once (nothing handed over again).
       const saved = w.configData.play;
       w.configData.play = { ...saved, whenToResolve: 'on-tile-selection' }; // no Ambush: the click alone plays
       try {
@@ -121,11 +121,11 @@ const scenarios = [
         assert.ok(!titles.includes(dead.title), 'the dead Source is not listed: ' + JSON.stringify(titles));
         const entry = streams.find(s => entryTitleOf(s) === healthy.title);
         assert.ok(entry, 'the Source Poke the Beast played is listed');
-        const submits = w.backend.submitsFor(healthy.tag);
+        const submits = w.backend.handedFor(healthy.tag);
         const res = await fetch(entry.url, { signal: AbortSignal.timeout(30_000) });
         assert.equal(res.status, 200);
         assertBytes(Buffer.from(await res.arrayBuffer()), healthy.media, 'the Player gets the video Poke the Beast played');
-        assert.equal(w.backend.submitsFor(healthy.tag), submits, 'ready: not handed to AltMount again');
+        assert.equal(w.backend.handedFor(healthy.tag), submits, 'ready: not handed over again');
         assert.ok(lines.some(l => l.step === 'played' && l.title === healthy.title && l.by === undefined), 'the Player\'s showing is not marked as Poke the Beast\'s');
       } finally { w.configData.play = saved; }
     },
@@ -148,7 +148,7 @@ const scenarios = [
         assert.equal(r.json.played?.place, undefined, JSON.stringify(r.json));
         assert.match(r.json.message, /, from a backup indexer's Source; 1 was skipped\.$/, r.json.message);
         assert.equal(r.json.played?.indexer, 'Second', JSON.stringify(r.json));
-        assert.equal(w.backend.submitsFor(failing.tag), 0);
+        assert.equal(w.backend.handedFor(failing.tag), 0);
       });
     },
   },
@@ -191,18 +191,18 @@ const scenarios = [
     id: 'a hunt that ends in an error, not with nothing to play (stopped under way): Poke the Beast says the error, not Pulse Hunt\'s words',
     async run(w) {
       const [slow] = offerMario(w, [{ kind: 'healthy' }]);
-      w.backend.slowImports(slow.tag, 10_000);
+      w.backend.slowPrepares(slow.tag, 10_000);
       try {
         const answer = w.tryIt();
-        for (const until = Date.now() + 10_000; w.backend.submitsFor(slow.tag) === 0 && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
-        assert.ok(w.backend.submitsFor(slow.tag) >= 1, 'the Source was handed to AltMount');
+        for (const until = Date.now() + 10_000; w.backend.preparesFor(slow.tag) === 0 && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
+        assert.ok(w.backend.preparesFor(slow.tag) >= 1, 'the Source was being prepared');
         // A proxy change cancels every hunt under way (settingsUpdater): the hunt ends in "Play entry cancelled".
         (await w.load('play/playEntry')).cancelAllPlayEntryWalks();
         const r = await answer;
         assert.equal(r.status, 200, JSON.stringify(r.json));
         assert.equal(r.json.ok, false, JSON.stringify(r.json));
         assert.equal(r.json.message, 'Poke the Beast ended with an error: Play entry cancelled. Try again.');
-      } finally { w.backend.slowImports(slow.tag, 0); }
+      } finally { w.backend.slowPrepares(slow.tag, 0); }
     },
   },
   {
@@ -244,7 +244,7 @@ const scenarios = [
       assert.equal(played.length, 1, JSON.stringify(played));
       assert.equal(played[0].by, 'try-it', JSON.stringify(played[0]));
       assert.equal(played[0].flow, 'maybe', 'the played line names the Source\'s flow: ' + JSON.stringify(played[0]));
-      assert.match(String(played[0].video), /\.\w+$/, JSON.stringify(played[0]));
+      assert.ok(played[0].video, JSON.stringify(played[0]));
     },
   },
 ];

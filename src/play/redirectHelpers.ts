@@ -13,7 +13,7 @@
  * Self-redirect counters (rc, ci) live INSIDE the envelope so they survive
  * iOS truncation along with the rest of the tile state. Sites 1-3 in the
  * stream handler call `incrementRedirectCounter` to bump them on each
- * redirect; site 6 in the WebDAV proxy-error Regeneration uses
+ * redirect; site 6, the video route's Regeneration, uses
  * `incrementRedirectCounterOnUrl` against a reconstructed URL.
  */
 
@@ -118,7 +118,7 @@ export function incrementRedirectCounter(req: Request, ciOverride?: number): URL
 }
 
 /** Variant of incrementRedirectCounter that mutates an arbitrary URL in place.
- *  Used by site 6 (WebDAV proxy-error Regeneration) where the URL is reconstructed
+ *  Used by site 6 (the video route's Regeneration) where the URL is reconstructed
  *  from the `_fb` query param rather than being the original request URL.
  *  When advanceCi is true, ci is incremented (used for non-404 errors that
  *  should skip the same broken candidate); when false, ci is left as-is. */

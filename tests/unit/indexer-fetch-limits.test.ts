@@ -1,5 +1,5 @@
 // Every request to an indexer goes straight to it, and reads at most a set size and follows at most 5 redirects: an NZB
-// grab and a health check's NZB (src/indexerFetch.ts's fetchFromIndexer), and the searches, the capabilities and the
+// grab (src/indexerFetch.ts's fetchFromIndexer), and the searches, the capabilities and the
 // settings' test search. Each limit is tested at four points: nothing, one under, exactly at, and one over.
 // Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/indexer-fetch-limits.test.ts
 import { test, after, before } from 'node:test';
@@ -9,7 +9,6 @@ import zlib from 'node:zlib';
 import { limits } from '../../src/limits.ts';
 import { fetchFromIndexer, MAX_REDIRECTS } from '../../src/indexerFetch.ts';
 import { grabNzb } from '../../src/backends/nzbGrab.ts';
-import { downloadAndParseNzb } from '../../src/health/nzbParser.ts';
 import { isSourceFailure } from '../../src/backends/types.ts';
 import { UsenetSearcher } from '../../src/parsers/usenetSearcher.ts';
 import { fetchIndexerCaps } from '../../src/parsers/newznabClient.ts';
@@ -145,14 +144,6 @@ for (const sending of SENDINGS) {
     });
   }
 }
-
-test(`a health check's NZB is held to the same limit: exactly at it is read, one over is a Source failure`, async () => {
-  await captureLogs(() => downloadAndParseNzb(`${base}/nzb/${CAP}/gzip?n=${++n}`, 'ua'));
-  await assert.rejects(
-    () => captureLogs(() => downloadAndParseNzb(`${base}/nzb/${CAP + 1}/gzip?n=${++n}`, 'ua')),
-    (e: Error) => isSourceFailure(e) && /larger than the limit/.test(e.message),
-  );
-});
 
 // --- Redirects: 0, 4 and 5 are followed, a 6th is not ---
 

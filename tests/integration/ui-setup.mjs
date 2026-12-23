@@ -1,7 +1,6 @@
 // First-time setup through a real browser, plus the setup state over HTTP.
 // The real Codename: Kaiju server serves the built UI on a fresh install (no user, no provider, no indexer, no TMDB key),
-// runs as with the compose file's built-in AltMount against the stateful fake of AltMount's setup API, and has a fake
-// Usenet provider that checks the login. Headless Chromium, as a first-time viewer, creates the login, enters the provider
+// starts the fake Yamata Reactor as its own, and has a fake Usenet provider that checks the login. Headless Chromium, as a first-time viewer, creates the login, enters the provider
 // once, gets a wrong password refused with the reason and a right one connected, and reloads and comes back later to
 // land on the first unfinished step. A second server on an existing install (an upgrade) checks setup counts as done.
 import assert from 'node:assert/strict';
@@ -35,8 +34,8 @@ const check = async (id, fn) => {
 
 let world, upgraded, browser;
 try {
-  world = await createUiWorld({ root: root, config: FRESH, altmountBuiltIn: true });
-  const { base, altmount, usenet } = world;
+  world = await createUiWorld({ root: root, config: FRESH });
+  const { base, backend, usenet } = world;
   browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await ctx.newPage();
@@ -98,7 +97,7 @@ try {
   await check('a wrong password shows the reason by the form, keeps what was typed, and writes nothing', async () => {
     await fillProvider('not-the-password');
     await provider().getByRole('button', { name: 'Save and test' }).click();
-    await result().getByText('Login failed: the server rejected the password').waitFor();
+    await result().getByText('Login failed: the server rejected the username or password. Check both.').waitFor();
     const p = provider();
     assert.equal(await p.getByLabel('Server address').inputValue(), usenet.host);
     assert.equal(await p.getByLabel('Port').inputValue(), String(usenet.port));
@@ -106,7 +105,7 @@ try {
     assert.equal(await p.getByLabel('Password').inputValue(), 'not-the-password');
     assert.equal(await p.getByLabel(/Connections/).inputValue(), '30');
     assert.deepEqual(usenet.logins, [{ username: USENET_LOGIN.username, ok: false }], 'the provider was asked');
-    assert.deepEqual(altmount.state.providers, [], 'AltMount got nothing');
+    assert.deepEqual(backend.configs.flatMap((c) => c.providers), [], 'the Yamata Reactor was given no provider');
     assert.deepEqual(world.savedProviders(), [], 'Codename: Kaiju kept nothing');
     assert.equal((await api('/api/usenet/provider')).body.provider, null, 'and holds nothing live');
     assert.equal((await api('/api/setup/state')).body.passed.provider, false);
@@ -123,7 +122,7 @@ try {
     await at('/setup/connect', 'Connect');
   });
 
-  await check('the right password shows Connected, and Codename: Kaiju and the fake AltMount both get the provider', async () => {
+  await check('the right password shows Connected, and Codename: Kaiju and the Yamata Reactor both get the provider', async () => {
     await fillProvider(USENET_LOGIN.password);
     await provider().getByRole('button', { name: 'Save and test' }).click();
     await result().getByText('Connected, 30 connections allowed').waitFor();
@@ -132,11 +131,12 @@ try {
     assert.deepEqual(
       { host: kept[0].host, port: kept[0].port, useTLS: kept[0].useTLS, username: kept[0].username, password: kept[0].password, connections: kept[0].connections, enabled: kept[0].enabled, type: kept[0].type },
       { host: usenet.host, port: usenet.port, useTLS: false, ...USENET_LOGIN, connections: 30, enabled: true, type: 'pool' });
-    assert.equal(altmount.state.providers.length, 1, 'AltMount holds one provider');
-    const a = altmount.state.providers[0];
-    // Connection caps: the plan's 30 less the 8 Codename: Kaiju's own checks may hold.
-    assert.deepEqual({ host: a.host, port: a.port, username: a.username, password: a.password, max_connections: a.max_connections, tls: a.tls },
-      { host: usenet.host, port: usenet.port, ...USENET_LOGIN, max_connections: 22, tls: false });
+    const given = backend.configs.at(-1).providers;
+    assert.equal(given.length, 1, 'the Yamata Reactor has one provider');
+    // All of the plan's 30 connections: nothing but the Yamata Reactor talks to the provider.
+    const { host, port, tls, username, password, connections } = given[0];
+    assert.deepEqual({ host, port, tls, username, password, connections },
+      { host: usenet.host, port: usenet.port, tls: false, ...USENET_LOGIN, connections: 30 });
   });
 
   await check('the setup state now says the provider passed', async () => {

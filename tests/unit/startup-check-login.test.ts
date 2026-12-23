@@ -3,26 +3,25 @@
 // login is sent once only, as more could lock the account.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createKaijuBackend, setKaijuBackendForTests } from '../../src/backends/index.js';
 import { testUsenetLogin, type LoginResult } from '../../src/health/usenetLoginTest.js';
 import { startStartupCheck } from '../../src/setup/startupCheck.js';
 import { captureLogs } from './capture-logs.ts';
 
-/** The provider's real answer to one login that ends in `line`. */
+/** What the app makes of one login the provider answers with `line`, asked through the Yamata Reactor. */
 async function answered(line: string): Promise<LoginResult> {
-  const server = net.createServer(socket => {
-    socket.on('error', () => {});
-    socket.on('data', data => socket.write(String(data).startsWith('AUTHINFO USER') ? '381 more\r\n' : `${line}\r\n`));
-    socket.write('200 hello\r\n');
+  const [, code, message] = /^(\d{3}) (.*)$/.exec(line)!;
+  setKaijuBackendForTests({
+    ...createKaijuBackend({ getProviders: () => [] }),
+    loginTest: async () => (code === '281' ? { ok: true, message } : { ok: false, code: Number(code), message }),
   });
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
-    return await testUsenetLogin({ host: '127.0.0.1', port: (server.address() as net.AddressInfo).port, useTLS: false, username: 'made-up', password: 'made-up' });
+    return await testUsenetLogin({ host: 'news.example', port: 563, useTLS: true, username: 'made-up', password: 'made-up' });
   } finally {
-    server.close();
+    setKaijuBackendForTests(null);
   }
 }
 

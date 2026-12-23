@@ -24,7 +24,7 @@ export interface SetupState {
   next: string;
 }
 
-/** Codename: Kaiju has its one Usenet provider (`appProvider`; the built-in AltMount gets the same one). */
+/** Codename: Kaiju has its one Usenet provider (`appProvider`; the Yamata Reactor gets the same one). */
 export function hasMainProvider(): boolean {
   return !!appProvider(configData.healthChecks?.providers ?? []);
 }

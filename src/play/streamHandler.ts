@@ -1,6 +1,6 @@
 /**
  * Stream Handler
- * Main stream preparation pipeline with 302 redirect to WebDAV proxy.
+ * Main stream preparation pipeline with 302 redirect to the video route (/v, src/routes/play.ts).
  * Handles NZB submission -> job polling -> video discovery -> redirect,
  * with Regeneration on failure and self-redirect to reset Stremio's timer.
  */
@@ -11,19 +11,18 @@ import { pipeline } from 'stream';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
-import { getActiveBackend, isSourceFailure, type Backend, type BackendSource } from '../backends/index.js';
-import { getOrCreateStream, isPreparing, evictReadyByVideoPath, setPrepareFn, cleanupExpiredCache, isVideoPathBroken, markVideoPathBroken, clearVideoPathBroken, type PlaySource } from './streamCache.js';
+import { getActiveBackend, isForgottenVideo, isSourceFailure, type Backend, type BackendSource } from '../backends/index.js';
+import { getOrCreateStream, isPreparing, setPrepareFn, cleanupExpiredCache, isVideoPathBroken, markVideoPathBroken, clearVideoPathBroken, type PlaySource } from './streamCache.js';
 import { recall, keyOf, sourcesOf } from './sourceMemory.js';
 import { logPlayed, logPlayFailed } from '../utils/stepTiming.js';
 import { playedFrom, failedFor } from './searchMemory.js';
 import { pressOf, type PlayRecord, type Press } from '../status/plays.js';
 import { getRegenerationGroup, addToRegenerationGroup } from './regeneration.js';
 import { backupsOf } from './backupAsk.js';
-import { getDeliveryLog, WebDav404Error, isPlayEntryActive } from './utils.js';
+import { getDeliveryLog, isPlayEntryActive } from './utils.js';
 import { episodeOf, episodeForTile, playContextOfTile, type PlayContext } from './playContext.js';
-import { claimSession, getSessionPromise, getSessionBackups, playEntryFromCandidates, walkFoundNothing, type PlayBackupStream } from './playEntry.js';
-import { requireHealthySource, SourceOnlyError } from './playTimeCheck.js';
-import { hasBigHole, prepareWithGate, type GateCopy } from './gate.js';
+import { blockedCheckFailure, claimSession, getSessionPromise, getSessionBackups, isHealthyCheck, playEntryFromCandidates, runBackendCheck, SourceOnlyCheckError, walkFoundNothing, type PlayBackupStream } from './playEntry.js';
+import { hasBigHole, preparedAgain } from './playingFile.js';
 import { WalkLimits, WALK_MAX_GRABS } from './walk.js';
 import { grabRelease, markSourceAlone, refusedBy } from './releaseGrab.js';
 import { linkedSource, linkRefsOf } from './streamLinks.js';
@@ -299,26 +298,32 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
       return ready;
     } catch (err) {
       markVideoPathBroken(ready.videoPath);
-      if (!isSourceFailure(err)) throw err;
+      if (!isSourceFailure(err) && !isForgottenVideo(err)) throw err;
     }
   }
 
   // Steps 1-3: hand the Source to the Backend and wait for its video, with no time limit of Codename: Kaiju's
-  // (AltMount's prepare timeout is the limit; keep-alive answers the player meanwhile).
+  // (the Backend's own is the limit; keep-alive answers the player meanwhile).
   // The grab sorts the indexer's answer as the Play entry's Walk does; the check and the Backend use its NZB.
   // A Release: the Source whose NZB was fetched is the one checked and handed over.
   let fetched: BackendSource;
-  let gate: GateCopy | undefined;
   for (;;) {
     const grabbed = await grabForWalk(playSource, walk, play, logPrefix);
     fetched = { ...source, nzbUrl: grabbed.nzbUrl, indexerName: grabbed.indexerName };
     // Play-time check: a Source is checked before the Backend gets it, never handed over unchecked.
     // It is the only health check, so it runs whatever the Regeneration setting.
     try {
-      gate = await requireHealthySource(fetched, logPrefix);
+      const result = await runBackendCheck(backend.check, fetched);
+      if (!isHealthyCheck(result)) {
+        console.log(`${logPrefix}❌ Play-time check: ${result.status} (${result.message}) — not handed to the Backend`);
+        if (result.status !== 'blocked') throw new Error(`Play-time check could not check the Source: ${result.message}`);
+        const failure = blockedCheckFailure(result);
+        throw result.sourceOnly ? new SourceOnlyCheckError(failure) : failure;
+      }
+      console.log(`${logPrefix}✅ Play-time check: healthy (${result.message})`);
       break;
     } catch (err) {
-      if (!(err instanceof SourceOnlyError)) throw err;
+      if (!(err instanceof SourceOnlyCheckError)) throw err;
       // This indexer's NZB alone is at fault: its Source is dead, and the Release is grabbed from another indexer.
       const left = markSourceAlone(playSource, grabbed, play, err.failure);
       if (left.every(i => walk?.skips(i))) throw err;
@@ -326,26 +331,15 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
     }
   }
 
+  const video = await backend.prepare(fetched, { logPrefix });
   // Step 4: Verify the video is actually servable (first byte).
-  const probe = async (v: StreamData): Promise<void> => {
-    try {
-      await backend.probe(v, { logPrefix, title, source: fetched.indexerName });
-    } catch (err) {
-      markVideoPathBroken(v.videoPath);
-      throw err;
-    }
-  };
-  let video: StreamData;
-  if (gate) {
-    // Under the Distributor's gate it plays only once AltMount has it ready and the gate opened (gate.ts).
-    video = await prepareWithGate(gate, backend, { source: playSource, play }, {
-      prepare: (stop, onJob, gateUpload) => backend.prepare(fetched, { logPrefix, stop, onJob, gateUpload }),
-      probe,
-    });
-  } else {
-    video = await backend.prepare(fetched, { logPrefix });
-    await probe(video);
+  try {
+    await backend.probe(video, { logPrefix, title, source: fetched.indexerName });
+  } catch (err) {
+    markVideoPathBroken(video.videoPath);
+    throw err;
   }
+  preparedAgain(video.videoPath);
 
   const totalElapsed = Math.round((Date.now() - budgetStart) / 1000);
   console.log(`${logPrefix}\u2705 Stream ready (${backend.label}): ${named(title)} (${totalElapsed}s total)\n`);
@@ -1015,11 +1009,6 @@ export async function handleStream(
       if (isClientDisconnect(error)) {
         shouldLogStreamRequest(candidate.title, 'disconnect');
         return;
-      }
-
-      // WebDAV 404 during inline proxy — evict stale cache, loop continues to next candidate
-      if (error instanceof WebDav404Error) {
-        evictReadyByVideoPath((error as WebDav404Error).videoPath);
       }
 
       const err = error as Error;

@@ -59,6 +59,43 @@ test('a chain of episodes names only its own; a range names every one between it
   }
 });
 
+test('an episode written with no E is read: S0407 is S04E07 and S01071 is S01E71', () => {
+  // Invented names but The Wire's, the same as the quick check's copy is tested on (test_an_episode_written_with_no_e)
+  const wire = (season: number, episode: number): FlowTitle => ({ type: 'series', name: 'The Wire', season, episode });
+  for (const [release, season, episode, why] of [
+    ['The.Wire.S0407.1080p.BluRay.DD5.1.x264-CtrlHD', 4, 7, ''],
+    ['The.Wire.S0407.mkv', 4, 7, ''],
+    ['the wire s01071 720p', 1, 71, ''],
+    ['The.Wire.S0407.mkv', 4, 8, 'it is S04E07, not S04E08'],
+    ['The.Wire.S01071.mkv', 10, 71, 'it is S01E71, not S10E71'],
+    // Only where no episode is written plainly
+    ['The.Wire.S04E08.S0407.mkv', 4, 7, 'it is S04E08, not S04E07'],
+    ['The.Wire.4x08.S0407.mkv', 4, 7, 'it is S04E08, not S04E07'],
+    // A year is no episode, nor is a longer number, a resolution or the end of another word
+    ['The.Wire.S2024.1080p.mkv', 20, 24, 'the name "The Wire" is not followed by a season or episode'],
+    ['The.Wire.S1987.1080p.mkv', 19, 87, 'the name "The Wire" is not followed by a season or episode'],
+    ['The.Wire.S040712.mkv', 4, 7, 'the name "The Wire" is not followed by a season or episode'],
+    ['The.Wire.S1080p.mkv', 10, 80, 'the name "The Wire" is not followed by a season or episode'],
+    ['The.Wire.XS0407.mkv', 4, 7, 'the name "The Wire" is not followed by a season or episode'],
+    ['The.Wire.S04.1080p-S1234', 4, 7, ''], // a season pack stays one
+  ] as const) assert.equal(strictMatch(release, wire(season, episode)).why, why, `${release} as S${season}E${episode}`);
+});
+
+test('a hidden release whose video file is named S0407 goes from maybe to sure, and another episode\'s does not', () => {
+  const title: FlowTitle = { type: 'series', name: 'The Wire', season: 4, episode: 7 };
+  const [maybe] = markSources([{ title: '9f3a07bce41d' }], title);
+  assert.equal(maybe.flow, 'maybe');
+  assert.deepEqual([videoProof(maybe, 'The.Wire.S0407.mkv', title)?.flow, videoProof(maybe, 'The.Wire.S0407.mkv', title)?.proof], ['sure', 'nzb video']);
+  assert.equal(videoProof(maybe, 'The.Wire.S0408.mkv', title), undefined);
+});
+
+test('a release named S0407 is kept by the name filter and marked sure; extra proof never makes another episode\'s sure', () => {
+  const title: FlowTitle = { type: 'series', name: 'The Wire', season: 4, episode: 7 };
+  const right = 'The.Wire.S0407.1080p.BluRay.DD5.1.x264-CtrlHD', other = 'The.Wire.S0408.1080p.BluRay.DD5.1.x264-CtrlHD';
+  assert.equal(withFlowTitle(title, () => nameKeeps('The Wire', right)), true);
+  assert.deepEqual(markSources([{ title: right }, { title: other, foundBy: ['id:tvdb'] }], title).map(s => s.flow), ['sure', 'maybe']);
+});
+
 /** The first row of the table for this release and label. */
 function row(release: string, label: string): Row {
   const found = table().find(r => r.release === release && r.label === label);

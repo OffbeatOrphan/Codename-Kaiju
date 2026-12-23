@@ -78,7 +78,7 @@ try {
     await ctx.close();
   });
 
-  await check('with AltMount down the verdict says nothing can play; when it is back, Check again says so', async () => {
+  await check('with the Yamata Reactor down the verdict says nothing can play; when it is back, Check again says so', async () => {
     const { ctx, page } = await open();
     await page.goto(base + '/status');
     await verdict(page).getByText('Everything plays. One indexer is failing.').waitFor({ timeout: 30_000 });
@@ -86,9 +86,9 @@ try {
     try {
       await page.getByRole('button', { name: 'Check again' }).click();
       const v = verdict(page);
-      await v.getByText('Nothing can play: AltMount is not answering.').waitFor({ timeout: 30_000 });
+      await v.getByText('Nothing can play: Yamata Reactor is not answering.').waitFor({ timeout: 30_000 });
       const connections = page.getByRole('region', { name: 'Connections' });
-      await connections.getByText('Not answering').waitFor();
+      await connections.getByRole('listitem').filter({ hasText: /^Yamata Reactor/ }).getByText('Not answering', { exact: true }).waitFor();
     } finally {
       world.backend.setDown(false);
     }
@@ -119,7 +119,10 @@ try {
   offer('status-tv', TV_GOOD);
   // Three whose video is still to come when the history is cleared: one that then plays, one that then fails, one pressed again.
   const COMING = ['plays', 'fails', 'again'].map((how) => ({ tag: `status-${how}`, title: `Codename.Kaiju.Status.Coming.${how}.2026.1080p.WEB-DL.H264-GRP` }));
-  for (const { tag, title } of COMING) offer(tag, title);
+  for (const { tag, title } of COMING) {
+    if (tag === 'status-fails') links[tag] = linkContents({ nzbUrl: world.backend.addRefused(tag, title), title, indexerName: 'Fake indexer' });
+    else offer(tag, title);
+  }
   await world.restart(); // the server reads the links' Sources when it starts
 
   await check('recent plays show a play that played in N s and a failed play with its reason; Today counts them', async () => {
@@ -160,15 +163,16 @@ try {
     await ctx.close();
   });
 
-  await check('Clear cache says what it cleared, and a second press finds it empty', async () => {
+  await check('Clear cache says what it cleared, and a second press finds no search and no Source left', async () => {
     const { ctx, page } = await open();
     await page.goto(base + '/status');
     const rail = page.getByRole('region', { name: 'Codename: Kaiju' });
     await rail.getByRole('button', { name: 'Clear cache' }).click();
     // The play above left its Source remembered ready.
-    await rail.getByText(/^Cleared \d+ saved search(es)? and what it remembered of [1-9]\d* Sources?\. Settings stay\.$/).waitFor();
+    await rail.getByText(/^Cleared \d+ saved search(es)?, what it remembered of [1-9]\d* Sources?, and [\d.]+ MB of cached video\. Settings stay\.$/).waitFor();
     await rail.getByRole('button', { name: 'Clear cache' }).click();
-    await rail.getByText('The cache was already empty. Settings stay.').waitFor();
+    // The fake Yamata Reactor says it freed 1 MB at every press.
+    await rail.getByText(/^Cleared [\d.]+ MB of cached video\. Settings stay\.$/).waitFor();
     await ctx.close();
   });
 
@@ -296,14 +300,15 @@ try {
     const history = async () => (await (await api('/api/status')).json()).plays.map((p) => [p.title, p.result]);
     const clear = async () => assert.equal((await api('/api/status/clear-history', { method: 'POST' })).status, 200);
     const [plays, fails, again] = COMING;
-    for (const { tag } of COMING) world.backend.slowImports(tag, 60_000);
-    /** Press an entry and wait until its import is under way: `video` is the bytes the Player gets, still to come. */
+    // Each one's NZB stops halfway until its release() is called, so its video comes, or fails, only after the clearing.
+    const release = Object.fromEntries(COMING.map(({ tag }) => [tag, world.backend.stallGrabs(tag)]));
+    /** Press an entry and wait until its NZB is being fetched: `video` is the bytes the Player gets, still to come. */
     const pressed = async ({ tag, title }, signal) => {
       const video = fetch(`${base}/${user.manifestKey}/play/stream/${encodeURIComponent(title)}?t=${links[tag]}`, { signal })
         .then(async (r) => { assert.equal(r.status, 200); return (await r.arrayBuffer()).byteLength; });
       video.catch(() => {});
-      for (const until = Date.now() + 20_000; world.backend.queued(tag) !== 'processing';) {
-        assert.ok(Date.now() < until, `${tag}'s import under way within 20 s`);
+      for (const until = Date.now() + 20_000; !world.backend.grabs.some((g) => g.tag === tag);) {
+        assert.ok(Date.now() < until, `${tag}'s NZB asked for within 20 s`);
         await new Promise((r) => setTimeout(r, 25));
       }
       return { video };
@@ -312,7 +317,7 @@ try {
     // Its video comes after the clearing: it plays, and neither it nor a seek in it is written into the history.
     const film = await pressed(plays);
     await clear();
-    world.backend.finishImport(plays.tag);
+    release[plays.tag]();
     assert.equal(await film.video, 64 * 1024, 'the film itself is not touched');
     assert.deepEqual(await history(), [], 'it was pressed before the clearing');
     await press(plays.tag, plays.title);
@@ -322,7 +327,7 @@ try {
     // Its video never comes: no failed play is written either. Pressed again after that, it is a play of its own.
     const lost = await pressed(fails);
     await clear();
-    world.backend.giveUp(fails.tag);
+    release[fails.tag]();
     assert.notEqual(await lost.video, 64 * 1024, 'the failure video');
     assert.deepEqual(await history(), [], 'its failure is not written');
     await press(fails.tag, fails.title);
@@ -334,10 +339,9 @@ try {
     await clear();
     left.abort();
     const second = await pressed(again);
-    world.backend.finishImport(again.tag);
+    release[again.tag]();
     assert.equal(await second.video, 64 * 1024);
     assert.deepEqual(await history(), [[again.title, 'played']]);
-    for (const { tag } of COMING) world.backend.slowImports(tag, 0);
   });
 
   await check('the search box finds Clear history and Enter puts focus on its button, which asks', async () => {

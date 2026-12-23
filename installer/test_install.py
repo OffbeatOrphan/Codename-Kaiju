@@ -34,11 +34,21 @@ PNG = b'\x89PNG\r\n\x1a\nCodename: Kaiju'
 WALL = 1_800_000_000  # the stand-in's wall clock at the start, in seconds since 1970
 
 
-def version_compose():
-    """The Version's compose file, made by the publishing script from the development one: project codename-kaiju, no
-    build line, Codename: Kaiju's image by fingerprint and AltMount's by tag and fingerprint, as its pin is."""
+# AltMount's image as the compose files up to 0.8.0 name it, by tag and fingerprint
+ALTMOUNT_IMAGE = 'ghcr.io/kipsilabs/altmount:v0.4.0@sha256:2cf1660dcd19a453608a5111edb9dcbe3f7071c4f2d8b018bc3c685f9e89bcf3'
+ALTMOUNTS_LINES = re.compile(r'^    depends_on:\n      altmount: .*\n|^(?:  #.*\n)*  altmount:\n(?:    .*\n)*', re.M)
+
+
+def version_compose(number='0.1.0', image=APP_IMAGE, altmount=None):
+    """The compose file of Version `number`, made by the publishing script from the development one: project
+    codename-kaiju, no build line, Codename: Kaiju's image by fingerprint, one container, as from 0.9.0 on. With
+    `altmount`, an image, it has AltMount's container too, as a Version up to 0.8.0 has."""
     with open(os.path.join(REPO, 'docker-compose.yml')) as f:
-        return publishversion.version_compose(f.read(), '0.1.0', APP_IMAGE)[0]
+        text = publishversion.version_compose(f.read(), number, image)
+    text = ALTMOUNTS_LINES.sub('', text)  # the development file may still have AltMount: 0.9.0's has not
+    return text if altmount is None else (
+        f'{text}  altmount:\n    image: {altmount}\n    environment:\n      PUID: "${{CODENAME_KAIJU_UID:-1000}}"\n'
+        '      PGID: "${CODENAME_KAIJU_GID:-1000}"\n    volumes: ["./altmount:/config"]\n    restart: unless-stopped\n')
 
 
 with open(codename_kaiju.__file__, 'rb') as _f:
@@ -53,7 +63,7 @@ def release_files(tag, compose, signature=None, rescue=None, key=None):
     rescue = RESCUE if rescue is None else rescue
     def fingerprint(data):
         return 'sha256:' + hashlib.sha256(data).hexdigest()
-    version = {'version': tag[1:], 'commit': 'c' * 40, 'codename_kaiju': APP_IMAGE, 'altmount': 'altmount@sha256:' + 'e' * 64,
+    version = {'version': tag[1:], 'commit': 'c' * 40, 'codename_kaiju': APP_IMAGE, **({'altmount': ALTMOUNT_IMAGE} if ALTMOUNT_IMAGE in compose else {}),
                'compose': fingerprint(compose.encode()), 'helper': fingerprint(PROGRAM), 'rescue': fingerprint(rescue),
                'place': 'https://api.github.com/repos/OffbeatOrphan/Codename-Kaiju/releases'}
     files = {'codename-kaiju-version.json': json.dumps(version).encode(), 'docker-compose.yml': compose.encode(),
@@ -275,8 +285,7 @@ class FakeLaptop(codename_kaiju.Laptop):
                     return super().run(['sleep', '30'])
             return (1, '', self.up_fails) if self.up_fails else (0, '', '')
         if argv[:2] == ['docker', 'compose'] and 'ps' in argv:
-            return 0, ('{"Service":"altmount","State":"running","Health":"healthy"}\n'
-                       '{"Service":"codename-kaiju","State":"exited","Health":""}'), ''
+            return 0, '{"Service":"codename-kaiju","State":"exited","Health":""}\n', ''
         if argv[:2] == ['docker', 'compose'] and 'logs' in argv:
             log = [f'codename-kaiju-1  | log line {i}' for i in range(1, 101)]
             tail = int(argv[argv.index('--tail') + 1]) if '--tail' in argv else len(log)
@@ -297,8 +306,10 @@ class FakeLaptop(codename_kaiju.Laptop):
 
     # --- Docker's own things
     def compose_up(self, folder, argv=()):
-        """What compose up leaves: the folder's images pulled, its network, and its two containers, running; when compose
-        up fails or runs out of time, AltMount running and Codename: Kaiju made but never started (a half install).
+        """What compose up leaves: the folder's images pulled, its network, and a container for each of its services, running;
+        when compose up fails or runs out of time, Codename: Kaiju made but never started (a half install), or, when out of
+        time while `starting`, running. A container of the project whose service is gone (an orphan) is left as it is,
+        without `--remove-orphans`.
         As Compose reads them: the files `-f` names, else the folder's docker-compose.yml and, when there, its
         docker-compose.override.yml on top; the project `-p` names, else the first file's `name:`."""
         argv = list(argv)
@@ -313,7 +324,10 @@ class FakeLaptop(codename_kaiju.Laptop):
             refs.update(re.findall(r'^  ([\w-]+):\n(?:    .*\n|\s*\n|    #.*\n)*?    image: (\S+)$', text, re.M))
         self.images.update(stored(r) for r in refs.values())
         self.networks = [n for n in self.networks if n[0] != f'{project}_default'] + [(f'{project}_default', project)]
-        for name, state in (('altmount', 'running'), ('codename-kaiju', 'created' if self.up_fails or self.up_too_slow else 'running')):
+        if '--remove-orphans' in argv:
+            self.containers = [c for c in self.containers if c['project'] != project or c['name'] in {f'{project}-{n}-1' for n in refs}]
+        for name in sorted(refs):
+            state = 'created' if name == 'codename-kaiju' and self.up_fails else 'running'
             self.containers = [c for c in self.containers if c['name'] != f'{project}-{name}-1']
             self.containers.append(dict(name=f'{project}-{name}-1', project=project, state=state, working_dir=folder,
                                         image=refs[name]))
@@ -491,18 +505,19 @@ def values(text):
 
 
 class FirstInstall(Install):
-    def test_it_makes_the_folder_with_the_versions_compose_file_its_values_and_empty_settings_folders_all_the_users(self):
+    def test_it_makes_the_folder_with_the_versions_compose_file_its_values_and_an_empty_settings_folder_all_the_users(self):
         code, out = self.install()
         self.assertEqual(code, 0, out)
         folder = self.laptop.at_start  # ~/codename-kaiju as compose found it
-        self.assertEqual([a[-2:] for a in self.laptop.ran if 'up' in a], [['up', '-d']])
+        self.assertEqual([a[-2:] for a in self.laptop.ran if 'up' in a], [['-d', '--remove-orphans']])
         self.assertEqual(folder['docker-compose.yml'], version_compose())  # untouched: fingerprints as downloaded
         self.assertIn(APP_IMAGE, folder['docker-compose.yml'])
         self.assertEqual(values(folder['.env']), {'CODENAME_KAIJU_PORT': '1337', 'CODENAME_KAIJU_UID': str(UID),
                                                   'CODENAME_KAIJU_GID': str(GID)})
         # config/helper.json: the desktop's sleep fact, written before the helper starts writing the same file
-        self.assertEqual(sorted(folder), ['.env', 'altmount/', 'codename-kaiju-version.json', 'config/', 'config/helper-alive',
-                                          'config/helper.json', 'docker-compose.yml'])
+        self.assertEqual(sorted(folder), ['.env', 'codename-kaiju-version.json', 'config/', 'config/helper-alive', 'config/helper.json',
+                                          'docker-compose.yml'])  # no altmount/: only a folder from 0.8.0 or before has one
+        self.assertEqual([c['name'] for c in self.laptop.containers], ['codename-kaiju-codename-kaiju-1'])
         made = {'codename-kaiju', *(os.path.join('codename-kaiju', f.rstrip('/')) for f in folder)}
         self.assertEqual({p: self.laptop.owners.get(p) for p in made}, {p: (UID, GID) for p in made})
         self.assertIn(RELEASE + 'docker-compose.yml', self.laptop.asked)
@@ -595,17 +610,13 @@ class ComposeReadsTheFolder(Install):
         folder = self.laptop.at_start
         text = interpolate(folder['docker-compose.yml'], values(folder['.env']))
         self.assertIn('ports: ["1338:1337"]', service(text, 'codename-kaiju'))
-        self.assertIn(f'PUID: "{UID}"', service(text, 'altmount'))
-        self.assertIn(f'PGID: "{GID}"', service(text, 'altmount'))
         self.assertIn(f'\n    user: "{UID}:{GID}"\n', service(text, 'codename-kaiju'))  # its files are the user's too
 
     def test_the_development_compose_file_with_no_such_values_starts_as_a_user(self):
         with open(os.path.join(REPO, 'docker-compose.yml')) as f:
             text = interpolate(f.read(), {})
         self.assertIn('ports: ["1337:1337"]', service(text, 'codename-kaiju'))
-        self.assertIn('PUID: "1000"', service(text, 'altmount'))
-        self.assertIn('PGID: "1000"', service(text, 'altmount'))
-        self.assertIn('\n    user: "1000:1000"\n', service(text, 'codename-kaiju'))  # no longer root: a folder with no .env gets 1000, as AltMount does
+        self.assertIn('\n    user: "1000:1000"\n', service(text, 'codename-kaiju'))  # no longer root: a folder with no .env gets 1000
 
 
 class ComposeIsPinned(Install):
@@ -703,10 +714,10 @@ class Start(Install):
         self.assertGreaterEqual(self.laptop.clock, 180)
 
     def test_compose_failing_to_start_it_says_composes_words_and_what_is_not_running(self):
-        self.laptop.up_fails = 'dependency failed to start: container codename-kaiju-altmount-1 is unhealthy'
+        self.laptop.up_fails = 'Error response from daemon: port is already allocated'
         code, out = self.install()
         self.assertEqual(code, 1)
-        self.assertIn('Codename: Kaiju did not start:\n  dependency failed to start: container codename-kaiju-altmount-1 is unhealthy',
+        self.assertIn('Codename: Kaiju did not start:\n  Error response from daemon: port is already allocated',
                       out)
         self.assert_says_what_is_not_running(out)
 
@@ -881,9 +892,7 @@ class TheEnd(Install):
         self.assertNotIn('http://172.17.0.1', end)
 
 
-# AltMount's image as the Version's compose file names it, by tag and fingerprint, and as Docker keeps it once pulled
-ALTMOUNT_IMAGE = re.search(r'image: (ghcr\.io/kipsilabs/altmount:\S+@sha256:\w+)$', version_compose(), re.M).group(1)
-ALTMOUNT_KEPT = stored(ALTMOUNT_IMAGE)
+ALTMOUNT_KEPT = stored(ALTMOUNT_IMAGE)  # as Docker keeps it once pulled
 
 
 def tree(folder):
@@ -901,8 +910,11 @@ def tree(folder):
 class DockerWorld(Install):
     """A computer whose Docker holds the user's own things beside Codename: Kaiju's."""
 
+    ALTMOUNT = None  # its image, when the Version installed is one that runs it in a container of its own (up to 0.8.0)
+
     def setUp(self):
         super().setUp()
+        self.laptop.downloads = release_files(TAG, version_compose(altmount=self.ALTMOUNT))
         # the user's own Docker things, and the development copy (project codename-kaiju-dev): none of them Codename: Kaiju's to take
         self.laptop.containers = [
             dict(name='photos-web-1', project='photos', state='running', working_dir='/srv/photos', image='nginx:1.27'),
@@ -924,10 +936,13 @@ class DockerWorld(Install):
         """A full install, with settings the user made since."""
         code, out = self.install()
         self.assertEqual(code, 0, out)
-        for path, text in (('config/settings.json', '{"apiKey": "made-up"}'), ('altmount/config.yaml', 'made: up\n')):
-            with open(os.path.join(self.folder, path), 'w') as f:
-                f.write(text)
-        self.assertEqual(len(self.laptop.containers), 5)
+        with open(os.path.join(self.folder, 'config', 'settings.json'), 'w') as f:
+            f.write('{"apiKey": "made-up"}')
+        if self.ALTMOUNT:  # as that Version's own program makes the folder, and its AltMount writes in it
+            os.makedirs(os.path.join(self.folder, 'altmount'), 0o700, exist_ok=True)
+            with open(os.path.join(self.folder, 'altmount', 'config.yaml'), 'w') as f:
+                f.write('made: up\n')
+        self.assertEqual(len(self.laptop.containers), 5 if self.ALTMOUNT else 4)
         return snapshot(self.folder)
 
     def assert_only_codename_kaiju_is_gone(self):
@@ -935,9 +950,11 @@ class DockerWorld(Install):
 
 
 class Remove(DockerWorld):
-    """The second line: it takes off the compose project codename-kaiju (containers, network), the two images its
-    compose file names by fingerprint, the icon and the helper, keeps ~/codename-kaiju with the settings and says where, and
-    touches nothing else of Docker's."""
+    """The second line: it takes off the compose project codename-kaiju (containers, network), the images its
+    compose file names by fingerprint (two, for a Version with AltMount beside it), the icon and the helper, keeps
+    ~/codename-kaiju with the settings and says where, and touches nothing else of Docker's."""
+
+    ALTMOUNT = ALTMOUNT_IMAGE
 
     def assert_icon_and_helper_gone(self):
         for path in ('.local/share/applications/codename-kaiju.desktop', '.local/share/icons/codename-kaiju.png'):
@@ -1110,7 +1127,7 @@ class Remove(DockerWorld):
         self.assertIn(f'Kept {self.folder}', out)
 
     def test_a_remove_after_a_half_install_takes_what_is_there_and_says_what_was_already_gone(self):
-        self.laptop.up_fails = 'dependency failed to start: container codename-kaiju-altmount-1 is unhealthy'
+        self.laptop.up_fails = 'Error response from daemon: port is already allocated'
         self.assertEqual(self.install()[0], 1)  # stopped after compose up: no icon yet
         code, out = self.remove()
         self.assertEqual(code, 0, out)
@@ -1212,7 +1229,7 @@ class SecondInstall(DockerWorld):
         `listening` taken by something else."""
         kept = self.installed()
         self.assertEqual(self.remove()[0], 0)
-        newer = version_compose().replace(APP_IMAGE, APP_IMAGE.replace('a' * 64, 'b' * 64))
+        newer = version_compose(image=APP_IMAGE.replace('a' * 64, 'b' * 64))
         self.laptop.downloads = release_files(TAG, newer)
         self.laptop.listening = set(listening)
         return kept, newer
@@ -1256,17 +1273,16 @@ class SecondInstall(DockerWorld):
 
 
 class SettingsCopiedFirst(DockerWorld):
-    """An install over a kept folder copies the settings first, so the step by hand from 0.1.0 (which has no Updater) to
-    the next Version has a way back."""
+    """An install over a kept folder copies the settings first, so the step by hand from 0.1.0 to the next Version has a
+    way back. 0.1.0 stands for a Version up to 0.8.0, with AltMount beside it; the next for 0.9.0, without."""
 
+    ALTMOUNT = ALTMOUNT_IMAGE
     NEXT, NEXT_IMAGE = 'v0.1.1', APP_IMAGE.replace('a' * 64, 'b' * 64)
 
     def setUp(self):
         super().setUp()
         self.copies = os.path.join(self.folder, 'copies')
-        with open(os.path.join(REPO, 'docker-compose.yml')) as f:
-            text = publishversion.version_compose(f.read(), '0.1.1', self.NEXT_IMAGE)[0]
-        self.laptop.downloads.update(release_files(self.NEXT, text))
+        self.laptop.downloads.update(release_files(self.NEXT, version_compose('0.1.1', self.NEXT_IMAGE)))
 
     def install_tag(self, tag):
         self.laptop.asked.clear()
@@ -1342,9 +1358,23 @@ class SettingsCopiedFirst(DockerWorld):
         left, = (d for d in os.listdir(self.folder) if d.startswith('left-'))  # the newer settings: set aside, not lost
         self.assertIn(b'moved forward', now[f'{left}/altmount/altmount.db'])
 
+    def test_the_way_back_brings_altmounts_folder_back_also_when_it_was_thrown_away_since(self):
+        """0.9.0 has no use for it, so its user may have made room. The line must not stop halfway for want of it."""
+        kept = self.used_and_removed()
+        code, out = self.install_tag(self.NEXT)
+        self.assertEqual(code, 0, out)
+        shutil.rmtree(os.path.join(self.folder, 'altmount'))
+        self.assertEqual(self.remove()[0], 0)
+        subprocess.run(['sh', '-c', self.way_back(out)[1]], check=True, cwd='/', capture_output=True)
+        now = tree(self.folder)
+        for path in (p for p in kept if p.startswith(('config', 'altmount'))):
+            self.assertEqual(now[path], kept[path], path)
+        left, = (d for d in os.listdir(self.folder) if d.startswith('left-'))
+        self.assertEqual(os.listdir(os.path.join(self.folder, left)), ['config'])
+
     def test_a_new_version_that_does_not_start_says_the_way_back(self):
         self.used_and_removed()
-        self.laptop.up_fails = 'container codename-kaiju-altmount-1 is unhealthy'
+        self.laptop.up_fails = 'Error response from daemon: port is already allocated'
         code, out = self.install_tag(self.NEXT)
         self.assertEqual(code, 1)
         with open(os.path.join(self.copy(), 'HOW-TO-GO-BACK.txt')) as f:
@@ -1468,11 +1498,10 @@ class SettingsCopiedFirst(DockerWorld):
         self.assertEqual(facts[0], (UID, GID))
         self.assertEqual(at_up, {p: ((UID, GID), 0) for p in at_up})
 
-    def test_a_first_installs_settings_folders_are_open_to_the_user_only(self):
+    def test_a_first_installs_settings_folder_is_open_to_the_user_only(self):
         code, out = self.install()
         self.assertEqual(code, 0, out)
-        for name in ('config', 'altmount'):  # whatever mode AltMount gives the files it writes inside
-            self.assertEqual(os.stat(os.path.join(self.folder, name)).st_mode & 0o777, 0o700, name)
+        self.assertEqual(os.stat(os.path.join(self.folder, 'config')).st_mode & 0o777, 0o700)
 
     def test_a_first_install_copies_nothing(self):
         code, out = self.install()
@@ -1481,9 +1510,67 @@ class SettingsCopiedFirst(DockerWorld):
         self.assertNotIn('go back', out)
 
 
+class OneContainer(DockerWorld):
+    """From 0.9.0 on Codename: Kaiju is one container with one settings folder. A folder that never had AltMount is never given
+    an empty altmount/, by no line; one left by 0.8.0 is copied and kept as the settings are."""
+
+    NEXT = 'v0.1.1'
+
+    def setUp(self):
+        super().setUp()
+        self.laptop.downloads.update(release_files(self.NEXT, version_compose('0.1.1', APP_IMAGE.replace('a' * 64, 'b' * 64))))
+
+    def install_tag(self, tag):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = codename_kaiju.main(['install', tag], self.laptop)
+        self.assertEqual(code, 0, out.getvalue())
+        return out.getvalue()
+
+    def never_had_altmount(self):
+        self.assertEqual([p for p in snapshot(self.home) if 'altmount' in p], [])
+
+    def test_an_install_a_removal_the_next_version_and_the_way_back_need_no_altmount(self):
+        kept = self.installed()
+        self.never_had_altmount()
+        self.assertEqual(self.remove()[0], 0)
+        self.assert_only_codename_kaiju_is_gone()
+        out = self.install_tag(self.NEXT)
+        name, = os.listdir(os.path.join(self.folder, 'copies'))
+        copy = os.path.join(self.folder, 'copies', name)
+        self.assertEqual(sorted(os.listdir(copy)), ['.env', 'HOW-TO-GO-BACK.txt', 'codename-kaiju-version.json', 'config', 'docker-compose.yml'])
+        with open(os.path.join(copy, 'HOW-TO-GO-BACK.txt')) as f:
+            way = f.read()
+        self.assertIn(way.strip(), out)
+        self.assertNotIn('altmount', way)
+        with open(os.path.join(self.folder, 'config', 'settings.json'), 'w') as f:
+            f.write('changed in 0.1.1')
+        self.assertEqual(self.remove()[0], 0)
+        self.laptop.clock += 60  # the next copy has a name of its own
+        subprocess.run(['sh', '-c', re.search(r'^ +(cd .+)$', way, re.M).group(1)], check=True, cwd='/', capture_output=True)
+        self.install_tag(TAG)
+        now = snapshot(self.folder)
+        self.assertEqual((now['config/settings.json'], now['docker-compose.yml']), (kept['config/settings.json'], version_compose()))
+        self.never_had_altmount()
+
+    def test_an_altmount_folder_left_by_0_8_0_is_copied_and_kept_and_its_stopped_container_goes(self):
+        """0.8.0's containers were stopped by hand rather than removed, and 0.9.0's install line copied over them."""
+        self.laptop.downloads = {**self.laptop.downloads, **release_files(TAG, version_compose(altmount=ALTMOUNT_IMAGE))}
+        with mock.patch.object(self, 'ALTMOUNT', ALTMOUNT_IMAGE):
+            self.installed()
+        for c in self.laptop.containers:
+            c['state'] = 'exited'
+        out = self.install_tag(self.NEXT)
+        self.assertEqual([c['name'] for c in self.laptop.containers if c['project'] == 'codename-kaiju'], ['codename-kaiju-codename-kaiju-1'])
+        name, = os.listdir(os.path.join(self.folder, 'copies'))
+        now = snapshot(self.folder)
+        self.assertEqual((now['altmount/config.yaml'], now[f'copies/{name}/altmount/config.yaml']), ('made: up\n', 'made: up\n'))
+        self.assertIn(f'copies/{name}/altmount', out)
+
+
 class LinksInTheFolder(DockerWorld):
-    """The program runs as root, and Codename: Kaiju's and AltMount's containers can write config/ and altmount/ (an
-    older Version as root): a link planted in the folder never makes the install write, or give the user, a file outside it: a flaw in
+    """The program runs as root, and Codename: Kaiju's container can write config/, and an older Version's AltMount could write
+    altmount/ (older ones as root): a link planted in the folder never makes the install write, or give the user, a file outside it: a flaw in
     Codename: Kaiju never becomes control of the computer."""
 
     def setUp(self):
@@ -1532,19 +1619,23 @@ class LinksInTheFolder(DockerWorld):
         elsewhere = os.path.join(self.laptop.root, 'etc', 'cron.d')
         os.makedirs(elsewhere)
         os.makedirs(self.folder)
-        os.symlink(elsewhere, os.path.join(self.folder, 'config'))
-        code, out = self.install()
-        self.assertEqual(code, 1, out)
-        self.assertIn(f"{os.path.join(self.folder, 'config')} is a link", out)
-        self.assertEqual(os.listdir(elsewhere), [])
-        self.assertNotIn('/etc/cron.d', self.laptop.owners)
-        self.assertFalse([a for a in self.laptop.ran if 'up' in a], 'compose was started')
+        for name in ('config', 'altmount'):
+            with self.subTest(name=name):
+                os.symlink(elsewhere, os.path.join(self.folder, name))
+                code, out = self.install()
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{os.path.join(self.folder, name)} is a link", out)
+                self.assertEqual(os.listdir(elsewhere), [])
+                self.assertNotIn('/etc/cron.d', self.laptop.owners)
+                self.assertFalse([a for a in self.laptop.ran if 'up' in a], 'compose was started')
+                os.unlink(os.path.join(self.folder, name))
 
     def test_a_put_back_neither_copies_nor_gives_away_what_a_link_in_the_settings_points_at(self):
         self.installed()
         self.assertEqual(self.remove()[0], 0)
         os.chmod(self.target, 0o644)
         self.plant('config/stats.json')
+        os.makedirs(os.path.join(self.folder, 'altmount'), exist_ok=True)  # of 0.8.0
         os.symlink(os.path.dirname(self.target), os.path.join(self.folder, 'altmount', 'metadata'))
         os.mkfifo(os.path.join(self.folder, 'config', 'pipe'))  # never waited on
         self.laptop.owners.clear()

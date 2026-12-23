@@ -19,6 +19,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { replaceFile } from '../utils/replaceFile.js';
+import { stripBracedPasswords } from '../utils/appLog.js';
+import { withoutPassword } from '../backends/nzbPassword.js';
 import { onStepLine, type ShowingBy } from '../utils/stepTiming.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -51,12 +53,23 @@ export interface PlayRecord {
   profileKey?: string;
 }
 
+const cleanField = (s: string): string => withoutPassword(stripBracedPasswords(s));
+
+function sanitizePlay(p: PlayRecord): PlayRecord {
+  return {
+    ...p,
+    title: cleanField(p.title),
+    ...(typeof p.release === 'string' ? { release: cleanField(p.release) } : {}),
+    ...(typeof p.reason === 'string' ? { reason: cleanField(p.reason) } : {}),
+  };
+}
+
 let plays: PlayRecord[] = load();
 
 function load(): PlayRecord[] {
   try {
     const raw = JSON.parse(fs.readFileSync(PLAYS_FILE, 'utf8'));
-    return Array.isArray(raw?.plays) ? raw.plays : [];
+    return Array.isArray(raw?.plays) ? raw.plays.map(sanitizePlay) : [];
   } catch {
     return [];
   }
@@ -152,7 +165,10 @@ export function pressOf(info: PressInfo): Press {
     for (const r of info.releases) if (!o.info.releases.includes(r)) o.info.releases.push(r);
   }
   const press = o;
-  const end = (p: PlayRecord) => press.cleared ? p : record(p);
+  const end = (p: PlayRecord) => {
+    const clean = sanitizePlay(p);
+    return press.cleared ? clean : record(clean);
+  };
   const failedOf = () => failures.filter((f) => f.at >= press.startedAt - LIST_COUNTS_MS && press.info.releases.includes(f.title));
   return {
     played(release, indexer) {

@@ -29,8 +29,8 @@ const listen = async (handler) => {
   return 'http://127.0.0.1:' + s.address().port;
 };
 
-/** How long fake AltMount takes to import the one Source: past the Slow showing's 60 s. */
-const IMPORT_MS = 65_000;
+/** How long the fake Yamata Reactor takes to prepare the one Source: past the Slow showing's 60 s. */
+const PREPARE_MS = 65_000;
 const GB = 1024 ** 3;
 let world, browser;
 try {
@@ -42,15 +42,14 @@ try {
     // The dev switch on: the wait times below are tuning numbers, set by env only with it on.
     config: { healthChecks: { providers: [] }, indexers: [], devDiagnostics: true },
     redirects: { 'https://v3-cinemeta.strem.io': cinemeta.url },
-    // AltMount is given time for the slow import (env only): the movies' wait (0: no limit of Codename: Kaiju's) and
-    // AltMount's own prepare timeout (the fake's setup sets 20 s).
-    env: { PLAY_MOVIES_TIMEOUT: '0', ALTMOUNT_PREPARE_TIMEOUT: '120' },
+    // The slow prepare is given its time (env only): the movies' wait (0: no limit of Codename: Kaiju's).
+    env: { PLAY_MOVIES_TIMEOUT: '0' },
   });
   const { base, backend, news } = world;
   backend.useNews(news);
   const slow = { title: 'The.Super.Mario.Bros.Movie.2023.2160p.UHD.BluRay.x265-CKSLOW', size: 20 * GB };
   slow.link = backend.addMovie('ckslow', slow.title, Buffer.from('synthetic try-it bytes ckslow'));
-  backend.slowImports('ckslow', IMPORT_MS);
+  backend.slowPrepares('ckslow', PREPARE_MS);
   indexer.offer([slow]);
 
   const { token } = await world.setupUser();
@@ -77,7 +76,7 @@ try {
   const status = page.getByRole('region', { name: 'Poke the Beast' }).getByRole('status');
   try {
     await status.getByText('Still waiting for the video of The Super Mario Bros. Movie (2023) after 60 s. If it arrives, Poke the Beast passes, as a slow showing.', { exact: true })
-      .waitFor({ timeout: IMPORT_MS });
+      .waitFor({ timeout: PREPARE_MS });
     const waited = Date.now() - started;
     assert.ok(waited >= 59_000, `said at the Slow showing's 60 s, not ${waited} ms`);
     report.results.push({ id: 'past 60 s the page says Poke the Beast is still waiting for the video', status: 'pass', ms: waited });

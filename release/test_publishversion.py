@@ -27,7 +27,7 @@ REPO = 'OffbeatOrphan/Codename-Kaiju'
 IMAGE = 'ghcr.io/offbeatorphan/codename-kaiju'
 DIGEST = 'sha256:' + 'a' * 64
 OTHER_DIGEST = 'sha256:' + 'b' * 64
-AM = 'ghcr.io/kipsilabs/altmount@sha256:' + 'e' * 64
+AM = 'ghcr.io/kipsilabs/altmount@sha256:' + 'e' * 64  # as the Version files up to 0.8.0 name AltMount's image
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALLER = os.path.normpath(os.path.join(HERE, '..', 'installer'))  # the Installer's program and its tests
 sys.path.insert(0, INSTALLER)
@@ -47,8 +47,8 @@ LINE = ('python3 -I -c "import urllib.request; urllib.request.urlretrieve(\'http
 NOTES = '### What is new\n\n- The play starts sooner.\n'  # a Version's written notes
 
 # The development compose file's lines the Version's compose file is made from (a cut-down docker-compose.yml)
-DEV_COMPOSE = f"""# Codename: Kaiju with its built-in AltMount: `docker compose up -d`, then open http://<this machine>:1337.
-# Settings live in ./config (Codename: Kaiju) and ./altmount (AltMount); keep both folders when you upgrade.
+DEV_COMPOSE = """# Codename: Kaiju: `docker compose up -d`, then open http://<this machine>:1337.
+# Settings live in ./config; keep the folder when you upgrade.
 # This is the development copy, built from this folder: project codename-kaiju-dev, image codename-kaiju:dev, so it is never taken for
 # the everyday Codename: Kaiju (project codename-kaiju), whose compose file comes with a Version.
 name: codename-kaiju-dev
@@ -57,14 +57,13 @@ services:
   codename-kaiju:
     build: .
     image: codename-kaiju:dev
-    ports: ["${{CODENAME_KAIJU_PORT:-1337}}:1337"]
+    ports: ["${CODENAME_KAIJU_PORT:-1337}:1337"]
     volumes: ["./config:/app/config"]
-    restart: unless-stopped
-    depends_on:
-      altmount: {{ condition: service_healthy }}
 # dev-block: begin
-      config-owner: {{ condition: service_completed_successfully }}
+    depends_on:
+      config-owner: { condition: service_completed_successfully }
 # dev-block: end
+    restart: unless-stopped
 
 # dev-block: begin
   config-owner:
@@ -72,11 +71,6 @@ services:
     image: codename-kaiju:dev
     user: "0:0"
 # dev-block: end
-  # AltMount's official image, pinned by tag and fingerprint
-  altmount:
-    image: ghcr.io/kipsilabs/altmount:v0.4.0@{AM.split('@')[1]}
-    volumes: ["./altmount:/config"]
-    restart: unless-stopped
 """
 
 
@@ -394,13 +388,12 @@ class DraftTest(PublishCase):
         self.assertTrue(made['prerelease'])
         self.assertEqual(made['name'], 'Codename: Kaiju 0.1.0-test.1 (Test Version)')
 
-    def test_the_version_file_holds_number_commit_and_both_images_fingerprints(self):
-        """The candidate's fingerprint as the registry gives it back, AltMount's from the development compose file's pin."""
+    def test_the_version_file_holds_number_commit_and_the_images_fingerprint_and_no_other_image(self):
+        """The candidate's fingerprint as the registry gives it back. A Version is one container since 0.9.0."""
         made, _ = self.draft('v0.1.0-test.1', registry={'0.1.0-test.1-candidate': DIGEST, '0.1.0-candidate': OTHER_DIGEST})
         v = json.loads(made['assets']['codename-kaiju-version.json'])
-        self.assertEqual({k: v[k] for k in ('version', 'commit', 'codename_kaiju', 'altmount')},
-                         {'version': '0.1.0-test.1', 'commit': self.repo.head(), 'codename_kaiju': f'{IMAGE}@{DIGEST}',
-                          'altmount': AM})
+        self.assertEqual({k: x for k, x in v.items() if k not in ('compose', 'helper', 'rescue', 'place')},
+                         {'version': '0.1.0-test.1', 'commit': self.repo.head(), 'codename_kaiju': f'{IMAGE}@{DIGEST}'})
 
     def test_the_version_file_names_every_file_of_the_release_by_fingerprint_and_where_to_look_for_versions(self):
         """The fingerprints are of the files as they are on the draft, byte for byte."""
@@ -422,7 +415,7 @@ class DraftTest(PublishCase):
                 self.assertIn(f'the tagged commit has no installer/{name}', said)
                 self.assertEqual([r['id'] for r in github.releases], [7])
 
-    def test_the_compose_file_is_project_codename_kaiju_with_both_images_by_fingerprint(self):
+    def test_the_compose_file_is_project_codename_kaiju_with_its_one_image_by_fingerprint(self):
         made, _ = self.draft('v0.1.0')
         compose = made['assets']['docker-compose.yml']
         lines = compose.splitlines()
@@ -432,7 +425,8 @@ class DraftTest(PublishCase):
         self.assertNotIn('codename-kaiju:dev', compose)
         self.assertNotIn('development copy', compose)
         images = [line.strip() for line in lines if line.strip().startswith('image:')]
-        self.assertEqual(images, [f'image: {IMAGE}@{DIGEST}', f"image: ghcr.io/kipsilabs/altmount:v0.4.0@{AM.split('@')[1]}"])
+        self.assertEqual(images, [f'image: {IMAGE}@{DIGEST}'])
+        self.assertNotRegex(compose, '(?i)altmount')
         self.assertIn('    volumes: ["./config:/app/config"]', lines)  # the rest kept as it is
         self.assertIn('Codename: Kaiju 0.1.0', lines[0])
 
@@ -440,26 +434,27 @@ class DraftTest(PublishCase):
         """The one-off container that gives the development copy's folder to its user never reaches an installed copy."""
         compose = self.draft('v0.1.0')[0]['assets']['docker-compose.yml']
         self.assertNotRegex(compose, r'config-owner|dev-block|user: "0:0"')
-        self.assertIn('      altmount: { condition: service_healthy }', compose)  # the line beside the cut ones stays
+        self.assertNotIn('depends_on', compose)  # nothing is left for it to name
+        self.assertIn('    restart: unless-stopped\n', compose)  # the line after the cut ones stays
 
-    def test_the_repos_own_compose_file_makes_one_with_its_altmount(self):
-        """The real docker-compose.yml: a change the script cannot follow fails here, not when a Version is
-        made. Its AltMount is the one the development copy runs."""
+    def test_the_repos_own_compose_file_makes_one(self):
+        """The real docker-compose.yml: a change the script cannot follow fails here, not when a Version is made."""
         with open(os.path.join(HERE, '..', 'docker-compose.yml')) as f:
             development = f.read()
         self.repo.write('docker-compose.yml', development)
-        pin = re.search(r'image: (ghcr\.io/kipsilabs/altmount):[\w.-]+@(sha256:[0-9a-f]{64})', development)
         made, _ = self.draft('v0.1.0')
         compose = made['assets']['docker-compose.yml']
         self.assertIn('\nname: codename-kaiju\n', compose)
         self.assertNotRegex(compose, r'(?m)^\s+build:')
-        self.assertEqual(re.findall(r'(?m)^\s+image: (\S+)$', compose), [f'{IMAGE}@{DIGEST}', pin[0][len('image: '):]])
-        self.assertEqual(json.loads(made['assets']['codename-kaiju-version.json'])['altmount'], f'{pin[1]}@{pin[2]}')
+        images = re.findall(r'(?m)^\s+image: (\S+)$', compose)
+        self.assertEqual(images[0], f'{IMAGE}@{DIGEST}')
+        self.assertEqual([i for i in images if '@sha256:' not in i], [])
+        self.assertNotRegex(compose, r'(?m)^ +depends_on: *\n(?! {6}\S)')  # Compose refuses one with nothing in it
         # no development comment reaches a user: the dev line's marker, test files, issue numbers
         self.assertNotRegex(compose, r'# dev:|dev-block|config-owner|tests?/|\.test\.|#\d{3}')
         self.assertNotRegex(compose, r'(?m)^\s+user: "?0')  # no installed container runs as root by this file
-        self.assertEqual(compose.count('cap_drop: [ALL]'), 2)  # both keep only the powers they list
-        self.assertIn("# AltMount's official image", compose)  # the user's comments stay
+        self.assertEqual(compose.count('cap_drop: [ALL]'), len(images))  # each keeps only the powers it lists
+        self.assertIn("# Codename: Kaiju's files belong to the folder's user too", compose)  # the user's comments stay
 
     def test_the_notes_are_the_written_text_and_nothing_of_the_commits(self):
         """The Version's name, the text of release/notes, then the Installer's two lines."""
@@ -575,7 +570,7 @@ class DraftTest(PublishCase):
                 with open(os.path.join(home, 'codename-kaiju', 'docker-compose.yml')) as f:
                     self.assertEqual(f.read(), made['assets']['docker-compose.yml'])
         self.assertEqual(sorted(os.listdir(os.path.join(home, 'codename-kaiju'))),
-                         ['.env', 'altmount', 'codename-kaiju-version.json', 'config', 'docker-compose.yml'])
+                         ['.env', 'codename-kaiju-version.json', 'config', 'docker-compose.yml'])
 
     def test_tagging_the_same_number_again_replaces_the_draft(self):
         old = release(7, 'v0.1.0', draft=True, assets={'codename-kaiju-version.json': '{"version": "0.1.0"}'})
@@ -610,7 +605,7 @@ class PublishTest(PublishCase):
         return FakeGitHub([release(5, tag, prerelease='-test.' in tag, assets=assets)], registry)
 
     def version_file(self, number, digest=DIGEST):
-        return {'version': number, 'commit': self.repo.head(), 'codename_kaiju': f'{IMAGE}@{digest}', 'altmount': AM}
+        return {'version': number, 'commit': self.repo.head(), 'codename_kaiju': f'{IMAGE}@{digest}'}
 
     def test_a_publish_tags_the_same_fingerprint_with_the_number_and_builds_nothing(self):
         github = self.published('v0.1.0', self.version_file('0.1.0'),
@@ -646,6 +641,12 @@ class PublishTest(PublishCase):
             self.assertEqual(code, 0, said)
             self.assertEqual(github.registry['0.1.0'], DIGEST)
 
+    def test_a_version_file_of_0_8_0_with_its_altmount_is_still_accepted(self):
+        """Versions up to 0.8.0 name AltMount's image too, and are read for as long as they can be gone back to."""
+        github = self.published('v0.1.0', {**self.version_file('0.1.0'), 'altmount': AM}, {'0.1.0-candidate': DIGEST})
+        code, said, _ = self.run_step('publish', 'v0.1.0', github, event='release')
+        self.assertEqual((code, github.registry.get('0.1.0')), (0, DIGEST), said)
+
     def test_a_release_without_a_usable_version_file_tags_nothing(self):
         for assets, words in (({}, 'holds no codename-kaiju-version.json'),
                               ({'codename-kaiju-version.json': json.dumps(self.version_file('0.1.0-test.1'))},
@@ -657,6 +658,10 @@ class PublishTest(PublishCase):
                                'its commit is not a commit id'),
                               ({'codename-kaiju-version.json': json.dumps({**self.version_file('0.1.0'), 'rescue': 'x'})},
                                'its rescue is not a fingerprint'),
+                              ({'codename-kaiju-version.json': json.dumps({**self.version_file('0.1.0'), 'altmount': 'altmount:v1'})},
+                               'its altmount does not name an image by its fingerprint'),
+                              ({'codename-kaiju-version.json': json.dumps({**self.version_file('0.1.0'), 'altmount': None})},
+                               'its altmount does not name an image by its fingerprint'),
                               ({'codename-kaiju-version.json': json.dumps({**self.version_file('0.1.0'),
                                                                       'codename_kaiju': 'ghcr.io/someone/codename-kaiju@' + DIGEST})},
                                "is not Codename: Kaiju's image in " + IMAGE)):

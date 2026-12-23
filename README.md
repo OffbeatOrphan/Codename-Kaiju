@@ -12,7 +12,7 @@
 
 Find a film or an episode on Usenet and play it in Stremio, or another player, at its original quality. Codename: Kaiju runs on your own computer, with your own Usenet provider and indexers.
 
-When you press play, Codename: Kaiju checks a release before it plays it, and moves on to the next one when it is broken. It streams through [AltMount](https://github.com/kipsilabs/altmount), which is installed with it and set up for you.
+When you press play, Codename: Kaiju checks a release before it plays it, and moves on to the next one when it is broken. Its own streaming program, the Yamata Reactor, does the checking and the streaming. It is part of Codename: Kaiju, so there is nothing else to install or set up.
 
 ## What you need
 

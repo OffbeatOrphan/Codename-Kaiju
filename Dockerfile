@@ -26,14 +26,27 @@ COPY tsconfig.json ./
 COPY src/ ./src/
 RUN npm run build && find dist -name '*.map' -exec rm -f {} +
 
-# Stage 3: Build the Distributor binary for the target architecture
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS distributor-builder
-# Docker fills these two in; a default here would win over the target's own
-ARG TARGETOS
-ARG TARGETARCH
-WORKDIR /src/distributor
-COPY distributor/ ./
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /app/kaiju-distributor ./cmd/kaiju-distributor
+# Stage 3: Build the Yamata Reactor, the program that talks to the Usenet provider. On Alpine Rust builds one static
+# program on musl. The image's Rust is the one distributor/rust-toolchain.toml names.
+FROM rust:1.100.1-alpine3.25@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS reactor-builder
+# Its TLS and zstd are C, compiled here
+RUN apk add --no-cache musl-dev cmake make
+WORKDIR /src/reactor
+# Every package it uses, built on a stand-in for its own source: kept until one of these files changes
+COPY distributor/Cargo.toml distributor/Cargo.lock ./
+COPY distributor/vendor/ ./vendor/
+COPY distributor/providers/ ./providers/
+COPY distributor/crates/core/ ./crates/core/
+COPY distributor/crates/archive/ ./crates/archive/
+COPY distributor/crates/nntp/ ./crates/nntp/
+COPY distributor/crates/stream/ ./crates/stream/
+COPY distributor/crates/reactor/Cargo.toml ./crates/reactor/
+RUN mkdir crates/reactor/src && touch crates/reactor/src/lib.rs && echo 'fn main() {}' > crates/reactor/src/main.rs \
+  && cargo build --release --locked -p reactor
+COPY distributor/crates/reactor/src/ ./crates/reactor/src/
+# touch: the copied files keep their older dates, and Cargo would take the stand-in's build for theirs
+RUN find crates/reactor/src -name '*.rs' -exec touch {} + && cargo build --release --locked -p reactor \
+  && install -D target/release/kaiju-distributor /app/kaiju-distributor
 
 # Stage 4: Production runtime
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runtime
@@ -63,11 +76,11 @@ COPY --from=backend-builder /app/dist ./dist
 # Copy built UI
 COPY --from=ui-builder /app/ui/dist ./ui/dist
 
-# Copy built Distributor binary
-COPY --from=distributor-builder /app/kaiju-distributor /app/kaiju-distributor
+# Copy built Yamata Reactor: Codename: Kaiju starts and stops it
+COPY --from=reactor-builder /app/kaiju-distributor /app/kaiju-distributor
 
-# Create config directory (config.json is created at runtime by entrypoint)
-RUN mkdir -p /app/config
+# Create config directory owned by node:node (1000:1000, matching docker-compose's default user)
+RUN mkdir -p /app/config && chown -R node:node /app/config && chmod 0700 /app/config
 
 # Copy entrypoint script
 COPY scripts/docker-entrypoint.sh /app/docker-entrypoint.sh
@@ -83,6 +96,8 @@ EXPOSE 1337
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO- http://localhost:1337/health || exit 1
+
+USER node
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
 CMD ["node", "dist/server.js"]

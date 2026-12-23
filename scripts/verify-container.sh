@@ -32,6 +32,14 @@ else
 fi
 
 echo "Verifying runtime binaries and built assets inside $IMAGE..."
+image_user="$(docker inspect -f '{{.Config.User}}' "$IMAGE" 2>/dev/null || true)"
+case "$image_user" in
+  ""|root|0|0:*|root:*)
+    echo "FAIL: image must declare a non-root USER (got: ${image_user:-<empty>})" >&2
+    exit 1
+    ;;
+esac
+
 docker run --rm --entrypoint sh "$IMAGE" -ceu '
   app_root="${VERIFY_APP_ROOT:-/app}"
   usr_local="${VERIFY_USR_LOCAL:-/usr/local}"
@@ -53,6 +61,20 @@ docker run --rm --entrypoint sh "$IMAGE" -ceu '
       exit 1
     fi
   done
+
+  # The Yamata Reactor, which says so when it is run without its socket
+  if [ ! -x "$app_root/kaiju-distributor" ]; then
+    echo "FAIL: missing program: $app_root/kaiju-distributor" >&2
+    exit 1
+  fi
+  said="$("$app_root/kaiju-distributor" 2>&1 || true)"
+  case "$said" in
+    *"-socket is required"*) ;;
+    *)
+      echo "FAIL: the Yamata Reactor does not run in this image: $said" >&2
+      exit 1
+      ;;
+  esac
 
   maps="$(find "$app_root/dist" "$app_root/ui/dist" -name "*.map")"
   if [ -n "$maps" ]; then
@@ -121,6 +143,24 @@ if ! printf '%s\n' "$root_html" | grep -qi '<!doctype html'; then
   exit 1
 fi
 echo "Root HTML check OK."
+
+# The Backend it starts by itself (the Yamata Reactor, with no BACKEND_ID set) answers: the file the helper reads says so
+startup_check=""
+backend_reached=0
+for _ in $(seq 1 "${VERIFY_STARTUP_TRIES:-60}"); do
+  startup_check="$(docker exec "$CONTAINER_NAME" cat /app/config/startup-check.json 2>/dev/null || true)"
+  if node -e 'try { process.exit(JSON.parse(process.argv[1]).altmount === "reached" ? 0 : 1); } catch { process.exit(1); }' "$startup_check"; then
+    backend_reached=1
+    break
+  fi
+  sleep 0.5
+done
+if [ "$backend_reached" -ne 1 ]; then
+  echo "FAIL: the Yamata Reactor was not reached: ${startup_check:-no start-up check was written}" >&2
+  docker logs "$CONTAINER_NAME" >&2 || true
+  exit 1
+fi
+echo "Start-up check OK: the Yamata Reactor was reached."
 
 docker stop -t 10 "$CONTAINER_NAME" >/dev/null
 exit_code="$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER_NAME" 2>/dev/null || echo unknown)"

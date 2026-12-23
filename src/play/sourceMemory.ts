@@ -6,7 +6,8 @@
  * one play makes it is found again as another asks for it, for every episode, dated or not.
  *
  * Saved to `config/healthy-nzbs.json` (ready) and `config/dead-nzbs.json` (dead), in one fixed layout,
- * so a saved memory loads across builds. A dead mark is keyed by the Source.
+ * so a saved memory loads across builds. A dead mark is keyed by the Source, and names the Backend it was written under
+ * (`backend`): one from before 0.9.0 that only says what AltMount could not play is dropped on load.
  *
  * Releases: a Source given with its Release's `sources` is the Release. A dead mark on it is
  * written on every one of its Sources, and a Release is dead when one of them carries a mark of the Release's, so a bad
@@ -15,14 +16,16 @@
  * (`linkOnly`): it marks that Source alone, and the Release is dead by it only once every Source is marked. A bad NZB is the upload's: the Release's mark.
  */
 
+import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type { StreamData, ReleaseSource } from './types.js';
-import { BACKEND_ID } from '../backends/types.js';
+import { activeBackendId, BACKEND_ID } from '../backends/types.js';
 import { READY_MEMORY_TTL_SECONDS, DEAD_MEMORY_MAX_MB } from '../config/fixedValues.js';
 import { episodeOf, type PlayContext } from './playContext.js';
 import { pruneIndexerUnavailableMarks, MULTI_EPISODE_BLOCKED_ERROR } from './utils.js';
+import { withoutBracedPasswords } from '../utils/appLog.js';
 import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -71,14 +74,40 @@ export interface Recalled {
 // mark of one episode. The episode pattern is the play's SxxExx (episodeOf), never the file pattern, which for a dated
 // episode also names its aired date (written under one and read under the other, a ready Source was never found).
 
-/** Collapse the `.nzb&` malformation some Newznab indexers emit. */
+const SECRET_QUERY_PARAM = /^(?:password|pass|passwd|pwd|api_?key|download_?key|passkey|rsskey|key|token|auth|secret|pin|r|i|user|username|u|login)$/i;
+const SAFE_ITEM_PARAM = /^(?:t|id|guid|nzbid|n|cat|season|ep)$/i;
+
+/** Collapse `.nzb&` malformation and scrub URL logins, `{{password}}`, and query secrets before persisting cache keys. */
 function normalizeUrl(url: string): string {
-  return url.replace(/\.nzb&/, '.nzb?');
+  const unbraced = withoutBracedPasswords(url.replace(/\.nzb&/, '.nzb?')).split('#')[0];
+  const noLogin = unbraced.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]+@/i, '$1');
+  const qIdx = noLogin.search(/[?&]/);
+  if (qIdx < 0) return noLogin;
+  const basePath = noLogin.slice(0, qIdx);
+  const rawPairs = noLogin.slice(qIdx + 1).split('&').filter(Boolean);
+  const kept: string[] = [];
+  for (const pair of rawPairs) {
+    const eq = pair.indexOf('=');
+    const rawKey = eq < 0 ? pair : pair.slice(0, eq);
+    const rawVal = eq < 0 ? '' : pair.slice(eq + 1);
+    let key = rawKey;
+    try { key = decodeURIComponent(rawKey); } catch {}
+    if (SECRET_QUERY_PARAM.test(key)) continue;
+    if (SAFE_ITEM_PARAM.test(key)) {
+      kept.push(eq < 0 ? rawKey : `${rawKey}=${rawVal}`);
+    } else {
+      const digest = crypto.createHash('sha256').update(rawVal).digest('hex').slice(0, 16);
+      kept.push(`${rawKey}=~${digest}`);
+    }
+  }
+  return kept.length > 0 ? `${basePath}?${kept.join('&')}` : basePath;
 }
+
+const cleanTitle = (title: string): string => withoutBracedPasswords(title);
 
 const episodePatternOf = (play: PlayContext | undefined): string | undefined => episodeOf(play).episodePattern;
 const readyKey = (nzbUrl: string, title: string, episodePattern?: string): string =>
-  `${normalizeUrl(nzbUrl)}::${title}` + (episodePattern ? `:${episodePattern}` : '');
+  `${normalizeUrl(nzbUrl)}::${cleanTitle(title)}` + (episodePattern ? `:${episodePattern}` : '');
 const deadKey = (nzbUrl: string, episodePattern?: string): string =>
   episodePattern ? `${normalizeUrl(nzbUrl)}::${episodePattern}` : normalizeUrl(nzbUrl);
 
@@ -103,14 +132,15 @@ function titleOfKey(key: string): string {
 // ── State ─────────────────────────────────────────────────────────────
 
 interface ReadyEntry { data: StreamData; indexerName?: string; createdAt: number; expiresAt: number; backend?: string }
-/** A dead mark. `linkOnly`: one indexer's Source's own (its link taken down, a hole in its NZB), not the Release's. */
-interface DeadNzbEntry { title: string; indexerName?: string; size?: number; error: Error; linkOnly?: boolean; createdAt: number; expiresAt: number }
+/** A dead mark. `linkOnly`: one indexer's Source's own (its link taken down, a hole in its NZB), not the Release's.
+ *  `backend`: the Backend it was written under; none on a mark from before 0.9.0. */
+interface DeadNzbEntry { title: string; indexerName?: string; size?: number; error: Error; linkOnly?: boolean; createdAt: number; expiresAt: number; backend?: string }
 const readyCache = new Map<string, ReadyEntry>();
 const deadMarks = new Map<string, DeadNzbEntry>();
 
-/** Ready entries only count when AltMount made them: saved entries another Backend made, and untagged ones
+/** Ready entries only count when the active Backend made them: saved entries another Backend made, and untagged ones
  *  from before Backends existed, are never served (a stale link). */
-const isActiveBackendEntry = (e: ReadyEntry): boolean => e.backend === BACKEND_ID;
+const isActiveBackendEntry = (e: ReadyEntry): boolean => e.backend === activeBackendId();
 const isTimeoutMark = (e: DeadNzbEntry): boolean => (e.error as { isTimeout?: boolean }).isTimeout === true;
 const isEpisodeMark = (e: DeadNzbEntry): boolean => (e.error as { isEpisodeSpecific?: boolean }).isEpisodeSpecific === true;
 
@@ -161,12 +191,28 @@ interface SerializedDeadEntry {
   linkOnly?: boolean;
   createdAt?: number;
   expiresAt: number;
+  backend?: string;
 }
 
-/** A saved key with its URL part normalised as the keys are now. */
+/** What a grab says of a link the indexer took down or an NZB that is none: true whatever Backend plays it. */
+const BAD_GRAB_WORDS = /Failed to download NZB from .+: 404\b|\(code 300\)|Invalid NZB\b/;
+/** How a dead mark starts when the checks, Unscramble or the Backends from before 0.9.0 wrote it. */
+const RETIRED_WORDS = /^(?:Health check: |Play-time check: |Gate: |Unscramble |Unravel |AltMount |Video file (?:not servable|no longer available)\b)/;
+
+/**
+ * True for a saved mark that says only what AltMount, or a check made for it, could not play. The Yamata Reactor plays
+ * much of that (RAR4, encrypted, cut in pieces), so the mark is dropped when it loads. A mark this Backend wrote stays,
+ * and so does one for a link that is gone or a bad NZB.
+ */
+function isRetiredBackendMark(entry: SerializedDeadEntry): boolean {
+  const message = entry.error?.message ?? '';
+  return entry.backend !== BACKEND_ID && RETIRED_WORDS.test(message) && !BAD_GRAB_WORDS.test(message);
+}
+
+/** A saved key with its URL and title parts normalised as the keys are now. */
 function normalizeSavedKey(key: string): string {
   const sepIdx = key.indexOf('::');
-  return sepIdx === -1 ? normalizeUrl(key) : `${normalizeUrl(key.substring(0, sepIdx))}::${key.substring(sepIdx + 2)}`;
+  return sepIdx === -1 ? normalizeUrl(key) : `${normalizeUrl(key.substring(0, sepIdx))}::${withoutBracedPasswords(key.substring(sepIdx + 2))}`;
 }
 
 function loadFromDisk(): void {
@@ -182,35 +228,37 @@ function loadFromDisk(): void {
   try {
     const stored = JSON.parse(fs.readFileSync(DEAD_NZB_CACHE_FILE, 'utf-8')) as Record<string, SerializedDeadEntry>;
     const { kept: raw, dropped } = pruneIndexerUnavailableMarks(stored);
+    let retired = 0;
     for (const [key, entry] of Object.entries(raw)) {
+      if (isRetiredBackendMark(entry)) { retired++; continue; }
       const expiresAt = entry.expiresAt || Infinity;
       if (expiresAt <= now) continue;
       const error = new Error(entry.error.message);
       (error as any).isBadSource = entry.error.isBadSource ?? entry.error.isNzbdavFailure ?? false;
       (error as any).isTimeout = entry.error.isTimeout ?? false;
       const linkOnly = entry.linkOnly === true || entry.error.isLinkOnly === true ? { linkOnly: true } : {};
+      const backend = entry.backend ? { backend: entry.backend } : {};
       // A saved episode-keyed mark may say isEpisodeSpecific=false, which would make it a
       // ban of the whole Source: any of the stored flag, the key's shape or the old multi-episode message makes a
       // mark the episode's. `||` is required: ?? would stop at the false boolean.
       (error as any).isEpisodeSpecific = entry.error.isEpisodeSpecific === true || key.includes('::') || entry.error.message === MULTI_EPISODE_BLOCKED_ERROR;
       if (entry.title) {
         // Key is url or url::episodePattern, the title in the entry.
-        deadMarks.set(normalizeSavedKey(key), { title: entry.title, indexerName: entry.indexerName, size: entry.size, error, ...linkOnly, createdAt: entry.createdAt || now, expiresAt });
+        deadMarks.set(normalizeSavedKey(key), { title: cleanTitle(entry.title), indexerName: entry.indexerName, size: entry.size, error, ...linkOnly, ...backend, createdAt: entry.createdAt || now, expiresAt });
       } else {
         // Oldest layout: key is url::title or url::title:episodePattern.
-        const title = titleOfKey(key);
+        const title = cleanTitle(titleOfKey(key));
         const url = key.substring(0, key.indexOf('::'));
         const afterSep = key.substring(key.indexOf('::') + 2);
         const epMatch = afterSep.match(/:S\d+(?:[\[(. _-]|E\d)/);
         const episodePattern = epMatch ? afterSep.substring(epMatch.index! + 1) : undefined;
-        deadMarks.set(deadKey(url, episodePattern), { title, indexerName: entry.indexerName, size: entry.size, error, ...linkOnly, createdAt: entry.createdAt || now, expiresAt });
+        deadMarks.set(deadKey(url, episodePattern), { title, indexerName: entry.indexerName, size: entry.size, error, ...linkOnly, ...backend, createdAt: entry.createdAt || now, expiresAt });
       }
     }
     if (deadMarks.size) console.log(`💾 Loaded ${deadMarks.size} dead marks from disk`);
-    if (dropped.length) {
-      console.log(`🧹 Dropped ${dropped.length} dead mark(s) caused by an unavailable indexer, not a bad Source`);
-      saveCacheToDisk();
-    }
+    if (dropped.length) console.log(`🧹 Dropped ${dropped.length} dead mark(s) caused by an unavailable indexer, not a bad Source`);
+    if (retired) console.log(`🧹 Dropped ${retired} dead mark(s) from before 0.9.0: the Yamata Reactor checks those Sources again`);
+    if (dropped.length || retired) saveCacheToDisk();
   } catch {}
 }
 
@@ -241,6 +289,7 @@ export function saveCacheToDisk(): void {
       ...(entry.linkOnly ? { linkOnly: true } : {}),
       createdAt: entry.createdAt,
       expiresAt: Number.isFinite(entry.expiresAt) ? entry.expiresAt : 0,
+      ...(entry.backend ? { backend: entry.backend } : {}),
     };
   }
   try {
@@ -264,7 +313,7 @@ function packNeverReady(nzbUrl: string, isSeasonPack?: boolean): boolean {
 
 function setDead(key: string, source: RememberedSource, error: Error, linkOnly = false): void {
   const createdAt = Date.now();
-  deadMarks.set(key, { title: source.title, indexerName: source.indexerName, size: source.size, error, ...(linkOnly ? { linkOnly } : {}), createdAt, expiresAt: createdAt + getDeadTTLMs() });
+  deadMarks.set(key, { title: cleanTitle(source.title), indexerName: source.indexerName, size: source.size, error, ...(linkOnly ? { linkOnly } : {}), createdAt, expiresAt: createdAt + getDeadTTLMs(), backend: activeBackendId() });
   limitDead();
   saveCacheToDisk();
 }
@@ -276,7 +325,7 @@ export function remember(outcome: Outcome): void {
   if ('ready' in outcome) {
     const createdAt = Date.now();
     readyCache.set(readyKey(source.nzbUrl, source.title, episodePattern),
-      { data: outcome.ready, indexerName: source.indexerName, createdAt, expiresAt: createdAt + getReadyTTLMs(), backend: BACKEND_ID });
+      { data: outcome.ready, indexerName: source.indexerName, createdAt, expiresAt: createdAt + getReadyTTLMs(), backend: activeBackendId() });
     saveCacheToDisk();
     return;
   }
@@ -342,12 +391,18 @@ export function isRemembered(nzbUrl: string, title: string): boolean {
   return dead !== undefined && dead.expiresAt > now;
 }
 
+/** The release name and indexer of the ready Source whose video is at `videoPath`. */
+export function readySourceOf(videoPath: string): { title: string; indexerName?: string } | undefined {
+  for (const [key, entry] of readyCache) if (entry.data.videoPath === videoPath) return { title: titleOfKey(key), indexerName: entry.indexerName };
+  return undefined;
+}
+
 /**
  * Forget the ready Source whose video is at `videoPath` (the Backend no longer serves it). With `markDead` (a 404:
  * the video is gone) it is also remembered dead, for its episode only, so the rest of a season pack still plays; a
- * passing error (5xx) only forgets it. Returns the forgotten entry's key, or null.
+ * passing error (5xx) only forgets it. `why`: the mark's words. Returns the forgotten entry's key, or null.
  */
-export function evictReadyByVideoPath(videoPath: string, markDead: boolean = true): string | null {
+export function evictReadyByVideoPath(videoPath: string, markDead: boolean = true, why = 'Video file no longer available (404)'): string | null {
   for (const [key, entry] of readyCache.entries()) {
     if (entry.data.videoPath !== videoPath) continue;
     readyCache.delete(key);
@@ -358,7 +413,7 @@ export function evictReadyByVideoPath(videoPath: string, markDead: boolean = tru
       const episodePattern = epMatch ? epMatch[0].substring(1) : undefined;
       const mark = deadKey(nzbUrl, episodePattern);
       if (!deadMarks.has(mark)) {
-        const error = new Error('Video file no longer available (404)');
+        const error = new Error(why);
         (error as any).isBadSource = true;
         if (episodePattern) (error as any).isEpisodeSpecific = true;
         setDead(mark, { nzbUrl, title: titleOfKey(key), indexerName: entry.indexerName, size: entry.data.videoSize }, error);

@@ -189,6 +189,8 @@ const HOSTILE_LINES: [what: string, line: string][] = [
   ['the mark of a step line, its end in place', `${long('[KAIJU-STEP] {', 3 * LONG_LINE)}\u2028}`],
   ['keys named with no value', long('password ')],
   ['login words', long('Basic ')],
+  ['unclosed double braces', long('{{')],
+  ['repeated braced passwords', long('{{pw}} ')],
 ];
 
 for (const on of [false, true]) {

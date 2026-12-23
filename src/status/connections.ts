@@ -1,18 +1,15 @@
 /**
- * The Status page's connections: AltMount, the Usenet provider, the indexers and the
+ * The Status page's connections: the Yamata Reactor, the Usenet provider, the indexers and the
  * title lookups, each with its state in words and when it was last checked.
  *
- * A check asks each one the cheapest question that proves it answers: AltMount's own reachability check, a login to the
- * provider, each indexer's caps, TMDB's configuration and a TVDB login. An indexer's last real search counts too, when it
+ * A check asks each one the cheapest question that proves it answers: the Yamata Reactor's health, a login to the
+ * provider through it, each indexer's caps, TMDB's configuration and a TVDB login. An indexer's last real search counts too, when it
  * came after the check: a wrong key often still answers caps, but not a search. Checks are kept for CHECK_TTL_MS, so the
  * page can be opened again and again without asking anyone; "Check again" asks at once.
  */
 import { config, getIndexers, appProvider } from '../config/index.js';
-import { shownAddress } from '../config/savedSecrets.js';
+import { NEEDS_A_LOGIN } from '../setup/loginResult.js';
 import { getActiveBackend } from '../backends/index.js';
-import { isAltmountBuiltIn } from '../backends/altmountBuiltIn.js';
-import { distributor } from '../distributor/index.js';
-import { connectToUsenet, closeGracefully } from '../health/nntpConnection.js';
 import { fetchIndexerCaps } from '../parsers/newznabClient.js';
 import { getIndexerStats } from '../statsTracker.js';
 import { tvdbLoginBody } from '../lookups/keyTests.js';
@@ -35,7 +32,8 @@ export interface IndexerState {
 
 export interface Connections {
   checkedAt: string;
-  altmount: { tone: Tone; state: string; detail?: string };
+  /** The Yamata Reactor, under the key every page and check reads it by. */
+  altmount: { tone: Tone; state: string; detail?: string; label?: string };
   provider: { tone: Tone; state: string; detail?: string };
   indexers: { tone: Tone; state: string; detail?: string; list: IndexerState[]; off: number };
   lookups: { tone: Tone; state: string; detail?: string; tmdb: Tone; tvdb: Tone };
@@ -51,33 +49,36 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 
 const words = (err: unknown) => (err instanceof Error ? err.message : String(err)).split('\n')[0].replace(/^Error:\s*/, '').trim();
 
-async function checkAltmount(): Promise<Connections['altmount']> {
-  const builtIn = isAltmountBuiltIn();
-  if (!config.altmountUrl) return { tone: 'off', state: 'Not set up', detail: 'Codename: Kaiju has no AltMount address yet.' };
-  const s = await getActiveBackend().status().catch((err) => ({ ok: false, message: words(err) }));
-  if (s.ok) return { tone: 'ok', state: builtIn ? 'Connected, built in' : 'Connected', detail: shownAddress(config.altmountUrl) };
-  return { tone: 'danger', state: /not reachable/i.test(s.message) ? 'Not answering' : 'Not working', detail: s.message };
+async function checkBackend(): Promise<Connections['altmount']> {
+  const backend = getActiveBackend();
+  const s = await backend.status().catch((err) => ({ ok: false, message: words(err) }));
+  if (s.ok) return { tone: 'ok', state: 'Connected', detail: s.message, label: backend.label };
+  return { tone: 'danger', state: /not reachable|not answering/i.test(s.message) ? 'Not answering' : 'Not working', detail: s.message, label: backend.label };
 }
 
 async function checkProvider(): Promise<Connections['provider']> {
   const p = appProvider(config.healthChecks?.providers ?? []);
   if (!p) return { tone: 'off', state: 'Not set up', detail: 'Codename: Kaiju needs your Usenet provider to read releases.' };
-  if (distributor.inUse()) return checkProviderOfDistributor(p);
-  try {
-    const socket = await connectToUsenet(p, AbortSignal.timeout(PROVIDER_TIMEOUT_MS), { proveRead: true });
-    closeGracefully(socket);
-    return { tone: 'ok', state: 'Connected', detail: p.host };
-  } catch (err) {
-    const why = words(err);
-    return { tone: 'danger', state: /auth|password|481|482/i.test(why) ? 'Login failed' : 'Not answering', detail: `${p.host}: ${why}` };
-  }
+  const backend = getActiveBackend();
+  return checkProviderViaPool(p, async () => await backend.reactorHealth?.() ?? null, async prov => await backend.loginTest?.({
+    host: prov.host,
+    port: prov.port,
+    useTLS: prov.useTLS !== false,
+    username: prov.username ?? '',
+    password: prov.password ?? '',
+    verifyTlsCertificates: config.healthChecks?.verifyTlsCertificates !== false,
+  }) ?? { ok: false, message: `the ${backend.label} has no login test` });
 }
 
-/** The provider as the Distributor has it, since nothing else talks to it. Its open connections prove the provider works;
- *  with none (it closes idle ones) it logs in once. */
-async function checkProviderOfDistributor(p: UsenetProvider): Promise<Connections['provider']> {
+/** The provider as the Yamata Reactor has it, since nothing else talks to it. Its open connections prove
+ *  the provider works; with none (it closes idle ones) it logs in once. */
+async function checkProviderViaPool(
+  p: UsenetProvider,
+  getHealth: () => Promise<{ configured: boolean; open: number; loginError: string } | null>,
+  testLogin: (prov: UsenetProvider) => Promise<{ ok: boolean; message: string; code?: number }>,
+): Promise<Connections['provider']> {
   const notAnswering = (why: string): Connections['provider'] => ({ tone: 'danger', state: 'Not answering', detail: `${p.host}: ${why}` });
-  const h = await distributor.health();
+  const h = await getHealth();
   if (!h) return notAnswering('Codename: Kaiju\'s Yamata Reactor, which connects to it, is not running');
   if (!h.configured) return notAnswering('Codename: Kaiju\'s Yamata Reactor, which connects to it, does not have its login yet');
   if (h.open > 0) {
@@ -85,9 +86,9 @@ async function checkProviderOfDistributor(p: UsenetProvider): Promise<Connection
       : { tone: 'ok', state: 'Connected', detail: p.host };
   }
   if (h.loginError) return { tone: 'danger', state: 'Login failed', detail: `${p.host}: ${h.loginError}` };
-  const login = await withTimeout(distributor.loginTest(p), PROVIDER_TIMEOUT_MS, p.host).catch(err => ({ ok: false, message: words(err), code: 0 }));
+  const login = await withTimeout(testLogin(p), PROVIDER_TIMEOUT_MS, p.host).catch(err => ({ ok: false, message: words(err), code: 0 }));
   if (login.ok) return { tone: 'ok', state: 'Connected', detail: p.host };
-  return login.code ? { tone: 'danger', state: 'Login failed', detail: `${p.host}: ${login.message}` } : notAnswering(login.message);
+  return login.code ? { tone: 'danger', state: 'Login failed', detail: `${p.host}: ${login.code === 480 ? NEEDS_A_LOGIN : login.message}` } : notAnswering(login.message);
 }
 
 /** An indexer was changed (a new key, switched, removed) on the Indexers page: the next read of the
@@ -179,7 +180,7 @@ export function getConnections({ fresh = false } = {}): Promise<Connections> {
   if (!fresh && last && Date.now() - last.at < CHECK_TTL_MS) return Promise.resolve(last.value);
   if (running) return running;
   running = (async () => {
-    const [altmount, provider, indexers, lookups] = await Promise.all([checkAltmount(), checkProvider(), checkIndexers(), checkLookups()]);
+    const [altmount, provider, indexers, lookups] = await Promise.all([checkBackend(), checkProvider(), checkIndexers(), checkLookups()]);
     const value: Connections = { checkedAt: new Date().toISOString(), altmount, provider, indexers, lookups };
     last = { at: Date.now(), value };
     return value;

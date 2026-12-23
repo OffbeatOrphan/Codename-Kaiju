@@ -118,11 +118,11 @@ try {
   await check('an entry plays, and a seek of it', async () => {
     const url = entryOf(await filmList(), films[1]);
     assertBytes((await play(url)).body, media(films[1].tag), 'the entry\'s own Source');
-    const submits = backend.submitsFor(films[1].tag);
+    const asked = backend.prepares.length, handed = backend.handed.length;
     const seek = await play(url, 'bytes=10-29');
     assert.equal(seek.status, 206);
     assertBytes(seek.body, media(films[1].tag).subarray(10, 30));
-    assert.equal(backend.submitsFor(films[1].tag), submits, 'a seek hands nothing over again');
+    assert.deepEqual([backend.prepares.length, backend.handed.length], [asked, handed], 'a seek hands nothing over again');
   });
 
   await check('after a restart the links of an open list play: one watched before, one not, and Pulse Hunt', async () => {
@@ -198,11 +198,11 @@ try {
   await check('a video that is gone mid-watch: Pulse Hunt\'s link and the entry\'s go on with another Source of the list', async () => {
     const streams = await filmList();
     assertBytes((await play(streams[0].url)).body, media(films[0].tag), 'Pulse Hunt plays the first Source');
-    backend.setFirstByteFault(films[0].tag, 'not-found');
+    backend.setFirstByteFault(films[0].tag, 'missing');
     const from = world.log().length;
     const next = (await play(streams[0].url, 'bytes=20-')).body.toString();
     assert.ok(films.slice(1).some((f) => media(f.tag).toString().endsWith(next) && next.length > 20), `another film's video: ${next.slice(0, 200)}`);
-    assert.match(world.log().slice(from), /falling through to Regeneration group/);
+    assert.match(world.log().slice(from), /no longer available — Regeneration on backup/);
     const entry = await play(entryOf(streams, films[0]));
     assertBytes(entry.body, media(films[1].tag), 'the entry goes on down the list');
   });

@@ -11,11 +11,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PLAYING_FILE } from '../config/index.js';
 import { replaceFile } from '../utils/replaceFile.js';
-import { streamOpened } from './gate.js';
+import { getActiveBackend, type Backend } from '../backends/index.js';
 
 const RENEW_MS = 30_000;
 /** How old the file may be, and how far dated ahead of the clock, to count: as the helper reads it (installer/codename_kaiju.py). */
 const FRESH_MS = 120_000, AHEAD_MS = 60_000;
+
+/** The Backend tracks each video's showing (kaiju.ts): a big hole found while it plays marks it dead once that is over. */
+interface HoleTrackingBackend extends Backend {
+  streamOpened?(videoPath: string): () => void;
+  hasBigHole?(videoPath: string): boolean;
+  preparedAgain?(videoPath: string): void;
+}
+
+const holeBackend = (): HoleTrackingBackend => getActiveBackend();
+
+/** Whether a video was marked dead after its showing ended for a big hole: it is not played again. */
+export function hasBigHole(videoPath: string): boolean {
+  return holeBackend().hasBigHole?.(videoPath) ?? false;
+}
+
+/** A video was prepared again and its first byte served: an earlier showing's big hole holds it back no more. */
+export function preparedAgain(videoPath: string): void {
+  holeBackend().preparedAgain?.(videoPath);
+}
 
 let sending = 0;
 let renewing: NodeJS.Timeout | undefined;
@@ -39,12 +58,12 @@ export function videoSending(videoPath?: string): () => void {
     renewing = setInterval(renew, RENEW_MS);
     renewing.unref();
   }
-  const endGate = videoPath ? streamOpened(videoPath) : undefined;
+  const endStream = videoPath ? holeBackend().streamOpened?.(videoPath) : undefined;
   let ended = false;
   return () => {
     if (ended) return;
     ended = true;
-    endGate?.();
+    endStream?.();
     if (--sending > 0) return;
     clearInterval(renewing);
     renewing = undefined;
@@ -57,7 +76,9 @@ export function videoSending(videoPath?: string): () => void {
 }
 
 /** Whether this Codename: Kaiju is sending a video now: unlike the file, nothing of an earlier start counts. */
-export const videoBeingSent = (): boolean => sending > 0;
+export function videoBeingSent(): boolean {
+  return sending > 0;
+}
 
 /** Whether a video is playing: the file is there and fresh. One left over from a crash stops counting by itself. */
 export function videoPlaying(): boolean {

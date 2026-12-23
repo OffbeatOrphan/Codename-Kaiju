@@ -6,7 +6,7 @@
 
 import type { StreamData } from './types.js';
 import type { PlayContext } from './playContext.js';
-import { isSourceFailure } from '../backends/types.js';
+import { isSourceFailure, isSourceOnlyFailure } from '../backends/types.js';
 import { isBadGrab } from '../backends/nzbGrab.js';
 import type { WalkLimits } from './walk.js';
 import { config as globalConfig } from '../config/index.js';
@@ -37,7 +37,7 @@ const pendingCache = new Map<string, Pending>();
 const BROKEN_VIDEO_PATH_TTL_MS = 60_000;
 const brokenVideoPaths = new Map<string, number>(); // videoPath → expiresAt
 
-/** Mark a video path as broken (WebDAV 4xx/5xx during streaming or probe). */
+/** Mark a video path as broken (the Backend answered 4xx/5xx during streaming or probe). */
 export function markVideoPathBroken(videoPath: string): void {
   brokenVideoPaths.set(videoPath, Date.now() + BROKEN_VIDEO_PATH_TTL_MS);
 }
@@ -144,7 +144,7 @@ export async function getOrCreateStream(
   }).catch((error) => {
     pendingCache.delete(cacheKey);
     // A link the indexer says is gone, or a bad NZB, is the Source's (a bad Release's) for every episode.
-    if (isSourceFailure(error)) remember({ source, play, dead: error, everyEpisode: isBadGrab(error) });
+    if (isSourceFailure(error)) remember({ source, play, dead: error, everyEpisode: isBadGrab(error), linkOnly: isSourceOnlyFailure(error) });
   });
 
   return promise;

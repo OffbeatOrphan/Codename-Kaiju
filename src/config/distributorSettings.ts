@@ -1,8 +1,8 @@
 /**
- * Distributor Tuning settings — defaults, effective merge, and validation.
+ * The Yamata Reactor's tuning numbers — defaults, effective merge, and validation.
  *
- * Mirrors every default, type, and range rule in `distributor/internal/settings/settings.go`
- * so invalid numbers are refused in plain English before they reach config.json or the Distributor.
+ * Mirrors the numbers and defaults of its CONTRACT.md (`settings`), so an invalid one is refused in plain English
+ * before it reaches config.json or the Yamata Reactor.
  */
 
 import type { DistributorSettings } from './schema.js';
@@ -10,8 +10,6 @@ import type { DistributorSettings } from './schema.js';
 export type EffectiveDistributorSettings = Required<DistributorSettings>;
 
 export const DISTRIBUTOR_SETTINGS_DEFAULTS: Readonly<EffectiveDistributorSettings> = Object.freeze({
-  kaiju_share_pct: 60,
-  altmount_share_pct: 40,
   piece_inflight: 4,
   stat_inflight: 10,
   send_threshold: 300,
@@ -20,7 +18,6 @@ export const DISTRIBUTOR_SETTINGS_DEFAULTS: Readonly<EffectiveDistributorSetting
   gate_wait_sec: 2,
   retry_late_sec: 0.5,
   silent_provider_sec: 2,
-  quiet_zone_ms: 120,
   check_ahead: true,
   big_hole_pieces: 5,
 });
@@ -32,13 +29,10 @@ export const DISTRIBUTOR_SETTINGS_KEYS = Object.keys(
 const ALLOWED_KEYS = new Set<string>(DISTRIBUTOR_SETTINGS_KEYS);
 
 const INTEGER_FIELDS: ReadonlySet<keyof EffectiveDistributorSettings> = new Set([
-  'kaiju_share_pct',
-  'altmount_share_pct',
   'piece_inflight',
   'stat_inflight',
   'send_threshold',
   'gate_threshold',
-  'quiet_zone_ms',
   'big_hole_pieces',
 ]);
 
@@ -50,8 +44,6 @@ const FLOAT_FIELDS: ReadonlySet<keyof EffectiveDistributorSettings> = new Set([
 ]);
 
 const LABELS: Record<keyof EffectiveDistributorSettings, string> = {
-  kaiju_share_pct: 'Codename: Kaiju connection share (%)',
-  altmount_share_pct: 'AltMount connection share (%)',
   piece_inflight: 'Body requests per connection',
   stat_inflight: 'Stat requests per connection',
   send_threshold: 'Send threshold (pieces)',
@@ -60,7 +52,6 @@ const LABELS: Record<keyof EffectiveDistributorSettings, string> = {
   gate_wait_sec: 'Longest time to hold a release (seconds)',
   retry_late_sec: 'Late check retry (seconds)',
   silent_provider_sec: 'Silent provider timeout (seconds)',
-  quiet_zone_ms: 'Quiet zone (ms)',
   check_ahead: 'Check ahead while playing',
   big_hole_pieces: 'Big hole threshold (pieces)',
 };
@@ -83,7 +74,7 @@ export function pickDistributorOverrides(stored?: DistributorSettings): Distribu
   return out;
 }
 
-/** Merges stored overrides onto the Distributor's defaults (same merge order as settings.go UnmarshalJSON). */
+/** Merges stored overrides onto the defaults. */
 export function effectiveDistributorSettings(stored?: DistributorSettings): EffectiveDistributorSettings {
   return { ...DISTRIBUTOR_SETTINGS_DEFAULTS, ...pickDistributorOverrides(stored) };
 }
@@ -96,10 +87,11 @@ function assertInRange(key: keyof EffectiveDistributorSettings, value: number, l
 }
 
 /**
- * Validates incoming Distributor settings against the exact rules in `distributor/internal/settings/settings.go`.
- * Omitted fields keep their defaults; only values that differ from defaults are kept in `overrides`.
+ * Validates incoming numbers against the Yamata Reactor's rules.
+ * Omitted fields keep what is saved (`stored`), else their defaults: a form that shows only some of them never resets
+ * the rest. Only values that differ from defaults are kept in `overrides`.
  */
-export function parseDistributorSettings(input: unknown): {
+export function parseDistributorSettings(input: unknown, stored?: DistributorSettings): {
   effective: EffectiveDistributorSettings;
   overrides: DistributorSettings;
 } {
@@ -114,7 +106,7 @@ export function parseDistributorSettings(input: unknown): {
     }
   }
 
-  const effective: EffectiveDistributorSettings = { ...DISTRIBUTOR_SETTINGS_DEFAULTS };
+  const effective: EffectiveDistributorSettings = effectiveDistributorSettings(stored);
 
   for (const key of DISTRIBUTOR_SETTINGS_KEYS) {
     const value = raw[key];
@@ -138,15 +130,6 @@ export function parseDistributorSettings(input: unknown): {
     }
   }
 
-  // Exact validation order and bounds from distributor/internal/settings/settings.go:Validate()
-  assertInRange('kaiju_share_pct', effective.kaiju_share_pct, 1, 99);
-  assertInRange(
-    'altmount_share_pct',
-    effective.altmount_share_pct,
-    1,
-    100 - effective.kaiju_share_pct,
-    'Codename: Kaiju and AltMount shares together cannot exceed 100%',
-  );
   assertInRange('piece_inflight', effective.piece_inflight, 1, 20);
   assertInRange('stat_inflight', effective.stat_inflight, 1, 100);
   assertInRange('gate_threshold', effective.gate_threshold, 300, 2000);
@@ -161,7 +144,6 @@ export function parseDistributorSettings(input: unknown): {
   assertInRange('gate_wait_sec', effective.gate_wait_sec, 1, 10);
   assertInRange('retry_late_sec', effective.retry_late_sec, 0.1, 10);
   assertInRange('silent_provider_sec', effective.silent_provider_sec, 0.2, 30);
-  assertInRange('quiet_zone_ms', effective.quiet_zone_ms, 0, 500);
   assertInRange('big_hole_pieces', effective.big_hole_pieces, 1, 100);
 
   const overrides: DistributorSettings = {};

@@ -28,12 +28,14 @@ const REQUIRED_ASSETS = [
 ];
 
 interface FakeDockerOptions {
+  imageUser?: string;
   inspectFail?: boolean;
   healthBody?: string;
   rootBody?: string;
   rootRequestFails?: boolean;
   containerCrashes?: boolean;
   stopExitCode?: number;
+  startupCheck?: string;
 }
 
 function runWithFakeDocker(args: string[], opts: FakeDockerOptions = {}) {
@@ -77,6 +79,10 @@ case "$cmd" in
     exit 0
     ;;
   inspect)
+    if [[ "$*" == *"{{.Config.User}}"* ]]; then
+      printf '%s\\n' "\${FAKE_IMAGE_USER}"
+      exit 0
+    fi
     if [[ ! -f "${stateDir}/exists" ]]; then
       echo "Error: No such object" >&2
       exit 1
@@ -96,6 +102,10 @@ case "$cmd" in
     exit 0
     ;;
   exec)
+    if [[ "$*" == *"/app/config/startup-check.json"* ]]; then
+      printf '%s\\n' "\${FAKE_STARTUP_CHECK}"
+      exit 0
+    fi
     if [[ "$*" == *"http://127.0.0.1:1337/health"* ]]; then
       printf '%s\\n' "\${FAKE_HEALTH_BODY}"
       exit 0
@@ -151,10 +161,13 @@ esac
         ...process.env,
         PATH: `${binDir}:${process.env.PATH ?? ''}`,
         TMPDIR: tmp,
+        FAKE_IMAGE_USER: opts.imageUser ?? 'node',
         FAKE_INSPECT_FAIL: opts.inspectFail ? '1' : '0',
         FAKE_CRASH: opts.containerCrashes ? '1' : '0',
         FAKE_ROOT_FAIL: opts.rootRequestFails ? '1' : '0',
         FAKE_STOP_EXIT_CODE: String(opts.stopExitCode ?? 0),
+        VERIFY_STARTUP_TRIES: '1',
+        FAKE_STARTUP_CHECK: opts.startupCheck ?? '{"version":"0.6.0","altmount":"reached","provider":"not set up"}',
         FAKE_HEALTH_BODY: opts.healthBody ?? '{"status":"ok","indexers":0,"version":"0.6.0"}',
         FAKE_ROOT_BODY: opts.rootBody ?? '<!doctype html><html lang="en"><body>Codename: Kaiju</body></html>',
       },
@@ -184,6 +197,10 @@ function runInnerCheck(inspectBody: string, mutate?: (root: string) => void) {
     for (const asset of REQUIRED_ASSETS) {
       writeFileSync(join(appDir, 'ui', 'dist', asset), 'asset\n');
     }
+
+    // The Yamata Reactor as it ends without its socket option (distributor/crates/reactor/src/main.rs).
+    writeFileSync(join(appDir, 'kaiju-distributor'), '#!/bin/sh\necho "ERROR -socket is required" >&2\nexit 1\n');
+    chmodSync(join(appDir, 'kaiju-distributor'), 0o755);
 
     // Minimal PATH with real `find` plus fake `node` and BusyBox-style `wget` (--version exits 1, --help exits 0).
     writeFileSync(join(safeBin, 'node'), '#!/bin/sh\necho v24.0.0\n');
@@ -248,6 +265,16 @@ test('verify-container.sh aborts before boot and removes ephemeral image when st
   assert.ok(res.calls.some(c => c.startsWith('image rm ')), 'must still clean up ephemeral built image');
 });
 
+test('verify-container.sh rejects an image whose default Config.User is empty or root', () => {
+  for (const imageUser of ['', 'root', '0', '0:0']) {
+    const res = runWithFakeDocker([], { imageUser });
+    assert.notEqual(res.status, 0, `Config.User=${JSON.stringify(imageUser)} must fail`);
+    assert.match(res.err, /non-root USER/);
+    assert.ok(!res.calls.some(c => c.startsWith('run -d ')), 'must not boot root-default image');
+    assert.ok(res.calls.some(c => c.startsWith('image rm ')), 'must clean up ephemeral built image');
+  }
+});
+
 test('verify-container.sh dumps container logs before removing container when startup crashes', () => {
   const res = runWithFakeDocker([], { containerCrashes: true });
   assert.notEqual(res.status, 0, 'crashed container must fail');
@@ -265,6 +292,16 @@ test('verify-container.sh fails on unhealthy /health JSON and dumps logs before 
   assert.match(res.err, /fake container logs/);
   assert.ok(res.calls.some(c => c.startsWith('rm -f ')));
   assert.ok(res.calls.some(c => c.startsWith('image rm ')));
+});
+
+test('verify-container.sh fails when the start-up check does not say the Backend was reached, and dumps logs', () => {
+  for (const startupCheck of ['{"altmount":"not reached","altmountDetail":"Codename: Kaiju could not reach the Yamata Reactor."}', 'cut off {', '']) {
+    const res = runWithFakeDocker([], { startupCheck });
+    assert.notEqual(res.status, 0, `"${startupCheck}" must fail`);
+    assert.match(res.err, /the Yamata Reactor was not reached/);
+    assert.match(res.err, /fake container logs/);
+    assert.ok(res.calls.some(c => c.startsWith('rm -f ')));
+  }
 });
 
 test('verify-container.sh dumps logs when GET / fails or returns non-HTML', () => {
@@ -320,6 +357,12 @@ test('in-container static check passes on clean fake root and fails on every for
     });
     assert.notEqual(r.status, 0, `must fail when source map ${mapPath} is present`);
   }
+
+  const missing = runInnerCheck(inner, root => rmSync(join(root, 'app/kaiju-distributor')));
+  assert.notEqual(missing.status, 0, 'must fail when /app/kaiju-distributor is missing');
+  const broken = runInnerCheck(inner, root => writeFileSync(join(root, 'app/kaiju-distributor'), '#!/no/such/loader\n'));
+  assert.notEqual(broken.status, 0, 'must fail when the Yamata Reactor cannot start in the image');
+  assert.match(broken.stderr, /Yamata Reactor does not run/);
 
   const withSvg = runInnerCheck(inner, (root) => {
     writeFileSync(join(root, 'app', 'ui', 'dist', 'icon.svg'), '<svg/>\n');

@@ -28,8 +28,9 @@ export function bindDetailedLog(read: () => boolean): void {
 
 /** A title, a release or file name, a search's words or a username, as a log line may carry it. */
 export function named(name: unknown): string {
-  if (typeof name === 'string') rememberName(name);
-  return detailed() || name === '' ? String(name) : HIDDEN_NAME;
+  const clean = typeof name === 'string' ? withoutBracedPasswords(name) : name;
+  if (typeof clean === 'string') rememberName(clean);
+  return detailed() || clean === '' ? String(clean) : HIDDEN_NAME;
 }
 
 /** Words that describe a title (its year, countries, genres, length), as `named` but never looked for in other lines: a year
@@ -57,20 +58,30 @@ function hideKnownNames(text: string): string {
 
 // --- What is saved and must not be written ---
 
+export interface BoundedSecrets {
+  readonly version: number;
+  readonly values: ReadonlySet<string>;
+}
+
 export interface Secrets {
   /** Objects read through for fields named as a key or a password, and for usernames: the settings as they stand. */
   settings?: unknown;
   /** Install keys, each written as a short mark of its own so one profile's lines can be told from another's. */
   installKeys?: string[];
   secrets?: (string | undefined)[];
+  /** Bounded LRU secrets (such as braced release passwords) whose evicted entries also leave the log matcher. */
+  boundedSecrets?: BoundedSecrets;
   usernames?: (string | undefined)[];
 }
 
 const sources: (() => Secrets)[] = [];
 /** What was seen stays known: a key changed or deleted a moment ago can still be in a line. */
 const hidden = new Map<string, string>();
+const boundedVersions = new Map<BoundedSecrets, number>();
+const boundedHidden = new Map<string, string>();
 const usernames = new Set<string>();
 let matchHidden: RegExp | null = null;
+let matchBounded: RegExp | null = null;
 let matchUsernames: RegExp | null = null;
 
 /** Keep what `read` gives out of the log; asked again for every line, so a key saved now is kept out from now on. */
@@ -150,15 +161,34 @@ function readSources(): void {
       for (const [k, v] of Object.entries(value)) walk(v, Array.isArray(value) ? field : k);
     }
   };
+  let boundedChanged = false;
+  const seenBounded: BoundedSecrets[] = [];
   for (const read of sources) {
     let now: Secrets;
     try { now = read(); } catch { continue; }
     walk(now.settings, '');
     for (const key of now.installKeys ?? []) more = hide(key, profileMark(key)) || more;
     for (const s of now.secrets ?? []) more = hide(s) || more;
+    if (now.boundedSecrets) {
+      seenBounded.push(now.boundedSecrets);
+      if (boundedVersions.get(now.boundedSecrets) !== now.boundedSecrets.version) {
+        boundedVersions.set(now.boundedSecrets, now.boundedSecrets.version);
+        boundedChanged = true;
+      }
+    }
     for (const name of now.usernames ?? []) username(name);
   }
   if (more) matchHidden = anyOf(hidden.keys());
+  if (boundedChanged) {
+    boundedHidden.clear();
+    for (const b of seenBounded) {
+      for (const value of b.values) {
+        if (!value || value.length < MIN_LENGTH) continue;
+        for (const form of formsOf(value)) if (!boundedHidden.has(form)) boundedHidden.set(form, HIDDEN);
+      }
+    }
+    matchBounded = anyOf(boundedHidden.keys());
+  }
   if (moreNames) matchUsernames = anyOf(usernames);
 }
 
@@ -230,11 +260,51 @@ function cleanAddress(scheme: string, rest: string, names: boolean): string {
   return `${scheme}://${site}${query < 0 ? path : `${path.slice(0, query)}?${HIDDEN}`}`;
 }
 
+const BRACED_OPEN = /(?:\{|%7B){2}/gi;
+const BRACED_CLOSE = /(?:\}|%7D){2}/gi;
+
+/** Replace every non-empty `{{…}}` (and URL-encoded `%7B%7B…%7D%7D`) in `text` in one linear pass. */
+function replaceBraced(text: string, replacement: string): string {
+  if (!text.includes('{') && !text.includes('%')) return text;
+  let out = '';
+  let cursor = 0;
+  while (cursor < text.length) {
+    BRACED_OPEN.lastIndex = cursor;
+    const open = BRACED_OPEN.exec(text);
+    if (!open) break;
+    const insideStart = open.index + open[0].length;
+    BRACED_CLOSE.lastIndex = insideStart;
+    const close = BRACED_CLOSE.exec(text);
+    if (!close) break;
+    const inside = text.slice(insideStart, close.index);
+    const end = close.index + close[0].length;
+    if (inside && inside !== HIDDEN) {
+      out += text.slice(cursor, open.index) + replacement;
+    } else {
+      out += text.slice(cursor, end);
+    }
+    cursor = end;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
+
+/** `text` with every `{{password}}` (or `%7B%7Bpassword%7D%7D`) masked as `{{***}}`. */
+export function withoutBracedPasswords(text: string): string {
+  return replaceBraced(text, `{{${HIDDEN}}}`);
+}
+
+/** `text` with every `{{password}}` (or `%7B%7Bpassword%7D%7D`) stripped out cleanly for display/persistence. */
+export function stripBracedPasswords(text: string): string {
+  const stripped = replaceBraced(text, '').trim();
+  return stripped || (text.trim() ? `{{${HIDDEN}}}` : '');
+}
+
 /** A line's text with no key, password or address query, and with no name in it unless `names`. */
 function cleanText(text: string, names: boolean): string {
   let out = text.includes(NOT_JSON) ? text.split('\n').map(hideJsonSnippet).join('\n') : text;
   if (matchHidden) out = out.replace(matchHidden, (found) => hidden.get(found) ?? HIDDEN);
-  out = out
+  if (matchBounded) out = out.replace(matchBounded, (found) => boundedHidden.get(found) ?? HIDDEN);
+  out = withoutBracedPasswords(out)
     .replace(ADDRESS, (_all, before: string, scheme: string, rest: string) => before + cleanAddress(scheme, rest, names))
     .replace(PATH_QUERY, `$1?${HIDDEN}`)
     .replace(INSTALL_KEY_IN_PATH, `$1${HIDDEN}`)

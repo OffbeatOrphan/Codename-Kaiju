@@ -17,7 +17,6 @@ import { fileURLToPath } from 'node:url';
 import { dropIndexerProxy } from '../../src/config/deletedSettingsMigration.ts';
 import { fetchFromIndexer } from '../../src/indexerFetch.ts';
 import { grabNzb } from '../../src/backends/nzbGrab.ts';
-import { downloadAndParseNzb } from '../../src/health/nzbParser.ts';
 import { UsenetSearcher } from '../../src/parsers/usenetSearcher.ts';
 import { fetchIndexerCaps } from '../../src/parsers/newznabClient.ts';
 import { runTestSearch } from '../../src/parsers/indexerTestSearch.ts';
@@ -160,7 +159,7 @@ after(() => {
   indexer.close(); indexer.closeAllConnections?.(); proxy.close(); proxy.closeAllConnections?.();
 });
 
-test('with HTTP_PROXY and HTTPS_PROXY set, a search, the capabilities, the test search, a grab and a health check\'s NZB all go straight to the indexer', async () => {
+test('with HTTP_PROXY and HTTPS_PROXY set, a search, the capabilities, the test search and a grab all go straight to the indexer', async () => {
   asked.length = 0; viaProxy.length = 0;
   let found: unknown[] = [];
   await captureLogs(async () => {
@@ -168,11 +167,10 @@ test('with HTTP_PROXY and HTTPS_PROXY set, a search, the capabilities, the test 
     await fetchIndexerCaps(`${base}/caps`, 'k');
     assert.equal((await runTestSearch(fetchFromIndexer, `${base}/api`, 'k', 'ua')).ok, true);
     await grabNzb(`${base}/nzb/grab`, 'Synthetic', undefined, '', 'Mine');
-    await downloadAndParseNzb(`${base}/nzb/health`, 'ua');
   });
   assert.equal(found.length, 1);
   assert.deepEqual(viaProxy, [], 'nothing went through the proxy');
-  assert.deepEqual(asked, ['/api', '/caps', '/api', '/nzb/grab', '/nzb/health']);
+  assert.deepEqual(asked, ['/api', '/caps', '/api', '/nzb/grab']);
 });
 
 /** The modules server.ts imports, in order. */

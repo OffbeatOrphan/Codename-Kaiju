@@ -1,47 +1,21 @@
-// TLS certificate checks are on by default. A provider
-// with an invalid (here self-signed) certificate is rejected with a clear
-// error unless "Verify TLS Certificates" is turned off. Its key (fixtures/self-signed-key.pem) is a throwaway
-// for a localhost-only certificate: it protects nothing.
+// TLS certificate checks are on by default. A provider with an invalid (here self-signed) certificate is rejected with a
+// clear error, and nothing is saved, unless "Verify TLS certificates" is turned off. The Yamata Reactor makes the login: its
+// own check of the certificate is tested with the real program in safeguard-3-tls-decouple.test.ts.
 // Run: npm run test:unit
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import tls from 'node:tls';
-import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { connectToUsenet, bindVerifyTlsCertificates } from '../../src/health/index.ts';
+import { createKaijuBackend, setKaijuBackendForTests } from '../../src/backends/index.ts';
 import { testUsenetLogin } from '../../src/health/usenetLoginTest.ts';
 import { createUsenetProviderRoutes } from '../../src/routes/usenetProvider.ts';
+import { standInReactor } from './stand-in-reactor.ts';
 
-const fixture = (name: string) => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
-
-// --- Fake NNTP server over TLS with a self-signed certificate ---
-const nntp = tls.createServer(
-  { key: fixture('self-signed-key.pem'), cert: fixture('self-signed-cert.pem') },
-  sock => {
-    sock.on('error', () => {});
-    sock.write('200 fake news ready\r\n');
-    let buf = '';
-    sock.on('data', d => {
-      buf += d.toString();
-      const lines = buf.split('\r\n');
-      buf = lines.pop() || '';
-      for (const line of lines) {
-        if (line.startsWith('AUTHINFO USER')) sock.write('381 more\r\n');
-        else if (line.startsWith('AUTHINFO PASS')) sock.write('281 ok\r\n');
-        else if (line.startsWith('QUIT')) sock.end('205 bye\r\n');
-      }
-    });
-  },
-);
-nntp.on('tlsClientError', () => {}); // the client hangs up on our bad certificate
-await new Promise<void>(resolve => nntp.listen(0, '127.0.0.1', resolve));
-const port = (nntp.address() as AddressInfo).port;
-const provider = { host: '127.0.0.1', port, useTLS: true, username: 'u', password: 'p' };
-
-// The setting as the server binds it; each test sets the value it needs.
+const provider = { host: '127.0.0.1', port: 563, useTLS: true, username: 'u', password: 'p' };
 let verify = true;
-bindVerifyTlsCertificates(() => verify);
+const reactor = await standInReactor();
+const backend = createKaijuBackend({ socketPath: reactor.socketPath, getProviders: () => [], getVerifyTls: () => verify });
+setKaijuBackendForTests(backend);
 
 // --- The Usenet page's "Save and test" route, mounted on a throwaway app; `saved` is what it saved ---
 let saved: string[] = [];
@@ -70,39 +44,39 @@ async function saveAndTest(): Promise<{ status: number; body: { ok: boolean; mes
   return { status: res.status, body: (await res.json()) as { ok: boolean; message: string } };
 }
 
-afterEach(() => { verify = true; saved = []; });
-after(() => { nntp.close(); web.close(); });
-
-test('health checks reject a self-signed certificate by default, with a clear error', async () => {
-  await assert.rejects(connectToUsenet(provider), (err: Error) => {
-    assert.match(err.message, /TLS certificate check failed/);
-    assert.match(err.message, /self-signed/);
-    assert.match(err.message, /Verify TLS Certificates/);
-    return true;
-  });
-});
-
-test('health checks connect to a self-signed server when checking is turned off', async () => {
-  verify = false;
-  const socket = await connectToUsenet(provider);
-  assert.equal(socket.destroyed, false);
-  socket.destroy();
-});
+afterEach(() => { verify = true; saved = []; reactor.login.asked.length = 0; });
+after(async () => { setKaijuBackendForTests(null); await backend.stop(); reactor.close(); web.close(); });
 
 test('Save and test reports the certificate failure when checking is on, and saves nothing', async () => {
+  reactor.login.answer = { ok: false, code: 0, message: 'TLS handshake failed: invalid peer certificate: self-signed' };
   const { status, body } = await saveAndTest();
+  assert.equal(reactor.login.asked[0].verifyTls, true);
   assert.equal(status, 422);
   assert.equal(body.ok, false);
-  assert.match(body.message, /TLS certificate failed the check/);
-  assert.match(body.message, /self-signed/);
-  assert.match(body.message, /Verify TLS certificates/);
+  assert.match(body.message, /certificate: self-signed/);
+  assert.match(body.message, /Check the server address, port and TLS/);
   assert.deepEqual(saved, []);
 });
 
-test('Save and test succeeds against a self-signed server when checking is off', async () => {
+test('Save and test asks for no certificate check when checking is off, and saves', async () => {
   verify = false;
+  reactor.login.answer = { ok: true };
   const { status, body } = await saveAndTest();
+  assert.equal(reactor.login.asked[0].verifyTls, false);
   assert.equal(status, 200);
   assert.equal(body.ok, true);
   assert.deepEqual(saved, ['127.0.0.1']);
+});
+
+test('a Backend that has no login test says so instead of passing the login', async () => {
+  const { loginTest: _, ...without } = backend;
+  setKaijuBackendForTests(without as unknown as typeof backend);
+  try {
+    const { status, body } = await saveAndTest();
+    assert.equal(status, 422);
+    assert.match(body.message, /couldn't test the login: Yamata Reactor has no login test/);
+    assert.deepEqual(saved, []);
+  } finally {
+    setKaijuBackendForTests(backend);
+  }
 });

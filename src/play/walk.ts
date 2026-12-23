@@ -16,7 +16,7 @@
  *   Source, and a remade show's yearless pack (`isListedLast`) for every Source that is not one, however slow.
  * - A library hit (a Source the Backend already holds) plays without a grab. It waits by the same rule, but only for a
  *   Source still grabbed above it, not for one being checked or found healthy, and for any being prepared. Once one
- *   plays, the other library hits are kept beside it as backups. AltMount gives none (`findPrepared`).
+ *   plays, the other library hits are kept beside it as backups. A Backend may give none (`findPrepared`).
  * - The limits on asking indexers are WalkLimits' (below), the same for a clicked list entry's walk-on: a Walk
  *   makes at most WALK_MAX_GRABS grabs (30), then ends as if the list had run out, and says so once; an indexer
  *   that refuses a grab (429, 5xx, 401/403, an error payload not 300, a network error, a timeout) is skipped for the

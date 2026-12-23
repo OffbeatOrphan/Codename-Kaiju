@@ -1,15 +1,18 @@
 #!/bin/sh
 
-# Codename: Kaiju runs as the folder's user (the development copy too), and what it writes (the provider's password, the
-# indexers' keys) is readable by that user only. Run as root (the tests' copies), it keeps the default.
+# Codename: Kaiju runs as a non-root user by default (USER node in Dockerfile, or the folder's user in Compose), so what
+# it and the Yamata Reactor write (passwords, indexer keys, cached pieces) is readable by that user alone. Run explicitly
+# as root (a test copy), it keeps the default umask.
 [ "$(id -u)" = 0 ] || umask 077
 
+config_dir="${KAIJU_CONFIG_DIR:-/app/config}"
+
 # Ensure config.json exists in the mounted volume: whole or not at all, as an empty one counts as damaged
-if [ ! -f /app/config/config.json ]; then
-  if echo '{"indexers":[]}' > /app/config/config.json.new && mv /app/config/config.json.new /app/config/config.json; then
+if [ ! -f "$config_dir/config.json" ]; then
+  if echo '{"indexers":[]}' > "$config_dir/config.json.new" && mv "$config_dir/config.json.new" "$config_dir/config.json"; then
     echo "✅ Created default config.json"
   else
-    rm -f /app/config/config.json.new
+    rm -f "$config_dir/config.json.new"
   fi
 fi
 

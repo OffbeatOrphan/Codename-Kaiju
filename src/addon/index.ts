@@ -82,7 +82,7 @@ const manifest = {
   id: 'com.codenamekaiju.addon',
   version: CODENAME_KAIJU_VERSION,
   name: 'Codename: Kaiju',
-  description: 'Your own Usenet streams: Codename: Kaiju searches your indexers, checks each release before it plays, and streams it through AltMount. "Pulse Hunt" plays the first release that is checked and ready.',
+  description: 'Your own Usenet streams: Codename: Kaiju searches your indexers, checks each release before it plays, and streams it with its own Yamata Reactor. "Pulse Hunt" plays the first release that is checked and ready.',
   logo: '/icon-512.png',
   resources: ['stream'],           // We only provide streams
   types: ['movie', 'series'],      // Support movies and TV shows

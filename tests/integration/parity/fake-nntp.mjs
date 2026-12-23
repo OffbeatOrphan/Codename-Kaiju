@@ -1,7 +1,8 @@
 // Fake news server + synthetic Scrambled RAR sets. Loopback only.
 // Serves made-up RAR5 first articles (yEnc) for BODY, counts reads and open
-// connections. Shared by the Parity suite and the Unscramble unit tests.
+// connections. Shared by the Parity suites and the unit tests.
 import net from 'node:net';
+import { crc32 } from 'node:zlib';
 
 const RAR5_SIGNATURE = Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00]);
 
@@ -29,7 +30,7 @@ export function rar5FirstArticle(volume, fillerBytes = 300) {
  * First bytes of RAR5 volume `volume` as a real Scrambled set has them: the
  * main archive header, then a stored file header for `name` (the video each
  * volume holds a piece of), then filler for its packed data. The health check
- * reads the file header; Unscramble reads only the volume number.
+ * reads the file header; the volume number gives its place.
  */
 export function rar5VideoFirstArticle(volume, name = 'synthetic.mkv', size = 9000000) {
   const plain = rar5FirstArticle(volume);
@@ -47,9 +48,15 @@ export function rar4FirstArticle() {
   return Buffer.concat([Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00]), Buffer.alloc(100, 0x41)]);
 }
 
-/** yEnc-encode bytes into NNTP body lines (dot-stuffed). */
-function yencLines(data, name) {
-  const lines = [`=ybegin part=1 line=128 size=${data.length} name=${name}`, `=ypart begin=1 end=${data.length}`];
+/** yEnc-encode bytes into NNTP body lines (dot-stuffed). Supports single-part Buffer or multi-part `{ data, offset, fileSize, part, name }`. */
+function yencLines(entry, fallbackName) {
+  const isPart = !Buffer.isBuffer(entry) && entry && Buffer.isBuffer(entry.data);
+  const data = isPart ? entry.data : entry;
+  const offset = isPart ? entry.offset : 0;
+  const fileSize = isPart ? entry.fileSize : data.length;
+  const part = isPart ? (entry.part ?? 1) : 1;
+  const name = isPart ? (entry.name ?? fallbackName) : fallbackName;
+  const lines = [`=ybegin part=${part} line=128 size=${fileSize} name=${name}`, `=ypart begin=${offset + 1} end=${offset + data.length}`];
   let line = '';
   for (const byte of data) {
     const c = (byte + 42) & 0xff;
@@ -58,7 +65,8 @@ function yencLines(data, name) {
     if (line.length >= 128) { lines.push(line); line = ''; }
   }
   if (line) lines.push(line);
-  lines.push(`=yend size=${data.length} part=1`);
+  const pcrc = isPart ? ` pcrc32=${crc32(data).toString(16).padStart(8, '0')}` : '';
+  lines.push(`=yend size=${data.length} part=${part}${pcrc}`);
   return lines.map(l => (l.startsWith('.') ? '.' + l : l));
 }
 

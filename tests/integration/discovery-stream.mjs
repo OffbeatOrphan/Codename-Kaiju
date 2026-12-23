@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import { assertBytes } from './parity/bytes.mjs';
-import { createFakeAltmount } from './parity/fake-altmount.mjs';
+import { createFakeReactor } from './parity/fake-reactor.mjs';
 import { useFakeNews } from './parity/fake-nntp.mjs';
 import {createHash} from 'node:crypto';
 const root=process.env.A4_APP_ROOT, output=process.env.INTEGRATION_RESULTS;
@@ -12,7 +12,7 @@ assert.ok(root && output && fs.existsSync(root+'/../app-import.started'));
 assert.match(root,/codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()),['lo']);
 const load=p=>import(root+'/dist/'+p+'.js');
-const report={id:'INT-DISCOVERY-STREAM-001',stages:[],boundaries:['Fake indexer (search + NZB link), fake news server (the play-time health check) and fake AltMount, which prepares at once','Original modules composed by harness; full server/search orchestrator and manifest authentication are outside this scenario','Synthetic bytes are not a decodable video; no playback or timing claim']};
+const report={id:'INT-DISCOVERY-STREAM-001',stages:[],boundaries:['Fake indexer (search + NZB link), fake news server (the play-time health check) and fake Yamata Reactor, which prepares at once','Original modules composed by harness; full server/search orchestrator and manifest authentication are outside this scenario','Synthetic bytes are not a decodable video; no playback or timing claim']};
 const servers=[]; const requests=[];
 const listen=async handler=>{const s=http.createServer(handler);await new Promise(r=>s.listen(0,'127.0.0.1',r));servers.push(s);return 'http://127.0.0.1:'+s.address().port;};
 const media=Buffer.from('Codename: Kaiju synthetic media bytes: 0123456789ABCDEFGHIJKLMNO');
@@ -20,13 +20,13 @@ assert.equal(media.length,64);
 const title='Codename.Kaiju.Fixture.2026.2160p.WEB-DL.H265';
 const advertisedSize=128*1024*1024;
 try {
-  // The Backend: fake AltMount. The indexer's NZB link is the one the fake serves for this Source.
-  const alt=await createFakeAltmount(listen);
+  // The Backend: the fake Yamata Reactor. The indexer's NZB link is the one the fake serves for this Source.
+  const reactor=await createFakeReactor(listen);
   const {config,configData}=await load('config/index');
-  alt.configure(configData);
   // The fake news server holds the Source's articles: it is checked when it is played.
-  alt.useNews(await useFakeNews(configData,config));
-  const nzbLink=alt.addMovie('fixture',title,media);
+  reactor.useNews(await useFakeNews(configData,config));
+  await reactor.connect(load);
+  const nzbLink=reactor.addMovie('fixture',title,media);
   // The indexer: a Newznab search answer naming that link.
   const fake=await listen(async(req,res)=>{
     const u=new URL(req.url,'http://127.0.0.1');
@@ -60,12 +60,13 @@ try {
   const response=await fetch(tile.url,{signal:AbortSignal.timeout(20000)});
   const delivered=Buffer.from(await response.arrayBuffer());
   assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'video/x-matroska');assert.equal(Number(response.headers.get('content-length')),64);assertBytes(delivered,media);
-  assert.equal(alt.submitsFor('fixture'),1);
-  assert.ok(alt.requests.some(r=>r.path==='/api/files/stream'&&r.range==='bytes=0-0'),'first-byte probe');
+  assert.equal(reactor.handedFor('fixture'),1);assert.equal(reactor.grabs.length,1);
+  assert.ok(reactor.streams.some(r=>r.biome===null&&r.range==='bytes=0-0'),'first-byte probe');
+  assert.ok(reactor.streams.some(r=>r.biome==='synthetic-manifest'),'the video itself, asked for in the player\'s Biome');
   const {getCacheEntries}=await load('play/streamCache');
-  const cache=getCacheEntries();assert.ok(JSON.stringify(cache).includes(`/movies/${title}/fixture.mkv`));
-  report.stages.push('the app\'s stream route → prepareStream → play-time health check → NZB grab → AltMount upload → first-byte probe → the app\'s proxy → exact synthetic bytes');
-  Object.assign(report,{status:'pass',httpStatus:response.status,bytes:delivered.length,sha256:createHash('sha256').update(delivered).digest('hex'),advertisedSize,tileMetadata:{name:tile.name,title:tile.title,behaviorHints:tile.behaviorHints},requests:[...requests,...alt.requests]});
+  const cache=getCacheEntries();assert.ok(JSON.stringify(cache).includes(title));
+  report.stages.push('the app\'s stream route → prepareStream → play-time health check → NZB grab → the Reactor prepares it → first-byte probe → the app\'s proxy → exact synthetic bytes');
+  Object.assign(report,{status:'pass',httpStatus:response.status,bytes:delivered.length,sha256:createHash('sha256').update(delivered).digest('hex'),advertisedSize,tileMetadata:{name:tile.name,title:tile.title,behaviorHints:tile.behaviorHints},requests:[...requests,...reactor.calls.map(({method,path})=>({method,path}))]});
 } catch(e) {Object.assign(report,{status:'fail',error:String(e),stack:e.stack,requests});}
 fs.writeFileSync(output,JSON.stringify(report,null,2));
 console.log('INTEGRATION RESULT',JSON.stringify(report));

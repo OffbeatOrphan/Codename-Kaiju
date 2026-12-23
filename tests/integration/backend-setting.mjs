@@ -1,35 +1,35 @@
 // An old config loads: the legacy text-search switch is dropped, an old config on the Play entry on a press gets the
-// Ambush once, AltMount is reached with the saved settings; the config the UI reads and a page's save hold only the Results settings and
-// the Ambush (the reduced shape: AltMount's settings are Codename: Kaiju's own). Settings deleted before 0.2.0, the first
-// release, are not dropped any more (0.2.0 did that, and nothing reads them).
-// Real config and settings routes over HTTP; the Backend is a fake AltMount on loopback.
+// Ambush once, and one that named AltMount plays through the Yamata Reactor, which gets the saved Usenet provider; the
+// config the UI reads and a page's save hold only the Results settings and the Ambush (the reduced shape). Settings
+// deleted before 0.2.0, the first release, are not dropped any more (0.2.0 did that, and nothing reads them).
+// Real config and settings routes over HTTP; the Backend is the fake Yamata Reactor.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
+import { createFakeReactor } from './parity/fake-reactor.mjs';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-BACKEND-SETTING-001', boundaries: ['Fake AltMount answers only POST /api/nzb/streams', 'Fabricated keys'] };
+const report = { id: 'INT-BACKEND-SETTING-001', boundaries: ['Fake Yamata Reactor', 'Fabricated keys'] };
 const servers = [];
 const listen = async handler => { const s = http.createServer(handler); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); return 'http://127.0.0.1:' + s.address().port; };
 const configFile = root + '/config/config.json';
 const diskConfig = () => JSON.parse(fs.readFileSync(configFile, 'utf8'));
 try {
-  const GOOD = 'good-key';
-  const fake = await listen((req, res) => {
-    if (req.method !== 'POST' || req.url !== '/api/nzb/streams') { res.statusCode = 404; return res.end('not found'); }
-    req.resume();
-    if (req.headers['x-api-key'] !== GOOD) { res.statusCode = 401; return res.end('{"error":"unauthorized"}'); }
-    res.statusCode = 400; res.setHeader('Content-Type', 'application/json'); res.end('{"error":"file or nzb_url is required"}');
-  });
+  const reactor = await createFakeReactor(listen);
+  // What an older Version saved for AltMount: an address where nothing may be asked any more.
+  const oldBackendAsked = [];
+  const oldBackend = await listen((req, res) => { oldBackendAsked.push(`${req.method} ${req.url}`); res.statusCode = 404; res.end('not found'); });
   const dead = 'http://127.0.0.1:1';
 
   const provider = { id: 'p1', name: 'News', host: 'news.example', port: 563, useTLS: true, username: 'u', password: 'p', enabled: true, type: 'pool' };
   // An old config: the Play entry on a press, an indexer opted out of the walk, per-indexer timeout fields, a
   // health-check connection cap, and the legacy text-search switch.
-  const old = { altmountUrl: fake, altmountApiKey: GOOD, healthChecks: { providers: [provider], maxTotalConnections: 9, verifyTlsCertificates: false },
+  const old = { altmountUrl: oldBackend, altmountApiKey: 'synthetic-old-key',
+    distributor: { settings: { piece_inflight: 4, kaiju_share_pct: 50, altmount_share_pct: 50 }, altmountLogin: { username: 'altmount', password: 'synthetic-old-password' } },
+    healthChecks: { providers: [provider], maxTotalConnections: 9, verifyTlsCertificates: false },
     play: { whenToResolve: 'on-tile-selection', healthCheckIndexers: { Direct: false } },
     indexers: [{ name: 'Direct', url: 'http://direct.example/api', apiKey: 'k', enabled: true, pagination: true, maxPages: 3, timeoutEnabled: false, timeout: 45 }],
     searchConfig: { tmdbApiKey: 'synthetic-tmdb' }, useTextSearch: true };
@@ -40,6 +40,7 @@ try {
   const { updateSettings } = await import(root + '/dist/config/index.js');
   const { createSettingsRoutes } = await import(root + '/dist/routes/settings.js');
   const { getActiveBackend } = await import(root + '/dist/backends/index.js');
+  await reactor.connect(p => import(`${root}/dist/${p}.js`));
   const { default: express } = await import(root + '/node_modules/express/index.js');
   const app = express();
   app.use(express.json());
@@ -53,20 +54,29 @@ try {
   const checks = [];
   const check = async (name, fn) => { try { await fn(); checks.push({ name, status: 'pass' }); } catch (e) { checks.push({ name, status: 'fail', error: String(e?.message || e) }); } };
 
-  await check('the saved AltMount is reached', async () => {
-    const s = await getActiveBackend().status();
-    assert.equal(s.ok, true, s.message); assert.match(s.message, /successful/i);
+  /** The Yamata Reactor is the Backend, answers, and nothing is asked of the one the config names. */
+  const reactorPlays = async () => {
+    assert.equal(getActiveBackend().id, 'kaiju');
+    assert.deepEqual(await getActiveBackend().status(), { ok: true, httpStatus: 200, message: 'Yamata Reactor is ready' });
+    assert.deepEqual(oldBackendAsked, [], 'the old Backend is asked nothing');
+  };
+  await check('an old config that named AltMount plays through the Yamata Reactor, which gets its Usenet provider and its kept numbers', async () => {
+    await reactorPlays();
+    const { providers, settings } = reactor.configs.at(-1);
+    assert.deepEqual(providers.map(p => [p.id, p.host, p.port, p.tls, p.verifyTls, p.username, p.password]), [['p1', 'news.example', 563, true, false, 'u', 'p']]);
+    assert.deepEqual(settings, { piece_inflight: 4 }, 'AltMount\'s own numbers are gone');
+    assert.deepEqual(diskConfig().distributor, { settings: { piece_inflight: 4 } }, 'and so is the login made for it, on disk');
   });
 
   // The settings API holds the reduced settings shape: it never sends the browser hidden
-  // credentials (AltMount's among them) or the old card order.
+  // credentials (an older Version's for AltMount among them) or the old card order.
   await check('the config the UI reads holds only what the pages show: the Results settings, the Ambush, the Field Notes and the Playback page\'s name check', async () => {
     const { json } = await call('GET', '/api/config');
     assert.deepEqual(Object.keys(json).sort(), ['detailedLog', 'entryStyle', 'filters', 'headStartDownloads', 'play']);
     assert.deepEqual(Object.keys(json.play), ['whenToResolve', 'oddNamesLookedUp']);
   });
 
-  await check('a page\'s save stores only those: connection settings (keys, providers, AltMount) are never saved untested through it', async () => {
+  await check('a page\'s save stores only those: connection settings (keys, providers, an old Backend) are never saved untested through it', async () => {
     const before = diskConfig();
     const put = await call('PUT', '/api/settings', {
       searchConfig: { tmdbApiKey: 'untested-key' }, healthChecks: { providers: [] }, altmountUrl: dead, altmountApiKey: 'untested',
@@ -102,15 +112,16 @@ try {
     assert.equal(diskConfig().headStartMigrated, true);
   });
 
-  await check('asking for NzbDAV changes nothing: AltMount stays the Backend', async () => {
-    await call('PUT', '/api/settings', { backend: 'nzbdav', nzbdavUrl: dead });
-    const d = diskConfig();
-    assert.equal(d.backend, undefined); assert.equal(d.nzbdavUrl, undefined);
-    const s = await getActiveBackend().status();
-    assert.equal(s.ok, true, s.message); assert.match(s.message, /successful/i);
+  await check('asking for another Backend changes nothing: the Yamata Reactor stays the Backend', async () => {
+    for (const backend of ['nzbdav', 'altmount']) {
+      await call('PUT', '/api/settings', { backend, nzbdavUrl: dead });
+      const d = diskConfig();
+      assert.equal(d.backend, undefined); assert.equal(d.nzbdavUrl, undefined);
+      await reactorPlays();
+    }
   });
 
-  await check('the NZB database card is gone, and so are its cache routes; the AltMount test and the old POST save are gone too', async () => {
+  await check('the NZB database card is gone, and so are its cache routes; the old Backend test and the old POST save are gone too', async () => {
     for (const [method, path] of [['POST', '/api/play/test'], ['POST', '/api/settings'], ['GET', '/api/play/cache'], ['DELETE', '/api/play/cache'], ['GET', '/api/play/cache/entries'],
       ['DELETE', '/api/play/cache/ready'], ['DELETE', '/api/play/cache/failed'], ['DELETE', '/api/play/cache/entry?key=x']]) {
       const r = await fetch(kaiju + path, { method });

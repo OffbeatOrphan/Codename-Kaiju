@@ -1,21 +1,21 @@
 // The world the settings app's browser tests run in: the real Codename: Kaiju server process
 // (dist/server.js) serving the built UI (ui/dist), on its own config.json, with everything it talks to faked on
-// loopback: AltMount (the Parity fake), the Usenet provider (the fake news server), a Newznab indexer, TMDB and TVDB.
+// loopback: the Yamata Reactor (fake-reactor.mjs: the server starts its program and talks to it over its socket), the
+// Usenet provider (the fake news server), a Newznab indexer, TMDB and TVDB.
 // TMDB and TVDB live at fixed https addresses, so the server starts with redirect-lookups.mjs, which sends those
 // requests to the fakes. The page suites drive these fakes through the pages; the page addresses and the shell
 // need only the server.
 import fs from 'node:fs';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { createFakeAltmount } from '../parity/fake-altmount.mjs';
+import { createFakeReactor } from '../parity/fake-reactor.mjs';
 import { startFakeNntp } from '../parity/fake-nntp.mjs';
 import { createFakeTvdb, TVDB_KEY } from '../parity/fake-tvdb.mjs';
-import { createAltmountSetupFake } from '../parity/fake-altmount-setup.mjs';
 import net from 'node:net';
 
 export const UI_WORLD_BOUNDARIES = [
   'The real server process (dist/server.js) serving the built UI (ui/dist) on its own config.json and users.json',
-  'Fake AltMount, fake news server, fake Newznab indexer, fake TMDB and fake TVDB on loopback; fabricated keys',
+  'Fake Yamata Reactor, fake news server, fake Newznab indexer, fake TMDB and fake TVDB on loopback; fabricated keys',
   'Headless Chromium (Playwright) as the viewer',
 ];
 
@@ -124,11 +124,11 @@ async function startFakeUsenetLogin() {
 
 /**
  * Start the fakes, write Codename: Kaiju's config.json pointing at them (with `config` merged over it) and start the real
- * server. Returns { base, backend, news, indexer, tmdb, tvdb, usenet, altmount, setupUser(), savedProviders(), kill(), restart(),
+ * server. Returns { base, backend, news, indexer, tmdb, tvdb, usenet, setupUser(), savedProviders(), kill(), restart(),
  * stop(), log() }.
  * - `usenet`: a provider that checks the login (USENET_LOGIN); not in the config.
- * - `altmountBuiltIn: true`: Codename: Kaiju runs as with the compose file's ALTMOUNT_BUILT_IN, against `altmount`,
- *   the stateful fake of AltMount's setup API (`altmount.state.providers` holds what Codename: Kaiju wrote).
+ * - `backend`: the fake Yamata Reactor (fake-reactor.mjs). The server starts it as its own; `backend.configs` holds each
+ *   config Codename: Kaiju gave it, with the Usenet provider it is to use.
  * - `keyedIndexer`: a Newznab indexer that checks the key (INDEXER_KEY); not in the config. `presetHosts`
  *   (origins such as 'https://api.nzbgeek.info') are sent to it, so an indexer preset's real address reaches it.
  * - `redirects`: more fixed https origins sent to fakes the suite runs ({ 'https://v3-cinemeta.strem.io': url }).
@@ -136,7 +136,7 @@ async function startFakeUsenetLogin() {
  * - `selfAliases`: origins such as 'http://192.168.1.20:1337' the server's own requests reach itself
  *   at, as a machine's LAN address does (the sandbox has loopback only).
  */
-export async function createUiWorld({ root, config = {}, altmountBuiltIn = false, presetHosts = [], redirects = {}, env = {}, selfAliases = [] }) {
+export async function createUiWorld({ root, config = {}, presetHosts = [], redirects = {}, env = {}, selfAliases = [] }) {
   const servers = [];
   const listen = async (handler) => {
     const s = http.createServer(handler);
@@ -146,24 +146,20 @@ export async function createUiWorld({ root, config = {}, altmountBuiltIn = false
   };
   if (!fs.existsSync(root + '/ui/dist/index.html')) throw new Error('UI-NOT-BUILT: ui/dist/index.html is missing (npm run test:integration builds it)');
 
-  const backend = await createFakeAltmount(listen);
+  const backend = await createFakeReactor(listen);
   const news = await startFakeNntp();
   const indexer = await createFakeIndexer(listen);
   const tmdb = await createFakeTmdb(listen);
   const tvdb = await createFakeTvdb(listen);
   const usenet = await startFakeUsenetLogin();
   const keyedIndexer = await createKeyedIndexer(listen);
-  const altmount = createAltmountSetupFake();
-  const altmountUrl = altmountBuiltIn ? await listen(altmount.handler) : null;
 
-  const data = {};
-  backend.configure(data);
-  Object.assign(data, {
+  const data = {
     healthChecks: { providers: [news.provider()] },
     indexers: [{ name: 'Fake indexer', url: indexer.url, apiKey: 'synthetic-indexer-key', enabled: true,
       caps: { version: 2, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q', 'imdbid'] } }],
     ...config,
-  });
+  };
   fs.mkdirSync(root + '/config', { recursive: true });
   fs.writeFileSync(root + '/config/config.json', JSON.stringify(data));
 
@@ -175,10 +171,10 @@ export async function createUiWorld({ root, config = {}, altmountBuiltIn = false
   const start = async () => {
     app = spawn(process.execPath, ['--import', root + '/ui-world/redirect-lookups.mjs', root + '/dist/server.js'], {
       cwd: root,
-      env: { ...process.env, PORT: String(port), UI_WORLD_TMDB: tmdb.url, UI_WORLD_TVDB: tvdb.url,
+      env: { ...process.env, PORT: String(port), ...backend.env(), UI_WORLD_TMDB: tmdb.url, UI_WORLD_TVDB: tvdb.url,
         UI_WORLD_REDIRECTS: JSON.stringify({ ...Object.fromEntries(presetHosts.map((h) => [h, keyedIndexer.url])), ...redirects,
           ...Object.fromEntries(selfAliases.map((a) => [a, base])) }),
-        ...(altmountBuiltIn ? { ALTMOUNT_BUILT_IN: 'true', ALTMOUNT_URL: altmountUrl } : {}), ...env },
+        ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     app.stdout.on('data', (d) => { out += d; });
@@ -199,7 +195,7 @@ export async function createUiWorld({ root, config = {}, altmountBuiltIn = false
   await start();
 
   return {
-    base, backend, news, indexer, tmdb, tvdb, usenet, altmount, keyedIndexer,
+    base, backend, news, indexer, tmdb, tvdb, usenet, keyedIndexer,
     /** Create Codename: Kaiju's first user through its API; returns { token, manifestKey }. */
     async setupUser(username = 'viewer', password = 'synthetic-password') {
       const r = await fetch(base + '/api/auth/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
@@ -221,6 +217,7 @@ export async function createUiWorld({ root, config = {}, altmountBuiltIn = false
       await kill();
       await news.close();
       await usenet.close();
+      backend.close();
       for (const s of servers) s.closeAllConnections?.(), s.close();
     },
   };

@@ -99,7 +99,7 @@ try {
     assert.equal(r.status, 422, JSON.stringify(r.json));
     assert.equal(r.json.ok, false);
     assert.match(r.json.message, /needs a login.*username and password/);
-    assert.ok(locked.heard.slice(before).some((c) => c.startsWith('STAT')), 'Codename: Kaiju tried a read, not just the greeting');
+    assert.ok(locked.heard.slice(before).some((c) => /^(STAT|BODY) /.test(c)), 'Codename: Kaiju tried a read, not just the greeting');
     const kept = JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).healthChecks.providers;
     assert.deepEqual(kept.map((p) => [p.host, p.port, p.username]), [[locked.host, locked.port, '']], 'nothing new was saved');
   });
@@ -145,7 +145,7 @@ try {
   await check('a server that needs no login still saves with no username, and Status says Connected', async () => {
     const r = await save(noUsername(open));
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.equal(r.json.message, 'Connected (the server asked for no login), 20 connections allowed');
+    assert.equal(r.json.message, 'Connected, 20 connections allowed');
     const { provider } = (await api('/api/status?fresh=1')).json.connections;
     assert.deepEqual([provider.state, provider.detail], ['Connected', open.host]);
   });

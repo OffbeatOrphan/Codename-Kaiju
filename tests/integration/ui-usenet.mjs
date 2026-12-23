@@ -1,10 +1,11 @@
 // The Usenet page through a real browser, plus what it saves over HTTP.
-// The real Codename: Kaiju server serves the built UI on a set-up install, runs as with the compose file's built-in AltMount
-// against the stateful fake of AltMount's setup API, and has a fake Usenet provider that checks the login. The viewer
-// already has a provider saved with an old password (Codename: Kaiju and AltMount both hold it). Headless Chromium, as the
-// viewer, opens /usenet, gets a wrong password refused with the reason and nothing written, then saves the right one
-// and sees it reach the fake AltMount; turns "Verify TLS certificates" off under Advanced and reads its warning; and
-// sees AltMount's status line, "Connected, built in".
+// The real Codename: Kaiju server serves the built UI on a set-up install, starts the fake Yamata Reactor as its own, and
+// has a fake Usenet provider that checks the login. The viewer already has a provider saved with an old password
+// (Codename: Kaiju and the Yamata Reactor both hold it). Headless Chromium, as the viewer, opens /usenet, gets a wrong
+// password refused with the reason and nothing written, then saves the right one and sees it reach the Yamata Reactor;
+// turns "Verify TLS certificates" off under Advanced, reads its warning and gives the password again to save it;
+// sees the Yamata Reactor's status, "Running, built in", and what it says when the Yamata Reactor stops answering; and
+// saves and resets a tuning number.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,8 +36,8 @@ const check = async (id, fn) => {
 
 let world, browser;
 try {
-  world = await createUiWorld({ root, config: { healthChecks: { providers: [] } }, altmountBuiltIn: true });
-  const { base, altmount, usenet } = world;
+  world = await createUiWorld({ root, config: { healthChecks: { providers: [] } } });
+  const { base, backend, usenet } = world;
   const { token } = await world.setupUser();
   const api = async (path, init = {}) => {
     const r = await fetch(base + path, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
@@ -44,14 +45,11 @@ try {
   };
   /** What Codename: Kaiju keeps in its file, and what it holds live, as the page reads it. */
   const kept = async () => ({ saved: world.savedProviders(), live: (await api('/api/usenet/provider')).body.provider });
-  const inAltmount = () => {
-    assert.equal(altmount.state.providers.length, 1, 'AltMount holds one provider');
-    return altmount.state.providers[0];
-  };
-  const altmountHolds = async (password, what) => {
-    for (const end = Date.now() + 5000; inAltmount().password !== password; await new Promise((r) => setTimeout(r, 50))) {
-      if (Date.now() > end) assert.equal(inAltmount().password, password, what);
-    }
+  /** The one provider the Yamata Reactor was last given. A save answers only once it has it. */
+  const inReactor = () => {
+    const { providers } = backend.configs.at(-1);
+    assert.equal(providers.length, 1, 'the Yamata Reactor has one provider');
+    return providers[0];
   };
 
   // The provider as saved before this visit, with the password the viewer has since changed at their provider.
@@ -61,7 +59,7 @@ try {
     body: JSON.stringify({ host: usenet.host, port: usenet.port, useTLS: false, username: USENET_LOGIN.username, password: OLD_PASSWORD, connections: 30 }),
   });
   assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
-  await altmountHolds(OLD_PASSWORD, 'AltMount got the seeded provider');
+  assert.equal(inReactor().password, OLD_PASSWORD, 'the Yamata Reactor got the seeded provider');
   usenet.account.password = USENET_LOGIN.password;
 
   browser = await chromium.launch();
@@ -77,8 +75,10 @@ try {
     await heading().filter({ hasText: 'Usenet' }).waitFor();
     await provider().getByLabel('Server address').waitFor();
   };
+  const rail = () => page.getByRole('region', { name: 'Yamata Reactor', exact: true });
+  const tuning = () => page.getByRole('region', { name: 'Yamata Reactor tuning' });
 
-  await check('the Usenet page shows the saved provider without its password, and AltMount says Connected, built in', async () => {
+  await check('the Usenet page shows the saved provider without its password, and the Yamata Reactor says Running, built in', async () => {
     await openUsenet();
     const p = provider();
     assert.equal(await p.getByLabel('Server address').inputValue(), usenet.host);
@@ -86,8 +86,12 @@ try {
     assert.equal(await p.getByLabel('Username').inputValue(), USENET_LOGIN.username);
     assert.equal(await p.getByLabel('Password').inputValue(), '', 'the password is never sent back');
     assert.equal(await p.getByLabel(/Connections/).inputValue(), '30');
-    const am = page.getByRole('region', { name: 'AltMount' });
-    await am.getByText('Connected, built in').waitFor();
+    await rail().getByText('Running, built in').waitFor();
+    await rail().getByText('0 / 30', { exact: true }).waitFor(); // its connections: none open yet, of the plan's 30
+    assert.equal(await rail().getByRole('button', { name: 'Check again' }).count(), 0, 'nothing to check again while it runs');
+    assert.equal(await provider().count(), 1, 'one provider form');
+    await tuning().getByLabel('Requests per connection').waitFor();
+    assert.doesNotMatch(await page.locator('body').innerText(), /AltMount|Distributor/i, 'the page names only the Yamata Reactor');
   });
 
   await check('a wrong password is refused with the reason, keeps what was typed, and nothing is written', async () => {
@@ -95,15 +99,15 @@ try {
     assert.equal(before.saved[0].password, OLD_PASSWORD);
     await provider().getByLabel('Password').fill('not-the-password');
     await save();
-    await result().getByText('Login failed: the server rejected the password').waitFor();
+    await result().getByText('Login failed: the server rejected the username or password. Check both.').waitFor();
     assert.equal(await provider().getByLabel('Password').inputValue(), 'not-the-password');
     assert.equal(await provider().getByLabel('Server address').inputValue(), usenet.host);
     assert.deepEqual(usenet.logins.at(-1), { username: USENET_LOGIN.username, ok: false }, 'the provider was asked');
     assert.deepEqual(await kept(), before, 'Codename: Kaiju kept the old provider');
-    assert.equal(inAltmount().password, OLD_PASSWORD, 'AltMount still holds the old password');
+    assert.equal(inReactor().password, OLD_PASSWORD, 'the Yamata Reactor still has the old password');
   });
 
-  await check('a changed password is tested, saved, and reaches the fake AltMount', async () => {
+  await check('a changed password is tested, saved, and reaches the Yamata Reactor', async () => {
     await provider().getByLabel('Password').fill(USENET_LOGIN.password);
     await save();
     await result().getByText('Connected, 30 connections allowed').waitFor();
@@ -111,8 +115,7 @@ try {
     const k = await kept();
     assert.equal(k.saved.length, 1, 'still one provider, changed in place');
     assert.equal(k.saved[0].password, USENET_LOGIN.password);
-    await altmountHolds(USENET_LOGIN.password, 'AltMount got the new password');
-    assert.equal(altmount.state.providers.length, 1, 'AltMount updated its provider rather than adding one');
+    assert.equal(inReactor().password, USENET_LOGIN.password, 'the Yamata Reactor got the new password');
   });
 
   await check('another port asks for the password again, and the saved provider stays as it was', async () => {
@@ -149,13 +152,18 @@ try {
     assert.equal(await p.getByRole('switch', { name: 'Verify TLS certificates' }).getAttribute('aria-checked'), 'false', 'the setting itself is kept');
   });
 
-  await check('saving with the TLS check off saves it in Codename: Kaiju and tells the built-in AltMount; a reload shows it off', async () => {
+  await check('saving with the TLS check off asks for the password again; with it, it is saved in Codename: Kaiju and told to the Yamata Reactor, and a reload shows it off', async () => {
+    const before = await kept(), asked = usenet.logins.length, configs = backend.configs.length;
+    assert.equal(before.live.verifyTlsCertificates, true);
+    await save();
+    await result().getByText('Enter the password for this account.').waitFor();
+    assert.deepEqual([await kept(), usenet.logins.length, backend.configs.length], [before, asked, configs], 'nothing is tested, saved or handed over');
+    assert.equal(inReactor().verifyTls, true, 'the Yamata Reactor still checks certificates');
+    await provider().getByLabel('Password').fill(USENET_LOGIN.password);
     await save();
     await result().getByText('Connected, 30 connections allowed').waitFor();
     assert.equal((await api('/api/usenet/provider')).body.provider.verifyTlsCertificates, false);
-    for (const end = Date.now() + 5000; inAltmount().insecure_tls !== true; await new Promise((r) => setTimeout(r, 50))) {
-      if (Date.now() > end) assert.equal(inAltmount().insecure_tls, true, 'AltMount accepts any certificate too');
-    }
+    assert.equal(inReactor().verifyTls, false, 'the Yamata Reactor accepts any certificate too');
     await openUsenet();
     await provider().getByRole('button', { name: /Advanced/ }).click();
     assert.equal(await provider().getByRole('switch', { name: 'Verify TLS certificates' }).getAttribute('aria-checked'), 'false');
@@ -168,48 +176,58 @@ try {
     });
     assert.equal(r.status, 422);
     assert.equal((await api('/api/usenet/provider')).body.provider.verifyTlsCertificates, false);
-    assert.equal(inAltmount().insecure_tls, true);
+    assert.equal(inReactor().verifyTls, false);
   });
 
-  await check('AltMount\'s state over HTTP', async () => {
-    const r = await api('/api/usenet/altmount');
+  await check('the Yamata Reactor\'s state over HTTP', async () => {
+    const r = await api('/api/usenet/altmount'); // the path keeps its old name
     assert.equal(r.status, 200);
-    const { ok, state, builtIn } = r.body;
-    assert.deepEqual({ ok, state, builtIn }, { ok: true, state: 'Connected, built in', builtIn: true });
+    const { ok, state, builtIn, backend: engine, reactor } = r.body;
+    assert.deepEqual({ ok, state, builtIn, engine }, { ok: true, state: 'Running, built in', builtIn: true, engine: 'kaiju' });
+    assert.deepEqual([reactor.configured, reactor.plan], [true, 30]);
     assert.equal((await fetch(base + '/api/usenet/altmount')).status, 401, 'it needs the login');
   });
 
-  await check('when AltMount stops taking streams its line says so with the reason, and Check again finds it back', async () => {
-    altmount.state.stremio.enabled = false;
-    await openUsenet();
-    const am = page.getByRole('region', { name: 'AltMount' });
-    // AltMount answers but refuses Codename: Kaiju's streams: said in Codename: Kaiju's words, with what to do, never AltMount's own.
-    await am.getByText('Not ready').waitFor();
-    await am.getByText(/Restart Codename: Kaiju so it sets AltMount up again/).waitFor();
-    assert.equal(await am.getByText(/Stremio|AltMount settings/).count(), 0, 'no AltMount wording the viewer cannot act on');
-    assert.equal(await am.getByText('Connected, built in').count(), 0);
-    altmount.state.stremio.enabled = true;
-    await am.getByRole('button', { name: 'Check again' }).click();
-    await am.getByText('Connected, built in').waitFor();
+  await check('when the Yamata Reactor stops answering the page says so and what to do, a save changes nothing, and Check again finds it back', async () => {
+    const before = await kept();
+    backend.setDown(true);
+    try {
+      await openUsenet();
+      await rail().getByText('Not answering', { exact: true }).waitFor();
+      await rail().getByText(/If this stays, restart Codename: Kaiju, then check again\./).waitFor();
+      assert.equal(await rail().getByText('Running, built in').count(), 0);
+      // The login is tested through the Yamata Reactor, so with it down nothing is tested, and nothing is saved.
+      await provider().getByLabel(/Connections/).fill('20');
+      await save();
+      await result().getByText(/^Codename: Kaiju couldn't test the login: /).waitFor();
+      assert.deepEqual(await kept(), before);
+    } finally {
+      backend.setDown(false);
+    }
+    await rail().getByRole('button', { name: 'Check again' }).click();
+    await rail().getByText('Running, built in').waitFor();
   });
 
-  await check('when Codename: Kaiju knows why AltMount is not set up, its line says that, not "restart" (a restart repeats the same failed login)', async () => {
-    const u = altmount.state.users[0];
-    const saved = { ...u };
-    Object.assign(u, { password: 'changed-elsewhere-synthetic', api_key: 'changed-elsewhere-synthetic' });
-    try {
-      const p = (await api('/api/usenet/provider')).body.provider;
-      await api('/api/usenet/provider', { method: 'POST', body: JSON.stringify({ host: p.host, port: p.port, useTLS: p.useTLS, username: p.username, connections: p.connections }) });
-      await openUsenet();
-      const am = page.getByRole('region', { name: 'AltMount' });
-      await am.getByText('Not set up').waitFor();
-      await am.getByText(/Remove AltMount's config volume/).waitFor();
-      assert.equal(await am.getByText(/Restart Codename: Kaiju/).count(), 0);
-    } finally {
-      Object.assign(u, saved);
-      const p = (await api('/api/usenet/provider')).body.provider;
-      await api('/api/usenet/provider', { method: 'POST', body: JSON.stringify({ host: p.host, port: p.port, useTLS: p.useTLS, username: p.username, connections: p.connections }) });
-    }
+  await check('a tuning number is saved and reaches the Yamata Reactor, one out of range is refused, and Reset to defaults puts it back', async () => {
+    await openUsenet();
+    const requests = tuning().getByLabel('Requests per connection');
+    const saveTuning = () => tuning().getByRole('button', { name: 'Save', exact: true }).click();
+    await requests.waitFor();
+    assert.equal(await requests.inputValue(), '4');
+    await requests.fill('8');
+    await saveTuning();
+    await tuning().getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+    assert.equal(backend.configs.at(-1).settings.piece_inflight, 8);
+    assert.equal(inReactor().password, USENET_LOGIN.password, 'with its provider');
+    const configs = backend.configs.length;
+    await requests.fill('99');
+    await saveTuning();
+    await tuning().getByText('Must be between 1 and 20.', { exact: true }).waitFor();
+    assert.equal(backend.configs.length, configs, 'the refused number is not sent');
+    await tuning().getByRole('button', { name: 'Reset to defaults', exact: true }).click();
+    await tuning().getByRole('status').filter({ hasText: 'Reset to defaults' }).waitFor();
+    assert.equal(await requests.inputValue(), '4');
+    assert.deepEqual(backend.configs.at(-1).settings, {});
   });
 
   await check('the search box finds the provider and the TLS check, and lands on each: Advanced opens for the switch', async () => {

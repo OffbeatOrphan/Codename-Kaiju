@@ -55,6 +55,13 @@ test('tuningInt: the value at or above its minimum with the dev switch on, else 
   assert.equal(tuningInt('PLAY_CANDIDATE_COUNT', 3), 3, 'unset');
 });
 
+test('the numbers of the deleted video proxy and of AltMount\'s prepare are gone: set in env, nothing names or reads them', () => {
+  for (const name of ['ALTMOUNT_PREPARE_TIMEOUT', 'PLAY_STREAM_MAX_RECONNECTS', 'STREAM_MAX_RECONNECTS']) {
+    assert.ok(!(TUNING_NUMBERS as readonly string[]).includes(name), name);
+  }
+  assert.ok(!('altmountPrepareTimeout' in config));
+});
+
 test('the user settings env can set work with the dev switch off', () => {
   configData.devDiagnostics = false;
   delete configData.healthChecks;
