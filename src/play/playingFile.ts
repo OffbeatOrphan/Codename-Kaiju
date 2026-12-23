@@ -12,28 +12,44 @@ import path from 'node:path';
 import { PLAYING_FILE } from '../config/index.js';
 import { replaceFile } from '../utils/replaceFile.js';
 import { getActiveBackend, type Backend } from '../backends/index.js';
+import type { ReactorNow } from './streamMeter.js';
 
 const RENEW_MS = 30_000;
 /** How old the file may be, and how far dated ahead of the clock, to count: as the helper reads it (installer/codename_kaiju.py). */
 const FRESH_MS = 120_000, AHEAD_MS = 60_000;
 
-/** The Backend tracks each video's showing (kaiju.ts): a big hole found while it plays marks it dead once that is over. */
-interface HoleTrackingBackend extends Backend {
+/** What the Backend knows of the videos that play (kaiju.ts): a big hole found while one plays marks it dead once its showing is over. */
+interface PlayingBackend extends Backend {
   streamOpened?(videoPath: string): () => void;
   hasBigHole?(videoPath: string): boolean;
   preparedAgain?(videoPath: string): void;
+  lengthOf?(videoPath: string): number | undefined;
+  live?(): Promise<{ open: number; busy: number; copies?: { id: string; missing?: number }[] } | null>;
 }
 
-const holeBackend = (): HoleTrackingBackend => getActiveBackend();
+const playingBackend = (): PlayingBackend => getActiveBackend();
 
 /** Whether a video was marked dead after its showing ended for a big hole: it is not played again. */
 export function hasBigHole(videoPath: string): boolean {
-  return holeBackend().hasBigHole?.(videoPath) ?? false;
+  return playingBackend().hasBigHole?.(videoPath) ?? false;
 }
 
 /** A video was prepared again and its first byte served: an earlier showing's big hole holds it back no more. */
 export function preparedAgain(videoPath: string): void {
-  holeBackend().preparedAgain?.(videoPath);
+  playingBackend().preparedAgain?.(videoPath);
+}
+
+/** A video's length in seconds, when the Backend read it. */
+export function videoLength(videoPath: string): number | undefined {
+  return playingBackend().lengthOf?.(videoPath);
+}
+
+/** What the Backend is doing now: its connections open and busy, and the pieces found missing of this video. */
+export async function reactorNow(videoPath: string): Promise<ReactorNow | null> {
+  const live = await playingBackend().live?.();
+  if (!live) return null;
+  const missing = live.copies?.find(c => c.id === videoPath)?.missing;
+  return { open: live.open, busy: live.busy, ...(missing === undefined ? {} : { missing }) };
 }
 
 let sending = 0;
@@ -58,7 +74,7 @@ export function videoSending(videoPath?: string): () => void {
     renewing = setInterval(renew, RENEW_MS);
     renewing.unref();
   }
-  const endStream = videoPath ? holeBackend().streamOpened?.(videoPath) : undefined;
+  const endStream = videoPath ? playingBackend().streamOpened?.(videoPath) : undefined;
   let ended = false;
   return () => {
     if (ended) return;

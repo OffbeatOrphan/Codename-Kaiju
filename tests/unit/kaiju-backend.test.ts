@@ -359,6 +359,7 @@ test('POST /v1/prepare sends full contract payload (episodes, nzbHoles, episode,
   assert.equal(prepared.videoPath, 'file-abc');
   assert.equal(prepared.videoSize, 1_500_000_000);
   assert.deepEqual(prepared.offered, ['Show.S02E05.mkv']);
+  assert.equal(b.lengthOf('file-abc'), 2700);
 
   const req = standIn.calls.find(c => c.method === 'POST' && c.url === '/v1/prepare');
   assert.ok(req);

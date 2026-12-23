@@ -144,6 +144,9 @@ export type ArchiveKind = 'plain' | 'rar4' | 'scrambled-rar4' | 'rar5' | 'scramb
 /** The kinds that are archives: `.001` is a video cut into plain pieces. */
 const ARCHIVES: ReadonlySet<ArchiveKind> = new Set<ArchiveKind>(['rar4', 'scrambled-rar4', 'rar5', 'scrambled-rar5', '7z', 'encrypted']);
 
+/** How many videos' lengths are remembered. */
+const LENGTHS_KEPT = 500;
+
 export interface ReactorPrepared {
   fileId: string;
   key: string;
@@ -210,6 +213,8 @@ export interface KaijuBackend extends Backend {
   hasBigHole(videoPath: string): boolean;
   /** Clear a prior big-hole mark once the video is prepared again and its first byte served. */
   preparedAgain(videoPath: string): void;
+  /** The video's length in seconds, when the Reactor read it since the app started. */
+  lengthOf(videoPath: string): number | undefined;
   /** Current control.sock path when ready, else null. */
   socketPath(): string | null;
 }
@@ -421,6 +426,14 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
   const loggedHoles = new Map<string, Set<string>>();
   /** Videos marked dead for a big hole. */
   const holed = new Set<string>();
+  /** Each video's length, for the log's playing times: the newest ones. */
+  const lengths = new Map<string, number>();
+  function noteLength(p: ReactorPrepared | null): void {
+    if (typeof p?.durationSec !== 'number' || !(p.durationSec > 0)) return;
+    lengths.delete(p.fileId);
+    lengths.set(p.fileId, p.durationSec);
+    if (lengths.size > LENGTHS_KEPT) lengths.delete(lengths.keys().next().value!);
+  }
 
   let configChain: Promise<string> = Promise.resolve('');
   let taken = '';
@@ -758,6 +771,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     const reply = await socketCall(ready.path, 'GET', `/v1/prepared?key=${encodeURIComponent(key)}`, undefined, CALL_TIMEOUT_MS).catch(() => null);
     if (!reply || !worked(reply)) return null;
     const prepared = parsePrepared(reply.body);
+    noteLength(prepared);
     return prepared ? toPreparedVideo(prepared, prepared.fileId) : null;
   }
 
@@ -874,6 +888,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     if (!worked(reply)) throwRefusal(reply, password);
     const prepared = parsePrepared(reply.body);
     if (!prepared) throw new Error('the Yamata Reactor returned an invalid prepare reply');
+    noteLength(prepared);
     return prepared;
   }
 
@@ -1062,6 +1077,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     streamOpened,
     hasBigHole,
     preparedAgain,
+    lengthOf: (videoPath) => lengths.get(videoPath),
     socketPath: () => ready.path,
   };
 }

@@ -12,7 +12,8 @@ import { jsonObject } from '../distributor/ipc.js';
 import { evictReadyByVideoPath, markVideoPathBroken } from '../play/streamCache.js';
 import { incrementRedirectCounterOnUrl } from '../play/redirectHelpers.js';
 import { resolveBaseUrl } from '../utils/urlHelpers.js';
-import { videoSending } from '../play/playingFile.js';
+import { reactorNow, videoLength, videoSending } from '../play/playingFile.js';
+import { StreamMeter, type StreamEnd } from '../play/streamMeter.js';
 import { named } from '../utils/appLog.js';
 import { cleanFilePath } from '../utils/cleanFilePath.js';
 import { PLAY_PATHS } from '../addon/playerPaths.js';
@@ -148,6 +149,8 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
   /** Slim :1337 doorway for the Yamata Reactor (mountPlayerLinks checked the Biome): playingFile keep-awake, GET/HEAD + Range/_norange=1 over control.sock,
    *  and the per-file request tracker for each GET. */
   async function proxyReactorStream(req: any, res: any, videoPath: string, media: MediaRequest): Promise<void> {
+    // The player left before its request got here: there is nobody to send to, and no `close` will come any more.
+    if (res.destroyed || req.socket.destroyed) return;
     const biome = typeof req.params?.manifestKey === 'string' && req.params.manifestKey ? req.params.manifestKey : undefined;
     const method = req.method === 'HEAD' ? 'HEAD' : 'GET';
     const target = new URL(media.url.href);
@@ -156,8 +159,12 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
     const headers: Record<string, string> = { ...media.headers };
     if (req.headers.range && req.query._norange !== '1') headers.Range = String(req.headers.range);
 
+    // Why the stream ended: the first cause wins, as each one closes the rest.
+    let why: StreamEnd | undefined;
+    let meter: StreamMeter | undefined;
+    const askedAt = performance.now();
     // A HEAD sends no video: it ends no stream and counts as none. An ended stream closes as if its player had left.
-    const reqId = method === 'HEAD' ? undefined : trackRequest(videoPath, !headers.Range, () => res.destroy());
+    const reqId = method === 'HEAD' ? undefined : trackRequest(videoPath, !headers.Range, () => { why ??= 'replaced'; res.destroy(); });
     const sent = method === 'HEAD' ? undefined : videoSending(videoPath);
     try {
       await new Promise<void>((resolve, reject) => {
@@ -198,17 +205,27 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
           res.socket?.setNoDelay(true);
           res.writeHead(status, fwd);
           if (method === 'HEAD') { upstream.resume(); res.end(); resolve(); return; }
-          upstream.on('error', () => { if (!res.writableFinished) res.destroy(); resolve(); });
+          const sending = meter = new StreamMeter({
+            stream: reqId ?? 0, video: videoPath, firstByteMs: performance.now() - askedAt,
+            size: Number(/\/(\d+)$/.exec(upstream.headers['content-range'] ?? '')?.[1] ?? upstream.headers['content-length']) || undefined,
+            lengthSec: videoLength(videoPath), reactorNow: () => reactorNow(videoPath),
+          });
+          upstream.on('error', () => { why ??= 'reactor_error'; if (!res.writableFinished) res.destroy(); resolve(); });
           upstream.pipe(res);
-          res.once('finish', resolve);
+          // After pipe's own listener, so the piece is written and the connection says whether it is full.
+          upstream.on('data', (c: Buffer) => sending.sent(c.length, res.writableNeedDrain));
+          upstream.once('end', () => sending.allSent());
+          res.on('drain', () => sending.drained());
+          res.once('finish', () => { why ??= 'done'; resolve(); });
         };
         // The player left or its stream was ended, before or after the first bytes: the Reactor stops reading for it, and nothing failed.
-        res.once('close', () => { resolve(); upReq?.destroy(); });
+        res.once('close', () => { why ??= 'viewer_left'; resolve(); upReq?.destroy(); });
         ask();
       });
     } finally {
       if (reqId !== undefined) untrackRequest(videoPath, reqId);
       sent?.();
+      meter?.end(why ?? 'reactor_error');
     }
   }
 

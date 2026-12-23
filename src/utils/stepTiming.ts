@@ -22,8 +22,9 @@ export const STEP_NAMES = [
   'title_lookup', 'title_request',
   // Kaiju Search's lines, dev switch only: one per indexer and way of asking, and one when strict alone leaves nothing.
   'search',
-  // The video proxy's lines: one per reconnect to AltMount, and one when a video stream ends.
-  'stream_reconnect', 'stream_end',
+  // The video's sending (src/play/streamMeter.ts): one per long wait for the Yamata Reactor, and one when a stream ends.
+  // `stream_reconnect` was AltMount's; kept for the logs of before 0.9.0.
+  'stream_reconnect', 'stream_wait', 'stream_end',
   // The Distributor's gate: when a copy reached send, and when its gate opened or ended.
   'gate_send', 'gate_open',
   // A hole its check ahead found in a copy that plays (`ms` 0): `result` is `hole` or `big_hole`.
