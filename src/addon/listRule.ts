@@ -5,12 +5,12 @@
  * Kaiju Search holds no rule of its own.
  *
  * The order: every Source tagged with its origin, dedup and pre-filter (the remake filter), Search Flow's marks (sure or
- * maybe, with why), dead marks (the Source memory's), the viewer's filters and sort (the Results settings), then the
- * Hunt's candidates.
+ * maybe, with why), dead marks (the Source memory's), the viewer's filters and sort (the answers of the Biome asked through, or its Results
+ * settings while its questions are not answered), then the Hunt's candidates.
  */
 
 import { logStep } from '../utils/stepTiming.js';
-import { deduplicateAndPreFilter, applyUserFilters } from './resultProcessor.js';
+import { deduplicateAndPreFilter, applyUserFilters, neverPlayed } from './resultProcessor.js';
 import { markSources, flowTitleOf, oddNameQuery, type FlowTitle } from '../parsers/searchFlow.js';
 import { TITLE_LOOKUP_CAP_MS, sharedNameLookup, lookUpOdd, within, type NameAnswer, type NameLookup } from '../lookups/nameLookup.js';
 import { config } from '../config/index.js';
@@ -19,6 +19,7 @@ import type { FilterConfig } from '../types.js';
 import { releaseSourcesOf } from './kaijuSearch.js';
 import { candidatesOf } from './streamBuilder.js';
 import { recall } from '../play/sourceMemory.js';
+import { titleToOrder } from '../play/biomeHunt.js';
 import { makePlayContext, type PlayContext } from '../play/playContext.js';
 import type { RegenerationCandidate } from '../play/types.js';
 import type { ResolvedTitleInfo } from './titleResolver.js';
@@ -32,6 +33,8 @@ export interface ListFacts {
   episodeName?: string;
   year?: string;
   titleYear?: string;
+  /** Original language of the title (ISO 639-1, e.g. 'en', 'fr', 'ja'), when known. */
+  originalLanguage?: string;
 }
 
 /** What the list keeps of a title's Releases (Kaiju Search's answer, or part of it), for one play context. */
@@ -40,6 +43,9 @@ export interface ListRule {
   keeps(found: any[], opts?: { logged?: boolean }): any[];
   /** Whether the list would keep a sure Source of these: the early list's test and the backup indexers'. */
   holdsSure(found: any[]): boolean;
+  /** How many of these the Biome's answers alone leave out, as never to be played: when the list keeps nothing, it says so
+   *  in words. 0 for a Biome without answers. */
+  leftOut(found: any[]): number;
   /** The Hunt's candidates of what the list keeps. */
   candidates(found: any[]): RegenerationCandidate[];
   /** Look up the odd names among these Releases (the name lookup), waiting at most `capMs` for the answers;
@@ -60,7 +66,7 @@ export type TitleFacts = ListFacts & {
 /** A title's facts from its title lookup and its search context: its Search Flow title, the remake filter's, and
  *  what the list's Streams read. */
 export function titleFactsOf(
-  titleInfo: Pick<ResolvedTitleInfo, 'hasRemake' | 'episodeName' | 'year' | 'titleYear' | 'episodesInSeason' | 'episodeAired' | 'runtime' | 'tmdbLength'>,
+  titleInfo: Pick<ResolvedTitleInfo, 'hasRemake' | 'episodeName' | 'year' | 'titleYear' | 'episodesInSeason' | 'episodeAired' | 'runtime' | 'tmdbLength' | 'originalLanguage'>,
   searchCtx: SearchContext,
 ): TitleFacts {
   return {
@@ -68,6 +74,7 @@ export function titleFactsOf(
     hasRemake: titleInfo.hasRemake, episodeName: titleInfo.episodeName, year: titleInfo.year, titleYear: titleInfo.titleYear,
     episodesInSeason: titleInfo.episodesInSeason, episodeAired: titleInfo.episodeAired, runtime: titleInfo.runtime,
     ...(titleInfo.tmdbLength ? { tmdbLength: titleInfo.tmdbLength } : {}),
+    ...(titleInfo.originalLanguage ? { originalLanguage: titleInfo.originalLanguage } : {}),
   };
 }
 
@@ -85,6 +92,7 @@ export function listRuleForTitle(asked: AskedTitle, facts: TitleFacts, { names =
   const play = makePlayContext({
     manifestKey: asked.manifestKey, type: asked.type, imdbId: asked.imdbId, season: asked.season, episode: asked.episode,
     aired: facts.episodeAired, episodesInSeason: facts.episodesInSeason, flow: facts.flow, show: asked.show, length: facts.tmdbLength,
+    runtime: facts.runtime, originalLanguage: facts.originalLanguage,
   });
   return { facts, play, rule: listRule(facts, play, asked.imdbId, names, () => resultsSettingsFor(asked.manifestKey)) };
 }
@@ -102,7 +110,8 @@ function listRule(facts: ListFacts, play: PlayContext, imdbId: string, names: Na
       .map(r => lookUpOdd(r.title, facts.flow, imdbId, { names }).then(answer => { answers.set(r.title, answer); }));
     if (waits.length > 0) await within(Promise.all(waits).then(() => undefined), capMs, undefined);
   };
-  const keeps = (found: any[], { logged = false } = {}): any[] => {
+  /** The Releases a list may hold before the viewer's own filters: the title's, none dead. */
+  const alive = (found: any[], logged: boolean) => {
     // Tag each Source with its origin (searchers don't emit it natively).
     const tagged = found.map(r => (r.origin ? r : { ...r, origin: 'indexer' }));
     const deduped = deduplicateAndPreFilter(tagged, facts.hasRemake, facts.episodeName, facts.year, facts.titleYear);
@@ -118,12 +127,19 @@ function listRule(facts: ListFacts, play: PlayContext, imdbId: string, names: Na
     // Dead marks on both the main Sources and the deprioritized packs: yearless season packs of remade shows take the
     // deprioritized path (applyRemakeFilter) and would otherwise bypass them.
     const filterStart = performance.now();
+    return { live: withoutDead(main, play, logged), livePacks: withoutDead(packs, play, logged), asked: main.length + packs.length, filterStart };
+  };
+  const keeps = (found: any[], { logged = false } = {}): any[] => {
+    const { live, livePacks, asked, filterStart } = alive(found, logged);
     const timings = { sortMs: 0 };
-    const live = withoutDead(main, play, logged), livePacks = withoutDead(packs, play, logged);
-    const kept = applyUserFilters(live, livePacks, { ...(logged ? { timings } : { quiet: true }), filters: settings() });
+    const kept = applyUserFilters(live, livePacks, {
+      ...(logged ? { timings } : { quiet: true }),
+      filters: settings(),
+      ...titleToOrder(play),
+    });
     if (logged) {
       // Step lines: the filters (dead marks and the user's filters) and the sort, apart.
-      logStep({ step: 'list_filter', ms: performance.now() - filterStart - timings.sortMs, results: main.length + packs.length, kept: kept.length });
+      logStep({ step: 'list_filter', ms: performance.now() - filterStart - timings.sortMs, results: asked, kept: kept.length });
       logStep({ step: 'list_sort', ms: timings.sortMs });
     }
     return kept;
@@ -131,6 +147,12 @@ function listRule(facts: ListFacts, play: PlayContext, imdbId: string, names: Na
   return {
     keeps,
     holdsSure: found => keeps(found).some(s => s.flow === 'sure'),
+    leftOut: found => {
+      const filters = settings();
+      if (!filters.picks) return 0;
+      const { live, livePacks } = alive(found, false);
+      return neverPlayed([...live, ...livePacks], { picks: filters.picks, title: titleToOrder(play) });
+    },
     candidates: found => candidatesOf(keeps(found)),
     lookUp,
   };

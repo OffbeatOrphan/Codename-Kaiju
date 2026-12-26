@@ -29,6 +29,8 @@ export interface ResolvedTitleInfo {
   year?: string;
   /** Country of origin */
   country?: string;
+  /** Original language of the title (ISO 639-1, e.g. 'en', 'fr', 'ja'), from TMDB or TVDB. Absent when unknown. */
+  originalLanguage?: string;
   /** Genre list */
   genres?: string[];
   /** Number of episodes in the requested season */
@@ -181,7 +183,7 @@ function cinemetaFacts(meta: any, imdbId: string, season?: number): CinemetaFact
 
 /** What TMDB gives a title: its name, year and original title, for a film its runtime and premiere year, and its
  *  alternative titles (a film's always; a show's when it is foreign, an anime's too). */
-interface TmdbFacts { title?: string; year?: string; original?: TmdbOriginal; isAnimation?: boolean; runtime?: number; premiereYear?: string; alternativeTitles?: string[] }
+interface TmdbFacts { title?: string; year?: string; original?: TmdbOriginal; originalLanguage?: string; isAnimation?: boolean; runtime?: number; premiereYear?: string; alternativeTitles?: string[] }
 
 /** Where each other name of an anime or a foreign title came from, once its names are ranked: the
  *  ranked names' places, the asked ones first, in place of every name before. */
@@ -253,6 +255,7 @@ export async function resolveTitle(
   let cinemetaTitle = '';
   let year: string | undefined;
   let country: string | undefined;
+  let originalLanguage: string | undefined;
   let genres: string[] | undefined;
   let episodesInSeason: number | undefined;
   let priorSeasonsEpisodeCount: number | undefined;
@@ -302,6 +305,7 @@ export async function resolveTitle(
     }
     year = record.year;
     resolvedTitle = record.title;
+    originalLanguage = record.originalLanguage;
     tvdbNames = { title: record.title, aliases: record.aliases };
     tvdbAliases = record.aliases;
     tvdbNativeTitle = record.nativeTitle;
@@ -358,6 +362,7 @@ export async function resolveTitle(
     ]);
     anilist = anilistEntry;
     tmdb = tmdbFacts;
+    originalLanguage = tmdb?.originalLanguage ?? tvdbTitle?.originalLanguage;
     if (tvdbTitle) tvdbNames = { title: tvdbTitle.title, aliases: tvdbTitle.aliases };
     const cinemeta: CinemetaFacts = meta ? cinemetaFacts(meta, imdbId, season) : { title: '' };
     cinemetaTitle = cinemeta.title;
@@ -602,6 +607,7 @@ export async function resolveTitle(
     cinemetaTitle,
     year,
     country,
+    ...(originalLanguage ? { originalLanguage } : {}),
     genres,
     episodesInSeason,
     priorSeasonsEpisodeCount,
@@ -637,6 +643,8 @@ export async function resolveNamedAnime(anime: { title: string; year?: string; t
     cinemetaTitle: title,
     year,
     country: 'Japan',
+    // Without it, "never a dub" would let every dub through
+    originalLanguage: 'ja',
     genres: ['Animation'],
     isAnime: true,
     otherNames: noOtherNames(true),

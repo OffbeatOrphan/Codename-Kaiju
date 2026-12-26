@@ -1,4 +1,4 @@
-// A page saves its settings with PUT /api/settings (the Results, Playback and Status pages). The POST twin no page
+// A page saves its settings with PUT /api/settings (the Playback and Status pages). The POST twin no page
 // called is gone: asking it saves nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';

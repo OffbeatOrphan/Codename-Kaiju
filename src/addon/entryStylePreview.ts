@@ -1,4 +1,4 @@
-// The Results page's preview of each entry style: three made-up releases of one film, read by the same parsers
+// The Playback page's preview of each entry style: three made-up releases of one film, read by the same parsers
 // and written by the same builder (streamDisplay.ts) as a real stream list, so the preview is what a player shows.
 import { parseQuality, parseCodec, parseSource, parseVisualTag, parseAudioTag, parseReleaseGroup, parseCleanTitle, parseYear,
   parseEdition, parseLanguage, resolutionToDisplay, formatBytes } from '../parsers/metadataParsers.js';

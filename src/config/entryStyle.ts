@@ -1,5 +1,5 @@
 // The entry style: how each entry of the stream list reads in a player, one of three ready-made
-// styles, set on the Results page. It replaces the old drag-to-build stream display (`streamDisplayConfig`): an old
+// styles, set on the Playback page. It replaces the old drag-to-build stream display (`streamDisplayConfig`): an old
 // custom layout loads as the nearest style, at startup and when an old page saves one.
 //  - A layout that showed the release's own name (its "clean titles" off) becomes Release name.
 //  - Any other becomes Detailed or Compact, whichever shows more nearly the same details (Detailed on a tie).
@@ -10,7 +10,7 @@ export type EntryStyle = (typeof ENTRY_STYLES)[number];
 /** Today's entries: the style a config without one lists in. */
 export const DEFAULT_ENTRY_STYLE: EntryStyle = 'detailed';
 
-/** Each style's name, as the Results page says it. */
+/** Each style's name, as the Playback page says it. */
 export const ENTRY_STYLE_NAMES: Record<EntryStyle, string> = { detailed: 'Detailed', compact: 'Compact', releaseName: 'Release name' };
 
 /** The old layout's details each of Detailed and Compact shows (src/addon/streamDisplay.ts). */

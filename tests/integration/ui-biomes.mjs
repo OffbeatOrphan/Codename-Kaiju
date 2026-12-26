@@ -1,14 +1,15 @@
-// The Results page's Device profiles through a real browser: the real Codename: Kaiju server serves the built UI with
-// its fakes on loopback (ui-world/world.mjs), and headless Chromium, as a signed-in viewer, works the profiles:
-//  - the default, "King of the Kaiju", is first, in its own wider box with a Default tag, and has no Delete;
-//  - Add fills in a kaiju name; kept, or typed over, it makes a profile under the default that starts from
-//    Codename: Kaiju's own settings;
-//  - the three Results settings are set and saved for the picked profile only; Entry style stays shared;
-//  - Rename works on every profile, the default too, which keeps its tag; a refused name says why and keeps the dialog;
-//  - the details (hover, or the info button) say when a profile was made and its link last used, with its note, which
+// The Biomes page through a real browser: the real Codename: Kaiju server serves the built UI with its fakes on loopback
+// (ui-world/world.mjs), and headless Chromium, as a signed-in viewer, works the cards:
+//  - the default, "King of the Kaiju", is first, in its own wider card with a Default tag, and has no Delete;
+//  - the whole card opens that Biome's questions, by mouse and by keyboard; its buttons do only their own thing;
+//  - Add fills in a kaiju name and refuses one that is taken, then asks the questions; cancelled, no Biome is made;
+//    answered, there is one, with its install link;
+//  - one from before the update opens with nothing picked, and left halfway it is as it was; the search lands on a question;
+//  - Rename works on every Biome, the default too, which keeps its tag; a refused name says why and keeps the dialog;
+//  - the details (hover, or the Details button) say when a Biome was made and its link last used, with its note, which
 //    is kept;
 //  - Delete asks first, saying what a player using the link will see and when the link was last used;
-//  - with profiles and a dialog open: zero axe violations in light and dark, no horizontal overflow, every control
+//  - with Biomes and a dialog open: zero axe violations in light and dark, no horizontal overflow, every control
 //    reached by Tab with a focus ring;
 //  - on a desktop browser with ordinary scrollbars, a dialog's dimming reaches the window's right edge.
 import assert from 'node:assert/strict';
@@ -22,10 +23,8 @@ const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-UI-RESULTS-PROFILES-001', boundaries: UI_WORLD_BOUNDARIES, results: [] };
+const report = { id: 'INT-UI-BIOMES-001', boundaries: UI_WORLD_BOUNDARIES, results: [] };
 
-const DEFAULT_ORDER = ['quality', 'videoTag', 'size', 'visualTag', 'audioTag'];
-const DEFAULTS = { sortOrder: DEFAULT_ORDER, enabledPriorities: { resolution: {} } };
 const KAIJU_NAMES = ['Shimagon', 'Funagon', 'Kirigon', 'Buchira', 'Hoshira', 'Inkora', 'Kemora', 'Yamirax', 'Kurerax',
   'Sunarax', 'Terulon', 'Nemulon', 'Utalon', 'Sawagar', 'Numagar', 'Tokagar', 'Akadax', 'Hebidax', 'Mizudax', 'Gorotor',
   'Mushitor', 'Hanetor', 'Kazemos', 'Otomos', 'Soramos'];
@@ -60,98 +59,127 @@ try {
     const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, colorScheme, reducedMotion: 'reduce' });
     await ctx.addInitScript((t) => localStorage.setItem('auth_token', t), user.token);
     const page = await ctx.newPage();
-    await page.goto(base + '/results');
+    await page.goto(base + '/biomes');
     await page.getByRole('list', { name: 'Biomes' }).waitFor();
     return { ctx, page };
   };
   /** A profile's box on the page, by its name. */
-  const card = (page, name) => page.getByRole('list', { name: 'Biomes' }).getByRole('listitem').filter({ has: page.getByRole('button', { name, exact: true }) });
+  const card = (page, name) => page.getByRole('list', { name: 'Biomes' }).getByRole('listitem').filter({ has: page.getByRole('link', { name, exact: true }) });
   const names = (page) => page.getByRole('list', { name: 'Biomes' }).getByRole('listitem')
-    .evaluateAll((lis) => lis.map((li) => li.querySelector('[aria-pressed]').textContent.trim()));
-  const bar = (page) => page.getByRole('status').filter({ hasText: /Unsaved changes|Saving|Saved|Not saved/ });
-  const settingsFor = (page) => page.getByText(/^Settings for /).textContent();
+    .evaluateAll((lis) => lis.map((li) => li.querySelector('a').textContent.trim()));
 
-  await check('the default, King of the Kaiju, is first in its own wider box with a Default tag, picked, with no Delete', async () => {
+  await check('the default, King of the Kaiju, is first in its own wider card with a Default tag and no Delete; nothing about sorting is on the page', async () => {
+    assert.equal((await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'Mom\'s TV' }) })).status, 200);
     const { ctx, page } = await open();
-    assert.deepEqual(await names(page), ['King of the Kaiju']);
-    const king = card(page, 'King of the Kaiju');
+    assert.deepEqual(await names(page), ['King of the Kaiju', 'Mom\'s TV']);
+    const king = card(page, 'King of the Kaiju'), tv = card(page, 'Mom\'s TV');
     await king.getByText('Default', { exact: true }).waitFor();
-    assert.equal(await king.getByRole('button', { name: 'King of the Kaiju', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await tv.getByText('Default', { exact: true }).count(), 0);
+    await king.getByText('Configure how movies and shows look here').waitFor();
+    assert.ok((await king.boundingBox()).width > 1.9 * (await tv.boundingBox()).width, 'the default is wide');
     assert.equal(await king.getByRole('button', { name: /^Rename/ }).count(), 1);
     assert.equal(await king.getByRole('button', { name: /^Delete/ }).count(), 0, 'the default has no Delete');
-    assert.equal(await settingsFor(page), 'Settings for King of the Kaiju');
+    assert.equal(await page.locator('main').getByRole('checkbox').count(), 0);
     await ctx.close();
   });
 
-  await check('Add fills in a kaiju name; kept, it makes a profile under the default, picked, with Codename: Kaiju\'s own settings; a typed name is used as typed', async () => {
-    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ filters: { ...DEFAULTS, maxStreamsPerResolution: 2 } }) });
+  await check('the whole card opens that Biome, and so does Enter on its name', async () => {
     const { ctx, page } = await open();
-    await page.getByRole('button', { name: 'Add a profile' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Add a profile' });
-    const box = dialog.getByLabel('Name');
-    await page.waitForFunction(() => document.querySelector('[role=dialog] input')?.value);
-    const offered = await box.inputValue();
-    assert.ok(KAIJU_NAMES.includes(offered), `offered ${offered}`);
-    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-    await dialog.waitFor({ state: 'detached' });
-    assert.deepEqual(await names(page), ['King of the Kaiju', offered], 'under the default');
-    assert.equal(await card(page, offered).getByRole('button', { name: offered, exact: true }).getAttribute('aria-pressed'), 'true', 'the new one is picked');
-    assert.equal(await settingsFor(page), `Settings for ${offered}`);
-    assert.equal(await page.getByLabel('Show at most').inputValue(), '', 'Codename: Kaiju\'s own: no limit, not the default\'s 2');
-    assert.equal(await card(page, offered).getByText('Default', { exact: true }).count(), 0);
-
-    await page.getByRole('button', { name: 'Add a profile' }).click();
-    await page.waitForFunction(() => document.querySelector('[role=dialog] input')?.value);
-    await dialog.getByLabel('Name').fill('Mom\'s TV');
-    await dialog.getByLabel('Name').press('Enter');
-    await dialog.waitFor({ state: 'detached' });
-    assert.deepEqual(await names(page), ['King of the Kaiju', offered, 'Mom\'s TV']);
-    assert.deepEqual((await profiles()).map((p) => p.name), ['King of the Kaiju', offered, 'Mom\'s TV']);
+    const key = (await profileNamed('Mom\'s TV')).key;
+    for (const [name, at] of [['King of the Kaiju', '/biomes/default'], ['Mom\'s TV', `/biomes/${key}`]]) {
+      const { height } = await card(page, name).boundingBox();
+      await card(page, name).click({ position: { x: 4, y: height - 4 } });
+      await page.waitForURL(base + at);
+      await page.goBack();
+      await card(page, name).getByRole('link').press('Enter');
+      await page.waitForURL(base + at);
+      await page.goBack();
+      await card(page, name).waitFor();
+    }
     await ctx.close();
   });
 
-  await check('the three settings are saved for the picked profile only; Entry style stays shared', async () => {
+  await check('Add asks for a name, then the questions; cancelled, no Biome is made; answered, it has its install link', async () => {
+    const before = await profiles();
     const { ctx, page } = await open();
-    await page.getByRole('button', { name: 'Mom\'s TV', exact: true }).click();
-    assert.equal(await settingsFor(page), 'Settings for Mom\'s TV');
-    await page.getByRole('checkbox', { name: '4K' }).uncheck();
-    await page.getByRole('radio', { name: /^Compact/ }).check();
-    await bar(page).filter({ hasText: 'Unsaved changes' }).waitFor();
-    await page.getByRole('button', { name: 'Save' }).click();
-    await bar(page).filter({ hasText: 'Saved' }).waitFor();
-    const tv = await profileNamed('Mom\'s TV');
-    assert.deepEqual(tv.filters, { ...DEFAULTS, enabledPriorities: { resolution: { '4k': false } } });
-    assert.deepEqual((await profiles())[0].filters, { ...DEFAULTS, maxStreamsPerResolution: 2 }, 'the default\'s are as they were');
-    assert.equal((await api('/api/config')).body.entryStyle, 'compact', 'Entry style is the shared one');
+    const add = async (typed) => {
+      await page.getByRole('button', { name: 'Add a Biome' }).click();
+      await page.waitForFunction(() => document.querySelector('[role=dialog] input')?.value);
+      const dialog = page.getByRole('dialog', { name: 'Add a Biome' });
+      const offered = await dialog.getByLabel('Name').inputValue();
+      if (typed) {
+        await dialog.getByLabel('Name').fill('mom\'s tv');
+        await dialog.getByLabel('Name').press('Enter');
+        await dialog.getByText('There is already a Biome named "mom\'s tv".').waitFor();
+        await dialog.getByLabel('Name').fill(typed);
+      }
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      await page.getByRole('heading', { level: 1, name: `Set up ${typed || offered}` }).waitFor();
+      return typed || offered;
+    };
+    assert.ok(KAIJU_NAMES.includes(await add()), 'a kaiju name is filled in');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('list', { name: 'Biomes' }).waitFor();
+    assert.deepEqual(await profiles(), before, 'cancelled: nothing is made');
 
-    await page.getByRole('button', { name: 'King of the Kaiju', exact: true }).click();
-    assert.equal(await page.getByRole('checkbox', { name: '4K' }).isChecked(), true, 'the default shows its own');
-    assert.equal(await page.getByLabel('Show at most').inputValue(), '2');
-    assert.equal(await page.getByRole('radio', { name: /^Compact/ }).isChecked(), true, 'and the shared Entry style');
-    await page.reload();
-    await page.getByRole('button', { name: 'Mom\'s TV', exact: true }).click();
-    assert.equal(await page.getByRole('checkbox', { name: '4K' }).isChecked(), false, 'a reload shows the TV\'s own');
-
-    // A change on one profile, then a switch to another: the change is kept until Save or Discard.
-    await page.getByRole('checkbox', { name: '720p' }).uncheck();
-    await page.getByRole('button', { name: 'King of the Kaiju', exact: true }).click();
-    await card(page, 'Mom\'s TV').getByText('Changed, not saved').waitFor();
-    await page.getByRole('button', { name: 'Mom\'s TV', exact: true }).click();
-    assert.equal(await page.getByRole('checkbox', { name: '720p' }).isChecked(), false, 'the switch kept the draft');
-    await page.getByRole('button', { name: 'Discard changes' }).click();
-    assert.equal(await page.getByRole('checkbox', { name: '720p' }).isChecked(), true);
-    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ entryStyle: 'detailed' }) });
+    await add('Attic & den');
+    const main = page.locator('main'), next = main.getByRole('button', { name: 'Next', exact: true });
+    for (const picks of [['English', 'Original language'], ['4K'], ['Remux'], ['Any is fine'], ['Nothing else'], ['No limit'], [], ['Sharpness']]) {
+      for (const pick of picks) await main.getByRole('group').getByRole('button', { name: new RegExp(`^${pick}`) }).first().click();
+      await next.click();
+    }
+    assert.deepEqual(await profiles(), before, 'nothing is made before the last button');
+    await main.getByRole('button', { name: 'Add Attic & den' }).click();
+    await page.getByRole('heading', { level: 1, name: 'Attic & den', exact: true }).waitFor();
+    const made = await profileNamed('Attic & den');
+    assert.equal(made.setUp, true);
+    assert.equal((await fetch(`${base}/stremio/${made.key}/manifest.json`)).status, 200, 'its install link works at once');
+    await api(`/api/profiles/${made.key}`, { method: 'DELETE' });
     await ctx.close();
   });
 
-  await check('Rename works on every profile, the default too, which keeps its tag; a refused name says why and keeps the dialog open', async () => {
+  await check('a Biome from before the update opens with nothing picked, its card does not remind, and leaving halfway changes nothing', async () => {
+    const before = await profiles();
+    assert.equal(before[1].setUp, false);
+    const { ctx, page } = await open();
+    assert.doesNotMatch(await card(page, 'Mom\'s TV').innerText(), /set up|answer/i);
+    await card(page, 'Mom\'s TV').getByRole('link').click();
+    const main = page.locator('main');
+    await main.getByText('0 of 8 answered', { exact: true }).waitFor();
+    assert.equal(await main.locator('[aria-pressed=true]').count(), 0);
+    await main.getByRole('group').getByRole('button', { name: /^English/ }).first().click();
+    await main.getByRole('group').getByRole('button', { name: /^Original language/ }).click();
+    await main.getByRole('button', { name: 'Next', exact: true }).click();
+    await main.getByText('1 of 8 answered', { exact: true }).waitFor();
+    await page.goto(base + '/biomes');
+    await card(page, 'Mom\'s TV').waitFor();
+    assert.deepEqual(await profiles(), before);
+    await ctx.close();
+  });
+
+  await check('the search lands on a question of the default Biome', async () => {
+    const picks = { languages: [['en']], foreign: 'original', dubs: false, sharpness: [['4k']], source: [['remux']], service: [], color: [], extras: [], maxGbPerHour: null,
+      lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false }, holdOn: 'best' };
+    assert.equal((await api(`/api/profiles/${user.manifestKey}/picks`, { method: 'PUT', body: JSON.stringify({ picks }) })).status, 200);
+    const { ctx, page } = await open();
+    for (const [typed, label, id] of [['GB limit', 'File size', 'maxGbPerHour'], ['netflix', 'Where it’s from', 'source']]) {
+      await page.keyboard.press('Control+k');
+      await page.getByRole('combobox', { name: /Search pages/ }).fill(typed);
+      await page.getByRole('option', { name: new RegExp(label) }).click();
+      await page.waitForFunction((t) => document.activeElement?.closest('[data-search-target]')?.getAttribute('data-search-target') === t, `biome-${id}`);
+      assert.equal(new URL(page.url()).pathname, '/biomes/default');
+    }
+    await ctx.close();
+  });
+
+  await check('Rename works on every Biome, the default too, which keeps its tag; a refused name says why and keeps the dialog open', async () => {
     const { ctx, page } = await open();
     await card(page, 'King of the Kaiju').getByRole('button', { name: 'Rename King of the Kaiju' }).click();
     const dialog = page.getByRole('dialog', { name: 'Rename King of the Kaiju' });
     assert.equal(await dialog.getByLabel('Name').inputValue(), 'King of the Kaiju');
     await dialog.getByLabel('Name').fill('mom\'s tv');
     await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
-    await dialog.getByText('There is already a profile named "mom\'s tv".').waitFor();
+    await dialog.getByText('There is already a Biome named "mom\'s tv".').waitFor();
     await dialog.getByLabel('Name').fill('Laptop');
     await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
@@ -166,7 +194,7 @@ try {
     await ctx.close();
   });
 
-  await check('the details (hover, or the info button) say when a profile was made and its link last used; its note is kept', async () => {
+  await check('the details (hover, or the info button) say when a Biome was made and its link last used; its note is kept', async () => {
     await fetch(`${base}/stremio/${user.manifestKey}/manifest.json`); // a Player reaches the default's link
     const { ctx, page } = await open();
     const hover = await card(page, 'Laptop').getAttribute('title');
@@ -194,7 +222,7 @@ try {
     const { ctx, page } = await open();
     await card(page, 'Living room TV').getByRole('button', { name: 'Delete Living room TV' }).click();
     const dialog = page.getByRole('dialog', { name: 'Delete Living room TV?' });
-    await dialog.getByText(/Any player that uses this profile's link will show no list until you install another profile's link on it/).waitFor();
+    await dialog.getByText(/Any player that uses its link will show no list until you install another Biome's link on it/).waitFor();
     await dialog.getByText(/Its link was last used /).waitFor();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await dialog.waitFor({ state: 'detached' });
@@ -205,12 +233,11 @@ try {
     await card(page, 'Living room TV').waitFor({ state: 'detached' });
     assert.equal(await profileNamed('Living room TV'), undefined);
     assert.equal((await fetch(`${base}/stremio/${tv.key}/manifest.json`)).status, 404, 'its link stops working');
-    assert.equal(await settingsFor(page), 'Settings for Laptop', 'the default is picked after');
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Add a profile', 'focus goes to Add a profile, as the Delete button is gone');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Add a Biome', 'focus goes to Add a Biome, as the Delete button is gone');
     await ctx.close();
   });
 
-  await check('with profiles, a draft and each dialog open: zero axe violations, light and dark, desktop and phone; no horizontal overflow', async () => {
+  await check('with Biomes and each dialog open: zero axe violations, light and dark, desktop and phone; no horizontal overflow', async () => {
     // The longest name a profile can have (40 characters), so a phone's narrow box has to wrap it.
     const long = await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'A long profile name for the phone screen' }) });
     assert.equal(long.status, 200, JSON.stringify(long.body));
@@ -223,10 +250,8 @@ try {
     };
     for (const [width, scheme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']]) {
       const { ctx, page } = await open(width, scheme);
-      await page.getByRole('checkbox', { name: '720p' }).uncheck();
-      await page.getByText('Unsaved changes').first().waitFor();
       await look(page, width, scheme, 'page');
-      for (const [button, dialog] of [['Add a profile', 'Add a profile'], ['Details of Laptop', 'Laptop'], ['Rename Laptop', 'Rename Laptop'], ['Delete A long profile name for the phone screen', 'Delete A long profile name for the phone screen?']]) {
+      for (const [button, dialog] of [['Add a Biome', 'Add a Biome'], ['Details of Laptop', 'Laptop'], ['Rename Laptop', 'Rename Laptop'], ['Delete A long profile name for the phone screen', 'Delete A long profile name for the phone screen?']]) {
         await page.getByRole('button', { name: button, exact: true }).click();
         await page.getByRole('dialog', { name: dialog }).waitFor();
         await page.waitForTimeout(50);
@@ -240,12 +265,12 @@ try {
     assert.deepEqual(found, []);
   });
 
-  await check('every control of the profiles is reached by Tab with a visible focus ring', async () => {
+  await check('every control of the page is reached by Tab with a visible focus ring', async () => {
     for (const width of [1440, 390]) {
       const { ctx, page } = await open(width);
       const controls = await page.evaluate(() => {
-        const list = document.querySelector('[aria-label="Biomes"]').closest('section');
-        return [...list.querySelectorAll('button:not([disabled])')].filter((e) => e.getClientRects().length > 0)
+        const list = document.querySelector('[aria-label="Biomes"]').closest('main');
+        return [...list.querySelectorAll('a[href], button:not([disabled])')].filter((e) => e.getClientRects().length > 0)
           .map((e, i) => { e.dataset.kbControl = String(i); return `${i} ${(e.getAttribute('aria-label') || e.textContent).trim().slice(0, 40)}`; });
       });
       await page.evaluate(() => document.activeElement?.blur());
@@ -280,7 +305,7 @@ try {
         const ctx = await desktop.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' });
         await ctx.addInitScript((t) => localStorage.setItem('auth_token', t), user.token);
         const page = await ctx.newPage();
-        await page.goto(base + '/results');
+        await page.goto(base + '/biomes');
         await page.getByRole('list', { name: 'Biomes' }).waitFor();
         await page.getByRole('button', { name: 'Rename Laptop', exact: true }).click();
         await page.getByRole('dialog', { name: 'Rename Laptop' }).waitFor();

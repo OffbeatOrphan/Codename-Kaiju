@@ -18,6 +18,8 @@ import { logPlayed, logPlayFailed } from '../utils/stepTiming.js';
 import { playedFrom, failedFor } from './searchMemory.js';
 import { pressOf, type PlayRecord, type Press } from '../status/plays.js';
 import { getRegenerationGroup, addToRegenerationGroup } from './regeneration.js';
+import { biomeOf, inHuntOrder } from './biomeHunt.js';
+import { NEVER_PLAYS_PATH } from '../addon/playerPaths.js';
 import { backupsOf } from './backupAsk.js';
 import { getDeliveryLog, isPlayEntryActive } from './utils.js';
 import { episodeOf, episodeForTile, playContextOfTile, type PlayContext } from './playContext.js';
@@ -426,7 +428,9 @@ async function sendFailureVideo(req: Request, res: ExpressResponse, file = FAILU
 // self-redirect resumes the walk-on with them. Keyed as the Stremio dedup is, by the clicked Source as the play asks.
 
 const WALK_ON_IDLE_MS = 10 * 60_000; // a walk-on whose player never followed its self-redirect
-const walkOns = new Map<string, { limits: WalkLimits; touchedAt: number }>();
+/** `reached`: the order down to where the last self-redirect resumes, in a Biome whose questions are answered: a late
+ *  Source that joins meanwhile goes in after it, so none is passed over. */
+const walkOns = new Map<string, { limits: WalkLimits; touchedAt: number; reached?: RegenerationCandidate[] }>();
 
 /** The limits of the play's walk-on: the one under way (a self-redirect, or another request of the same click), else new ones. */
 function walkOnOf(key: string): WalkLimits {
@@ -443,24 +447,40 @@ function endWalkOn(limits: WalkLimits): void {
   for (const [k, w] of walkOns) if (w.limits === limits) walkOns.delete(k);
 }
 
+const sourceKey = (c: { nzbUrl: string; title: string }): string => `${c.nzbUrl}\u0000${c.title}`;
+
+/** A list's Regeneration group in the order of its Biome's answers, its late Sources in their places and what never plays
+ *  left out; the backups after the list's still. As it is for a Biome without answers. */
+function inAnsweredOrder(group: RegenerationGroup): RegenerationGroup {
+  if (!biomeOf(group.context)) return group;
+  const listed = inHuntOrder(group.context, group.candidates.slice(0, group.backupsFrom));
+  if (group.backupsFrom === undefined) return { ...group, candidates: listed };
+  return { ...group, candidates: [...listed, ...inHuntOrder(group.context, group.candidates.slice(group.backupsFrom))], backupsFrom: listed.length };
+}
+
 /**
  * A clicked entry's hunt order: from the clicked Source down the list to its end, then from the top to the Source
  * above it (all the list's Sources after `sentinel` when the clicked one is not in the list). The backups asked when
  * every sure Source failed: their Sources, once they joined the list (`backupsFrom`), go after the order's last
  * sure Source, never before the clicked one, and their maybes last. `askAt`: where the hunt asks them, before they have.
+ * `reached`: what the hunt has already come past, which keeps its places.
  */
-function walkOnOrder(group: RegenerationGroup, clicked: { nzbUrl: string; title: string }, sentinel?: RegenerationCandidate): { order: RegenerationCandidate[]; askAt: number } {
+function walkOnOrder(whole: RegenerationGroup, clicked: { nzbUrl: string; title: string }, sentinel?: RegenerationCandidate, reached: RegenerationCandidate[] = []): { order: RegenerationCandidate[]; askAt: number } {
+  const group = inAnsweredOrder(whole);
   const clickedIdx = group.candidates.findIndex(c => c.nzbUrl === clicked.nzbUrl && c.title === clicked.title);
   const from = group.backupsFrom !== undefined && clickedIdx < group.backupsFrom ? group.backupsFrom : group.candidates.length;
   const listed = group.candidates.slice(0, from), backups = group.candidates.slice(from);
-  const rotation = clickedIdx >= 0
+  const turned = clickedIdx >= 0
     ? [...listed.slice(clickedIdx), ...listed.slice(0, clickedIdx)]
     : [...(sentinel ? [sentinel] : []), ...listed];
+  const past = new Set(reached.map(sourceKey));
+  const rotation = [...reached, ...turned.filter(c => !past.has(sourceKey(c)))];
+  const left = backups.filter(c => !past.has(sourceKey(c)));
   const sure = (c: RegenerationCandidate) => c.flow !== 'maybe';
   let askAt = rotation.length;
   while (askAt > 1 && !sure(rotation[askAt - 1])) askAt--;
   return {
-    order: [...rotation.slice(0, askAt), ...backups.filter(sure), ...rotation.slice(askAt), ...backups.filter(c => !sure(c))],
+    order: [...rotation.slice(0, askAt), ...left.filter(sure), ...rotation.slice(askAt), ...left.filter(c => !sure(c))],
     askAt,
   };
 }
@@ -517,6 +537,11 @@ export async function handleStream(
   let tPackCi: number | undefined;
   // The clicked Release's Sources on every indexer, from its Regeneration group.
   let clickedSources: ReleaseSource[] | undefined;
+  // The entry that says nothing found may play (streamBuilder.ts): there is nothing behind it.
+  if (req.params.filename === NEVER_PLAYS_PATH && !req.query.t) {
+    await sendFailureVideo(req, res);
+    return;
+  }
   const isPlayEntryPath = req.params.filename === 'play-entry';
   const payload = parseTilePayload(typeof req.query.t === 'string' ? req.query.t : undefined);
   regenerationGroupId = payload.fbg;
@@ -592,12 +617,13 @@ export async function handleStream(
   // Walk from clicked index through end of group, then wrap to top through clicked-1 — every untried candidate gets a
   // turn. Clicked NZB not found in group: the sentinel (skipped for Play entry requests) + all group candidates, so the
   // chain still has something to walk.
-  const orderOf = (group: RegenerationGroup) => walkOnOrder(group, { nzbUrl, title },
-    nzbUrl && title ? { nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, sources: clickedSources } : undefined);
+  const orderOf = (group: RegenerationGroup, reached?: RegenerationCandidate[]) => walkOnOrder(group, { nzbUrl, title },
+    nzbUrl && title ? { nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, sources: clickedSources } : undefined,
+    biomeOf(group.context) ? reached : undefined);
   if (regenerationGroupId && regenerationOn) {
     const group = getRegenerationGroup(regenerationGroupId);
     if (group) {
-      const { order, askAt } = orderOf(group);
+      const { order, askAt } = orderOf(group, nzbUrl ? walkOns.get(dedupKey(backend, { nzbUrl, title }, play))?.reached?.slice(0, tPackCi ?? 0) : undefined);
       candidates.splice(0, candidates.length, ...order);
       if (group.backupsFrom === undefined && play && backupsOf(play.sessionKey)) backupsAt = askAt;
       if (verbose) console.log(`🔄 Regeneration group loaded: ${candidates.length} candidates`);
@@ -767,7 +793,8 @@ export async function handleStream(
     // envelope so the handler's user-pick path takes over; sequential
     // iteration walks the rest of the chain in one handleStream invocation,
     // skipping broken candidates via prepareStream's library-pre-check + dedup.
-    const groupForFallthrough = regenerationGroupId ? getRegenerationGroup(regenerationGroupId) : undefined;
+    const fallthroughGroup = regenerationGroupId ? getRegenerationGroup(regenerationGroupId) : undefined;
+    const groupForFallthrough = fallthroughGroup && inAnsweredOrder(fallthroughGroup);
     const triedUrls = playBackups?.backupUrls ?? new Set<string>();
     const nextCandidate = (groupForFallthrough?.candidates ?? []).find(c => !triedUrls.has(c.nzbUrl));
     if (nextCandidate && groupForFallthrough) {
@@ -860,7 +887,12 @@ export async function handleStream(
   // and end with it any other way (served, the failure video, the lobby, the player gone).
   const walk = candidates.length > 0 ? walkOnOf(dedupKey(backend, candidates[0], play)) : undefined;
   let walkGoesOn = false;
-  const selfRedirect = (i: number) => { walkGoesOn = true; keep.redirect(res, i); };
+  const selfRedirect = (i: number) => {
+    walkGoesOn = true;
+    const walkOn = candidates.length > 0 ? walkOns.get(dedupKey(backend, candidates[0], play)) : undefined;
+    if (walkOn) walkOn.reached = candidates.slice(0, Math.max(i, walkOn.reached?.length ?? 0));
+    keep.redirect(res, i);
+  };
   res.once('close', () => { if (!walkGoesOn && walk) endWalkOn(walk); });
 
   // The go-back: in walk-on mode, the first Source the first-Source switch left preparing (or ready meanwhile),
@@ -907,7 +939,7 @@ export async function handleStream(
     }
     addToRegenerationGroup(regenerationGroupId, waited.value, { backups: true });
     const group = getRegenerationGroup(regenerationGroupId);
-    if (group) candidates.splice(0, candidates.length, ...orderOf(group).order);
+    if (group) candidates.splice(0, candidates.length, ...orderOf(group, candidates.slice(0, i)).order);
     console.log(`🛟 ${candidates.length - maxCandidates} Source(s) from the backup indexers joined the hunt`);
     maxCandidates = candidates.length;
     candidateOrder.splice(0, candidateOrder.length);

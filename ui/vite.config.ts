@@ -14,6 +14,8 @@ export default defineConfig({
   },
   server: {
     port: 3000,
+    // The pages, and the modules they share with the server; nothing else of the repository, such as config/
+    fs: { allow: ['.', '../src/biome'] },
     proxy: {
       '/api': 'http://localhost:1337',
       '/health': 'http://localhost:1337',

@@ -70,7 +70,7 @@ function Strip({ verdict, checking, onCheck }: { verdict: Verdict | 'loading' | 
     if (verdict.error.message === SETUP_REQUIRED) {
       tone = 'warn';
       text = 'Codename: Kaiju is not set up yet.';
-      reason = 'Three short steps: create a login, connect, then install.';
+      reason = 'Four short steps: create a login, connect, set up your Biome, then install.';
       action = <Link to="/setup/login" className={primary}>Start setup</Link>;
     } else if (verdict.error.signedOut) {
       tone = 'warn';

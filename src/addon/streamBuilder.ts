@@ -19,6 +19,7 @@ import { timeStepSync } from '../utils/stepTiming.js';
 import { encodeTileEnvelope, toContentType } from '../play/redirectHelpers.js';
 import { episodeForTile, type PlayContext } from '../play/playContext.js';
 import { buildStreamDisplay } from './streamDisplay.js';
+import { NEVER_PLAYS_PATH } from './playerPaths.js';
 import { getSelfUrl } from '../utils/selfUrl.js';
 import { configuredBaseUrl } from '../utils/urlHelpers.js';
 
@@ -33,6 +34,17 @@ function playEntryDisplay(): { name: string; title: string } {
   return { name: 'Pulse Hunt', title: 'Codename: Kaiju plays the first Source with a pulse' };
 }
 
+/** The one entry of a list whose every copy the Biome's answers say never to play: it says so, so that the list does not
+ *  look like a failed search. Pressed, it shows the "Stream Unavailable" video. No binge tag: auto-play never goes to it. */
+export function neverPlaysEntry(leftOut: number, biomeName: string | undefined): Stream {
+  const answers = biomeName ? `your answers for ${biomeName}` : 'your answers';
+  return {
+    name: 'Nothing to play',
+    title: `${leftOut} ${leftOut === 1 ? 'Source' : 'Sources'} found, but ${answers} say never to play ${leftOut === 1 ? 'it' : 'any of them'}. You can change them under Biomes in Codename: Kaiju.`,
+    url: `${getBaseUrl()}${getPathPrefix()}/${requestContext.getStore()?.manifestKey || ''}/play/stream/${NEVER_PLAYS_PATH}`,
+    behaviorHints: { notWebReady: false },
+  };
+}
 
 /** Resolve the base URL for stream/proxy URLs — uses the request's origin when available,
  *  falls back to the configured base URL (BASE_URL or the Install page's) or loopback (127.0.0.1) for background tasks (health checks). */
@@ -69,7 +81,17 @@ export function candidatesOf(allResults: any[]): RegenerationCandidate[] {
     .map(r => {
       // A Release's Sources on every indexer, for the Walk's NZB choice and its dead marks.
       const sources = releaseSourcesOf(r);
-      return { nzbUrl: r.link, title: r.title, indexerName: r.indexerName, size: r.size, isSeasonPack: r.isSeasonPack || false, ...(r.estimatedEpisodeSize ? { episodeSize: r.estimatedEpisodeSize } : {}), ...(r._deprioritized ? { listedLast: true } : {}), flow: r.flow, flowWhy: r.flowWhy, proof: r.proof, ...(r.nameCheck === 'unsure' ? { nameCheck: 'unsure' as const } : {}), ...(sources ? { sources } : {}), ...(r.foundBy?.length ? { foundBy: [...r.foundBy] } : {}) };
+      return {
+        nzbUrl: r.link, title: r.title, indexerName: r.indexerName, size: r.size, isSeasonPack: r.isSeasonPack || false,
+        ...(r.estimatedEpisodeSize ? { episodeSize: r.estimatedEpisodeSize } : {}),
+        ...(r._deprioritized ? { listedLast: true } : {}),
+        flow: r.flow, flowWhy: r.flowWhy, proof: r.proof,
+        ...(r.nameCheck === 'unsure' ? { nameCheck: 'unsure' as const } : {}),
+        ...(sources ? { sources } : {}),
+        ...(r.foundBy?.length ? { foundBy: [...r.foundBy] } : {}),
+        ...(r.indexerLanguages?.length ? { indexerLanguages: [...r.indexerLanguages] } : {}),
+        ...(r.indexerSubtitles?.length ? { indexerSubtitles: [...r.indexerSubtitles] } : {}),
+      };
     });
 }
 

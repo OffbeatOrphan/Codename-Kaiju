@@ -78,8 +78,8 @@ const DISC_IMAGE = /\bCOMPLETE[. _-](UHD[. _-])?BLU-?RAY\b|\bBDMV\b|\bBD(25|50|6
 export const isDiscImageRelease = (title: string): boolean => DISC_IMAGE.test(title);
 
 /**
- * The Results page's "which resolutions to show": drop a release whose resolution is hidden. 3D releases (today's
- * default) and disc images are always dropped, with no setting.
+ * The old setting "which resolutions to show", for a Biome without answers: drop a release whose resolution is hidden.
+ * 3D releases (today's default) and disc images are always dropped, with no setting.
  */
 export function applyQualityFilters(allResults: any[], filterConfig?: FilterConfig): any[] {
   const hidden = filterConfig?.enabledPriorities?.resolution ?? {};

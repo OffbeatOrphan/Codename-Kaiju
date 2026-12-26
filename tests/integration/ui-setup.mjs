@@ -67,10 +67,10 @@ try {
     await at('/setup/login', 'Create login');
     assert.equal(await page.getByRole('button', { name: /sign-in/i }).count(), 0, 'a login is the one way on');
     await page.getByText('the login for Codename: Kaiju', { exact: false }).first().waitFor();
-    assert.match(await page.getByRole('navigation', { name: 'Pages' }).getByRole('link').first().textContent(), /^Setup\s*1 of 3$/);
+    assert.match(await page.getByRole('navigation', { name: 'Pages' }).getByRole('link').first().textContent(), /^Setup\s*1 of 4$/);
   });
 
-  await check('creating the login shows its recovery key once, then goes on to Connect, and the sidebar says Setup 2 of 3', async () => {
+  await check('creating the login shows its recovery key once, then goes on to Connect, and the sidebar says Setup 2 of 4', async () => {
     await page.getByLabel('Username').fill(LOGIN.username);
     await page.getByLabel('Password', { exact: true }).fill(LOGIN.password);
     await page.getByLabel('Password again', { exact: true }).fill(LOGIN.password);
@@ -79,16 +79,16 @@ try {
     assert.match(await page.getByLabel('Recovery key', { exact: true }).textContent(), /^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}$/);
     await page.getByRole('button', { name: 'I kept it, go on' }).click();
     await at('/setup/connect', 'Connect');
-    assert.match(await page.getByRole('navigation', { name: 'Pages' }).getByRole('link').first().textContent(), /^Setup\s*2 of 3$/);
+    assert.match(await page.getByRole('navigation', { name: 'Pages' }).getByRole('link').first().textContent(), /^Setup\s*2 of 4$/);
   });
 
-  await check('the setup state says the login passed, the provider, TMDB key and indexer are needed, Install is locked', async () => {
+  await check('the setup state says the login passed, the provider, TMDB key, indexer and Biome are needed, Install is locked', async () => {
     const r = await api('/api/setup/state');
     assert.equal(r.status, 200);
     const setupState = r.body;
     assert.deepEqual(setupState, {
-      passed: { login: true, provider: false, tmdb: false, indexer: false, tvdb: false },
-      needed: ['provider', 'tmdb', 'indexer'], installUnlocked: false, finished: false, next: '/setup/connect',
+      passed: { login: true, provider: false, tmdb: false, indexer: false, tvdb: false, biome: false },
+      needed: ['provider', 'tmdb', 'indexer', 'biome'], installUnlocked: false, finished: false, next: '/setup/connect',
       desktopSleepsWhenPluggedIn: false, // no Installer's helper's file here
     });
     assert.equal((await fetch(base + '/api/setup/state')).status, 401, 'the state needs the login');
@@ -143,8 +143,8 @@ try {
     const r = await api('/api/setup/state');
     const setupState = r.body;
     assert.deepEqual(setupState, {
-      passed: { login: true, provider: true, tmdb: false, indexer: false, tvdb: false },
-      needed: ['tmdb', 'indexer'], installUnlocked: false, finished: false, next: '/setup/connect',
+      passed: { login: true, provider: true, tmdb: false, indexer: false, tvdb: false, biome: false },
+      needed: ['tmdb', 'indexer', 'biome'], installUnlocked: false, finished: false, next: '/setup/connect',
       desktopSleepsWhenPluggedIn: false,
     });
   });
@@ -201,8 +201,8 @@ try {
     const { token } = await login.json();
     const r = await fetch(upgraded.base + '/api/setup/state', { headers: { Authorization: `Bearer ${token}` } });
     assert.deepEqual(await r.json(), {
-      passed: { login: true, provider: true, tmdb: true, indexer: true, tvdb: false },
-      needed: [], installUnlocked: true, finished: true, next: '/status',
+      passed: { login: true, provider: true, tmdb: true, indexer: true, tvdb: false, biome: false },
+      needed: ['biome'], installUnlocked: true, finished: true, next: '/status',
       desktopSleepsWhenPluggedIn: false,
     });
     const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });

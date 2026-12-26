@@ -22,7 +22,7 @@ const report = { id: 'INT-UI-ACCOUNT-001', boundaries: UI_WORLD_BOUNDARIES, resu
 // TMDB's API terms of use §3 (2023-10-20), with Codename: Kaiju named; TheTVDB's API page asks for "attribution with a
 // direct link to TheTVDB.com".
 const TMDB_NOTICE = 'Codename: Kaiju uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.';
-const OTHER_PAGES = ['/status', '/indexers', '/usenet', '/results', '/playback', '/install', '/setup/login', '/setup/connect', '/setup/try'];
+const OTHER_PAGES = ['/status', '/indexers', '/usenet', '/biomes', '/playback', '/install', '/setup/login', '/setup/connect', '/setup/biome', '/setup/try'];
 
 const check = async (id, fn) => {
   const started = Date.now();

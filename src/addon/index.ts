@@ -27,11 +27,11 @@ import { within } from '../lookups/nameLookup.js';
 import { kaijuSearch, backupFields, type BackupFields, type SearchContext } from './searchOrchestrator.js';
 import { listRuleForTitle, titleFactsOf, type ListRule, type TitleFacts, type TitleRule } from './listRule.js';
 import { waysOf } from './kaijuSearch.js';
-import { buildStreams } from './streamBuilder.js';
+import { buildStreams, neverPlaysEntry } from './streamBuilder.js';
 import { showOf, rememberedWay } from '../play/searchMemory.js';
 import { withRemembered } from '../anime/otherNames.js';
 import { requestContext } from '../requestContext.js';
-import { searchScopeOf } from '../config/deviceProfiles.js';
+import { profileNameOf, searchScopeOf } from '../config/deviceProfiles.js';
 import { parseAnimeId, resolveAnimeId } from '../anime/animeIdResolver.js';
 import { isDatabaseLoaded, lookupByImdbId } from '../anime/animeDatabase.js';
 import { animeNumbers } from '../anime/animeNumbering.js';
@@ -350,6 +350,11 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
         now: Date.now(),
         runtime: facts.runtime,
       }), out => ({ streams: out.streams.length }));
+      const leftOut = allResults.length === 0 ? rule.leftOut(found) : 0;
+      if (leftOut > 0) {
+        console.log(`🎯 Everything found for ${type} ${imdbId} is left out: the Biome's answers say never to play any of the ${leftOut}`);
+        streams.push(neverPlaysEntry(leftOut, profileNameOf(requestManifestKey)));
+      }
       return { streams, regenerationCandidates, regenerationGroupId };
     };
 
@@ -505,11 +510,11 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
 
 /**
  * A title's Sources as its list ranks them, top first (setup's Poke the Beast): the list's own search and the list's
- * rule (dedup and pre-filter, Search Flow's marks, dead marks, the viewer's Results filters and sort), waiting for
- * every indexer, and the play context a showing of them hunts in, whose list it is (`manifestKey`). It builds no list,
- * keeps nothing in the search cache and starts no Ambush: the caller's hunt follows, offered the backups' later ask.
+ * rule (listRule.ts), waiting for every indexer, and the play context a showing of them hunts in, whose list it is
+ * (`manifestKey`). `leftOut`: with no Source in it, how many the Biome's answers say never to play. It builds no list, keeps
+ * nothing in the search cache and starts no Ambush: the caller's hunt follows, offered the backups' later ask.
  */
-export async function findSources(type: 'movie' | 'series', imdbId: string, manifestKey: string): Promise<{ title?: string; year?: string; sources: RegenerationCandidate[]; play: PlayContext }> {
+export async function findSources(type: 'movie' | 'series', imdbId: string, manifestKey: string): Promise<{ title?: string; year?: string; sources: RegenerationCandidate[]; leftOut: number; play: PlayContext }> {
   const { titleInfo, searchCtx } = await resolveTitleAndBuildSearchCtx({
     type, imdbId, season: undefined, episode: undefined, animeId: null, animeResolved: null,
   });
@@ -520,7 +525,8 @@ export async function findSources(type: 'movie' | 'series', imdbId: string, mani
   const askBackups = answer.askBackups;
   if (askBackups) offerBackups(play.sessionKey, () => askBackups().then(async whole => { await rule.lookUp(whole.indexer); return rule.candidates(whole.indexer); }));
   await rule.lookUp(answer.indexer); // the name lookup, as a Player's list
-  return { title: titleInfo.title, year: titleInfo.year, sources: rule.candidates(answer.indexer), play };
+  const sources = rule.candidates(answer.indexer);
+  return { title: titleInfo.title, year: titleInfo.year, sources, leftOut: sources.length === 0 ? rule.leftOut(answer.indexer) : 0, play };
 }
 
 export { manifest as addonManifest };

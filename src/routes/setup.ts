@@ -41,7 +41,7 @@ export function createSetupRoutes(deps: {
   };
   const locked = (res: Response): boolean => {
     if (deps.getSetupState().installUnlocked) return false;
-    res.status(409).json({ message: 'Poke the Beast opens when the Usenet provider, the TMDB key and an indexer have passed.' });
+    res.status(409).json({ message: 'Poke the Beast opens when the Usenet provider, the TMDB key and an indexer have passed, and your Biome is set up.' });
     return true;
   };
   router.post('/try', async (_req, res) => {
@@ -61,7 +61,7 @@ export function createSetupRoutes(deps: {
 
   router.post('/finish', (_req, res) => {
     if (!deps.getSetupState().installUnlocked) {
-      res.status(409).json({ message: 'Setup can finish once the Usenet provider, the TMDB key and an indexer have passed.' });
+      res.status(409).json({ message: 'Setup can finish once the Usenet provider, the TMDB key and an indexer have passed, and your Biome is set up.' });
       return;
     }
     deps.finish();

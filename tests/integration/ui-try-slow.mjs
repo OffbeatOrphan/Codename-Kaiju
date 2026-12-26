@@ -52,12 +52,14 @@ try {
   backend.slowPrepares('ckslow', PREPARE_MS);
   indexer.offer([slow]);
 
-  const { token } = await world.setupUser();
+  const user = await world.setupUser();
+  const { token } = user;
   const post = async (path, body) => {
     const r = await fetch(base + path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
     return { status: r.status, json: await r.json() };
   };
-  // Setup's three parts pass, as on Connect: the provider, the TMDB key and the indexer.
+  // Setup's parts pass: the Biome, and Connect's provider, TMDB key and indexer.
+  await world.setUpBiome(user);
   for (const [path, body] of [
     ['/api/usenet/provider', { host: news.host, port: news.port, useTLS: false, username: 'kaiju', password: 'kaiju', connections: 4 }],
     ['/api/lookups/tmdb', { key: TMDB_KEY }],

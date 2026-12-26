@@ -13,7 +13,7 @@ import { SignInForm } from '@/auth/SignIn';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useSetupState } from '@/setup/useSetupState';
-import { lockReason } from '@/setup/lock';
+import { lockOf, NO_LOGIN } from '@/setup/lock';
 import { Locked } from '@/setup/TryIt';
 import { AddressWarning } from './AddressWarning';
 import { DefaultTag } from '@/components/DefaultTag';
@@ -86,7 +86,7 @@ function NewLinkDialog({ profile, open, onClose, onRenewed, finalFocus }: {
           The player on {profile.name} must add the add-on again with the new link. Its old link stops working at once: until then that player shows no list, and a video it is playing stops.
         </p>
         <p className="m-0 text-text-muted">
-          {profile.name} keeps its name and its settings{profile.default ? ', and stays the default profile' : ''}. Other profiles' links are not touched.
+          {profile.name} keeps its name and its settings{profile.default ? ', and stays the default Biome' : ''}. Other Biomes' links are not touched.
         </p>
         {error && <div role="alert"><StateLine tone="danger">{error}</StateLine></div>}
         <div className="flex flex-wrap items-center gap-3">
@@ -194,7 +194,7 @@ function ManifestLinks({ link, onAddressSaved }: { link: Link; onAddressSaved: (
   return (
     <>
       <div className="flex flex-col gap-1 border-b border-border px-4 py-3">
-        <p className="m-0">Add each profile's link to the player on that profile's screen. In Stremio, paste the link into the add-on search box, then press Install.</p>
+        <p className="m-0">Add each Biome's link to the player on that Biome's screen. In Stremio, paste the link into the add-on search box, then press Install.</p>
         <p className="m-0 text-[13px] text-text-muted">Use a separate player account or profile on each screen so cloud-synced players keep each Biome on its own screen.</p>
         <p className="m-0 text-[13px] text-text-muted [overflow-wrap:anywhere]">
           {FROM[link.from]}, {link.address}. Other devices on your network open Codename: Kaiju at this address. Codename: Kaiju is for use at home. Don't forward its port from your router.
@@ -231,14 +231,14 @@ export function InstallPage() {
     });
   }, [unlocked, asked]);
 
-  const reason = state && lockReason(state);
+  const lock = state && lockOf(state);
   return (
     <div className="flex flex-col gap-6">
       <PageHead title="Install" sub="Add Codename: Kaiju to your player." />
       <MainAndRail
         main={
           status === 'setup_required' ? (
-            <Locked reason="Create your login first" to="/setup/login" toLabel="Go to Create login">
+            <Locked lock={NO_LOGIN}>
               <p className="m-0 text-text-muted">Codename: Kaiju has no login yet. Setup makes it first, then connects what Codename: Kaiju needs to play.</p>
             </Locked>
           ) : status === 'login_required' ? (
@@ -250,9 +250,9 @@ export function InstallPage() {
             <StateLine tone="danger">Codename: Kaiju didn't answer. Check it is running, then reload this page.</StateLine>
           ) : error || linkError ? (
             <StateLine tone="danger">{error ?? linkError}</StateLine>
-          ) : !state ? null : reason ? (
-            <Locked reason={reason}>
-              <p className="m-0 text-text-muted">The manifest link appears once Codename: Kaiju can play: when the Usenet provider, the TMDB key and an indexer have passed.</p>
+          ) : !state ? null : lock ? (
+            <Locked lock={lock}>
+              <p className="m-0 text-text-muted">The manifest link appears once Codename: Kaiju can play: when the Usenet provider, the TMDB key and an indexer have passed, and your Biome is set up.</p>
             </Locked>
           ) : (
             <Block title="Manifest links" note="One for each Biome">

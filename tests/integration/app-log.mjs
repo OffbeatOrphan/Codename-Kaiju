@@ -138,7 +138,7 @@ try {
   const play = (url) => asked(url, { headers: { Range: 'bytes=0-', 'User-Agent': 'a player' } });
   /** Every settings page with all it reads, from the server's own list of routes, and both ways a search can be opened. */
   const everyPage = async () => {
-    for (const page of ['status', 'indexers', 'usenet', 'results', 'playback', 'install', 'account', 'setup/connect', 'setup/try']) await ok(call(`/${page}`));
+    for (const page of ['status', 'indexers', 'usenet', 'biomes', 'playback', 'install', 'account', 'setup/connect', 'setup/biome', 'setup/try']) await ok(call(`/${page}`));
     const reads = JSON.parse(fs.readFileSync(ROUTES, 'utf8')).filter((r) => r.method === 'GET' && r.path.startsWith('/api/') && !r.path.includes(':'));
     assert.ok(reads.length > 10, `what the pages read: ${JSON.stringify(reads)}`);
     for (const { path } of reads) for (const p of [path, `${path}?fresh=1`]) assert.ok((await call(p)).status < 500, p);

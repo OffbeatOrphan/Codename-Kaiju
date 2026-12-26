@@ -1,12 +1,16 @@
 // The Playback page: the Ambush switch and the name lookup's switch, each worded by what it costs, saving at
-// once. The rail shows the Play entry as a player lists it.
+// once; "How the list looks" (the shared Entry style, edited as a draft with its preview in the rail); and the
+// Yamata Reactor's tuning numbers. The rail shows the Play entry as a player lists it, then the list preview.
 import { useEffect, useState } from 'react';
 import { Block, MainAndRail, PageHead } from '@/components/layout';
 import { SavingSwitch } from '@/components/SavingSwitch';
+import { UnsavedBar, type DraftState } from '@/components/UnsavedBar';
 import { useAuth } from '@/auth/auth';
 import { SignInForm } from '@/auth/SignIn';
-import { loadPlayback, saveHeadStart, saveOddNamesLookedUp, type Playback } from './api';
+import type { Page } from '@/pages';
+import { loadPlayback, saveEntryStyle, saveHeadStart, saveOddNamesLookedUp, type EntryStyle, type Playback } from './api';
 import { DistributorTuning } from './DistributorTuning';
+import { EntryStylePicker, EntryStylePreview, useEntryPreviews } from './EntryStyle';
 
 type Load = { state: 'loading' } | { state: 'signed-out' } | { state: 'failed'; why: string } | { state: 'ready'; playback: Playback };
 
@@ -72,11 +76,17 @@ function PlayEntry() {
   );
 }
 
-export function PlaybackPage() {
+export function PlaybackPage({ page }: { page: Page }) {
   const { status } = useAuth();
   const [load, setLoad] = useState<Load>({ state: 'loading' });
+  const [styleDraft, setStyleDraft] = useState<EntryStyle | null>(null);
+  const [styleSave, setStyleSave] = useState<DraftState>({ phase: 'clean' });
+  const previews = useEntryPreviews(status === 'authenticated');
+
   useEffect(() => {
     if (status === 'loading') return;
+    setStyleDraft(null);
+    setStyleSave({ phase: 'clean' });
     if (status === 'unreachable') return setLoad({ state: 'failed', why: "Codename: Kaiju didn't answer. Check it is running, then reload." });
     if (status === 'setup_required') return setLoad({ state: 'failed', why: 'Codename: Kaiju has no login yet. Finish setup first.' });
     if (status !== 'authenticated') return setLoad({ state: 'signed-out' });
@@ -86,9 +96,47 @@ export function PlaybackPage() {
       (e: Error) => setLoad({ state: 'failed', why: e.message }),
     );
   }, [status]);
+
+  const savedStyle: EntryStyle = load.state === 'ready' ? load.playback.entryStyle : 'detailed';
+  const style: EntryStyle = styleDraft ?? savedStyle;
+  const styleDirty = load.state === 'ready' && style !== savedStyle;
+  const styleBar: DraftState =
+    styleSave.phase === 'saving'
+      ? styleSave
+      : styleDirty
+        ? styleSave.phase === 'failed'
+          ? styleSave
+          : { phase: 'dirty' }
+        : styleSave.phase === 'saved'
+          ? styleSave
+          : { phase: 'clean' };
+
+  const pickStyle = (next: EntryStyle) => {
+    const same = next === savedStyle;
+    setStyleDraft(same ? null : next);
+    if (styleSave.phase !== 'saving') setStyleSave(same ? { phase: 'clean' } : { phase: 'dirty' });
+  };
+
+  const saveStyle = async () => {
+    setStyleSave({ phase: 'saving' });
+    try {
+      const playback = await saveEntryStyle(style);
+      setLoad({ state: 'ready', playback });
+      setStyleDraft(null);
+      setStyleSave({ phase: 'saved' });
+    } catch (e) {
+      setStyleSave({ phase: 'failed', error: (e as Error).message });
+    }
+  };
+
+  const discardStyle = () => {
+    setStyleDraft(null);
+    setStyleSave({ phase: 'clean' });
+  };
+
   return (
     <div className="flex flex-col gap-6">
-      <PageHead title="Playback" sub="How Codename: Kaiju starts a play." />
+      <PageHead title={page.title} sub={page.summary} />
       <MainAndRail
         main={
           <>
@@ -100,6 +148,17 @@ export function PlaybackPage() {
                 <Block title="Checking names" note="Saves at once">
                   <NameLookup playback={load.playback} setPlayback={(playback) => setLoad({ state: 'ready', playback })} />
                 </Block>
+                <EntryStylePicker
+                  value={style}
+                  onChange={pickStyle}
+                  after={
+                    <>
+                      <UnsavedBar state={styleBar} onSave={saveStyle} onDiscard={discardStyle} className={styleBar.phase === 'clean' ? '' : 'mt-3'} />
+                      {/* Below 1280px the rail goes under the page: the preview stays right under the picker instead. */}
+                      <EntryStylePreview style={style} previews={previews} className="mt-8 flex xl:hidden" />
+                    </>
+                  }
+                />
                 <Block title="Yamata Reactor" note="Shares out your Usenet connections. Playing always comes first.">
                   <DistributorTuning />
                 </Block>
@@ -107,7 +166,12 @@ export function PlaybackPage() {
             )}
           </>
         }
-        rail={<PlayEntry />}
+        rail={
+          <>
+            <PlayEntry />
+            {load.state === 'ready' && <EntryStylePreview style={style} previews={previews} className="hidden xl:sticky xl:top-4 xl:flex" />}
+          </>
+        }
       />
     </div>
   );

@@ -6,6 +6,7 @@ import { useAuth } from '@/auth/auth';
 import { CreateLoginForm } from '@/auth/CreateLogin';
 import { SignInForm } from '@/auth/SignIn';
 import { SetupRail } from './SetupRail';
+import { forgetDraft } from './biomeDraft';
 import { useSetupState } from './useSetupState';
 
 /** A login exists: say so, and go on (signed in) or sign in first. */
@@ -39,7 +40,7 @@ export function CreateLoginStep() {
     <div className="flex flex-col gap-6">
       <PageHead
         title="Create login"
-        sub="Setup, step 1 of 3. This is the login for Codename: Kaiju. You sign in with it to open these settings from any browser; your player doesn't need it."
+        sub="Setup, step 1 of 4. This is the login for Codename: Kaiju. You sign in with it to open these settings from any browser; your player doesn't need it."
       />
       <MainAndRail
         main={
@@ -47,7 +48,7 @@ export function CreateLoginStep() {
             {/* The intro is the page's sub line, so the main and rail heads stay level. */}
             {status === 'loading' ? null : status === 'setup_required' ? (
               <Block title="Your login" note="Only you will use it">
-                <CreateLoginForm doneText="I kept it, go on" onMade={() => navigate('/setup/connect')} />
+                <CreateLoginForm doneText="I kept it, go on" onMade={() => { forgetDraft(); navigate('/setup/connect'); }} />
               </Block>
             ) : status === 'unreachable' ? (
               <StateLine tone="danger">Codename: Kaiju didn't answer. Check it is running, then reload this page.</StateLine>

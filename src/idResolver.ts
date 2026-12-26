@@ -14,6 +14,7 @@ import { SEARCH_SWITCHES } from './config/searchSwitches.js';
 import { tvdbLoginBody } from './lookups/keyTests.js';
 import { timeTitleRequest } from './utils/stepTiming.js';
 import { aboutTitle, named } from './utils/appLog.js';
+import { normalizeOriginalLanguage } from './utils/languageCodes.js';
 
 // Cache resolved IDs for 24 hours
 const idCache = new NodeCache({ stdTTL: 86400 });
@@ -54,7 +55,7 @@ const isAnimationGenres = (genreIds: unknown): boolean | undefined =>
 async function findOnTmdb(
   imdbId: string,
   type: 'movie' | 'series'
-): Promise<{ id: number; title: string; year?: string; original?: TmdbOriginal; isAnimation?: boolean } | null> {
+): Promise<{ id: number; title: string; year?: string; original?: TmdbOriginal; originalLanguage?: string; isAnimation?: boolean } | null> {
   const apiKey = config.searchConfig?.tmdbApiKey;
   if (!apiKey) {
     console.warn('⚠️  TMDB API key not configured');
@@ -82,6 +83,7 @@ async function findOnTmdb(
     return {
       id: movie.id, title: movie.title, year,
       original: originalOf(movie.original_title, movie.original_language),
+      originalLanguage: normalizeOriginalLanguage(movie.original_language),
       isAnimation: isAnimationGenres(movie.genre_ids),
     };
   } else if (type === 'series' && data.tv_results?.length > 0) {
@@ -91,6 +93,7 @@ async function findOnTmdb(
     return {
       id: show.id, title: show.name, year,
       original: originalOf(show.original_name, show.original_language),
+      originalLanguage: normalizeOriginalLanguage(show.original_language),
       isAnimation: isAnimationGenres(show.genre_ids),
     };
   }
@@ -157,15 +160,17 @@ export async function resolveTmdbExternalIds(
 export async function resolveTitleFromTmdb(
   imdbId: string,
   type: 'movie' | 'series'
-): Promise<{ title: string; year?: string; original?: TmdbOriginal; isAnimation?: boolean } | null> {
+): Promise<{ title: string; year?: string; original?: TmdbOriginal; originalLanguage?: string; isAnimation?: boolean } | null> {
   const titleCacheKey = `title:tmdb:${imdbId}`;
   const cachedTitle = idCache.get<string>(titleCacheKey);
   if (cachedTitle) {
     const cachedYear = idCache.get<string>(`year:tmdb:${imdbId}`);
+    const cachedOrigLang = idCache.get<string>(`originalLang:tmdb:${imdbId}`);
     console.log(`🎯 TMDB title cache hit: ${imdbId} → "${named(cachedTitle)}"`);
     return {
       title: cachedTitle, year: cachedYear,
       original: idCache.get<TmdbOriginal>(`original:tmdb:${imdbId}`),
+      originalLanguage: cachedOrigLang || undefined,
       isAnimation: idCache.get<boolean>(`isAnimation:tmdb:${imdbId}`),
     };
   }
@@ -179,10 +184,11 @@ export async function resolveTitleFromTmdb(
       idCache.set(`year:tmdb:${imdbId}`, result.year);
     }
     if (result.original) idCache.set(`original:tmdb:${imdbId}`, result.original);
+    idCache.set(`originalLang:tmdb:${imdbId}`, result.originalLanguage ?? '');
     if (result.isAnimation !== undefined) idCache.set(`isAnimation:tmdb:${imdbId}`, result.isAnimation);
 
     console.log(`🎯 TMDB title resolved: ${imdbId} → "${named(result.title)}"`);
-    return { title: result.title, year: result.year, original: result.original, isAnimation: result.isAnimation };
+    return { title: result.title, year: result.year, original: result.original, originalLanguage: result.originalLanguage, isAnimation: result.isAnimation };
   } catch (error) {
     console.warn(`⚠️  Failed to resolve TMDB title for ${imdbId}:`, (error as Error).message);
     return null;
@@ -411,10 +417,10 @@ export async function detectRemake(title: string): Promise<boolean> {
 async function findOnTvdb(
   imdbId: string,
   type: 'movie' | 'series'
-): Promise<{ id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string } | null> {
+): Promise<{ id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string; originalLanguage?: string } | null> {
   const tvdbType = type === 'movie' ? 'movie' : 'series';
 
-  const doSearch = async (token: string): Promise<{ id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string } | null> => {
+  const doSearch = async (token: string): Promise<{ id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string; originalLanguage?: string } | null> => {
     const response = await timeTitleRequest('TVDB', 'title', () => axios.get(`https://api4.thetvdb.com/v4/search/remoteid/${encodeURIComponent(imdbId)}`, {
       headers: { Authorization: `Bearer ${token}` },
       timeout: 5000,
@@ -471,7 +477,7 @@ async function findOnTvdb(
             }
           }
           console.log(`🔗 TVDB remoteid result: ${tvdbType} id=${record.id} name="${named(title || 'unknown')}"${aboutTitle(year ? ` (${year})` : '')}${aliases.length ? ` aliases=${aliases.length}` : ''}`);
-          return { id: record.id, title, year, aliases: aliases.length ? aliases : undefined, nativeTitle };
+          return { id: record.id, title, year, aliases: aliases.length ? aliases : undefined, nativeTitle, originalLanguage: normalizeOriginalLanguage(originalLang) };
         }
       }
     }
@@ -553,6 +559,7 @@ interface TvdbRecord {
   year?: string;
   aliases?: string[];
   nativeTitle?: string;
+  originalLanguage?: string;
   runtime?: number; // movies only; series runtime comes via episode data
 }
 
@@ -662,6 +669,7 @@ export async function fetchTvdbRecordById(
         year,
         aliases: aliases.length ? aliases : undefined,
         nativeTitle,
+        originalLanguage: normalizeOriginalLanguage(originalLang),
         runtime,
       };
 
@@ -742,17 +750,19 @@ export async function resolveFilmTvdbId(imdbId: string): Promise<ExternalId | nu
 export async function resolveTitleFromTvdb(
   imdbId: string,
   type: 'movie' | 'series'
-): Promise<{ title: string; year?: string; aliases?: string[]; nativeTitle?: string } | null> {
+): Promise<{ title: string; year?: string; aliases?: string[]; nativeTitle?: string; originalLanguage?: string } | null> {
   const titleCacheKey = `title:${imdbId}`;
   const aliasesCacheKey = `aliases:tvdb:${imdbId}`;
   const nativeTitleCacheKey = `nativeTitle:tvdb:${imdbId}`;
+  const origLangCacheKey = `originalLang:tvdb:${imdbId}`;
   const cached = idCache.get<string>(titleCacheKey);
   if (cached) {
     const cachedYear = idCache.get<string>(`year:tvdb:${imdbId}`);
     const cachedAliases = idCache.get<string[]>(aliasesCacheKey);
     const cachedNative = idCache.get<string>(nativeTitleCacheKey);
+    const cachedOrigLang = idCache.get<string>(origLangCacheKey);
     console.log(`🎯 TVDB title cache hit: ${imdbId} → "${named(cached)}"`);
-    return { title: cached, year: cachedYear, aliases: cachedAliases, nativeTitle: cachedNative || undefined };
+    return { title: cached, year: cachedYear, aliases: cachedAliases, nativeTitle: cachedNative || undefined, originalLanguage: cachedOrigLang || undefined };
   }
 
   const apiKey = config.searchConfig?.tvdbApiKey;
@@ -770,9 +780,10 @@ export async function resolveTitleFromTvdb(
     idCache.set(aliasesCacheKey, result.aliases ?? []);
     // Cache native title (empty-string sentinel for known-no-substitution).
     idCache.set(nativeTitleCacheKey, result.nativeTitle ?? '');
+    idCache.set(origLangCacheKey, result.originalLanguage ?? '');
 
     console.log(`🎯 TVDB title resolved: ${imdbId} → "${named(result.title)}"`);
-    return { title: result.title, year: result.year, aliases: result.aliases, nativeTitle: result.nativeTitle };
+    return { title: result.title, year: result.year, aliases: result.aliases, nativeTitle: result.nativeTitle, originalLanguage: result.originalLanguage };
   } catch (error) {
     console.warn(`⚠️  Failed to resolve TVDB title for ${imdbId}:`, (error as Error).message);
     return null;

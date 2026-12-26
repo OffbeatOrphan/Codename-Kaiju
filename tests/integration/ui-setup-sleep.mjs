@@ -40,9 +40,11 @@ const SLEEP_LINE = 'This computer goes to sleep by itself when plugged in, and t
 let world, browser;
 try {
   fs.rmSync(helperFile, { force: true });
-  // Mid-setup with the provider, an indexer and a TMDB key passed: setup's last step, Poke the Beast and install, is open.
+  // Mid-setup with the provider, an indexer and a TMDB key passed and the Biome set up: setup's last step, Poke the Beast and install, is open.
   world = await createUiWorld({ root, config: { searchConfig: { tmdbApiKey: TMDB_KEY } } });
-  const { token } = await world.setupUser();
+  const user = await world.setupUser();
+  const { token } = user;
+  await world.setUpBiome(user);
   browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   await ctx.addInitScript((t) => localStorage.setItem('auth_token', t), token);

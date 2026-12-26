@@ -25,7 +25,9 @@ let world, browser;
 try {
   world = await createUiWorld({ root, config: { searchConfig: { tmdbApiKey: TMDB_KEY } } });
   fs.writeFileSync(root + '/config/helper.json', JSON.stringify({ address: '192.168.1.20', port: 1338 }));
-  const { manifestKey, token } = await world.setupUser();
+  const user = await world.setupUser();
+  const { manifestKey, token } = user;
+  await world.setUpBiome(user);
   const api = async (path, init = {}) => {
     const r = await fetch(world.base + path, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
     return { status: r.status, json: await r.json().catch(() => null) };
@@ -93,18 +95,18 @@ try {
   await check('the default\'s warning says it stays the default; a refusal is said in words and the dialog stays', async () => {
     await row('King of the Kaiju').getByRole('button', { name: 'New link for King of the Kaiju' }).click();
     const dialog = page.getByRole('dialog', { name: 'Make a new link for King of the Kaiju?' });
-    await dialog.getByText('stays the default profile').waitFor();
-    await page.route('**/api/profiles/*/new-link', (r) => r.fulfill({ status: 404, json: { error: 'No such profile.' } }));
+    await dialog.getByText('stays the default Biome').waitFor();
+    await page.route('**/api/profiles/*/new-link', (r) => r.fulfill({ status: 404, json: { error: 'No such Biome.' } }));
     await dialog.getByRole('button', { name: 'Make a new link for King of the Kaiju' }).click();
-    await dialog.getByRole('alert').getByText('No such profile.').waitFor();
+    await dialog.getByRole('alert').getByText('No such Biome.').waitFor();
     await page.unroute('**/api/profiles/*/new-link');
     // Opened again, it starts afresh: the old refusal is gone.
     const opener = row('King of the Kaiju').getByRole('button', { name: 'New link for King of the Kaiju' });
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await dialog.waitFor({ state: 'detached' });
     await opener.click();
-    await dialog.getByText('stays the default profile').waitFor();
-    assert.equal(await dialog.getByText('No such profile.').count(), 0, 'the old refusal is gone');
+    await dialog.getByText('stays the default Biome').waitFor();
+    assert.equal(await dialog.getByText('No such Biome.').count(), 0, 'the old refusal is gone');
     // Codename: Kaiju stopped, or the network is down: what to do, in its own words.
     await page.route('**/api/profiles/*/new-link', (r) => r.abort());
     await dialog.getByRole('button', { name: 'Make a new link for King of the Kaiju' }).click();
@@ -113,7 +115,7 @@ try {
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     await opener.click();
-    await dialog.getByText('stays the default profile').waitFor();
+    await dialog.getByText('stays the default Biome').waitFor();
     assert.equal(await dialog.getByText("didn't answer").count(), 0);
     assert.equal((await fetch(`${world.base}/stremio/${manifestKey}/manifest.json`)).status, 200, 'a refused one changed nothing');
   });

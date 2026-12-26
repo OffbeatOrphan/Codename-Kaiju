@@ -1,4 +1,4 @@
-// The Default tag: marks the default Device profile, in one look wherever it is named (the Results page's profiles,
+// The Default tag: marks the default Device profile, in one look wherever it is named (the Biomes page's cards,
 // the Install page's links).
 import { cn } from '@/lib/utils';
 

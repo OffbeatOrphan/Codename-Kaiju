@@ -3,7 +3,7 @@
 // no TMDB key, no indexer and no TVDB key. TMDB and TVDB are fakes; NZBGeek's real address goes to a fake indexer that
 // checks the key. Headless Chromium, as a first-time viewer, gets a bad TMDB key refused with the reason and a good one
 // passed; searches the indexer presets, has a wrong indexer key refused with the indexer's reason, adds NZBGeek with
-// the right one, and adds a second indexer by hand; sees Install unlock with TVDB skipped; and saves a TVDB subscriber
+// the right one, and adds a second indexer by hand; sees the way to the Biome open with TVDB skipped; and saves a TVDB subscriber
 // key with its PIN.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -122,11 +122,11 @@ try {
     await page.waitForFunction(() => document.activeElement?.textContent === 'Add another indexer');
   });
 
-  await check('with TVDB skipped, Connect is done and Next: Poke the Beast and install is open', async () => {
+  await check('with TVDB skipped, Connect is done and Next: Set up your Biome is open', async () => {
     const state = (await api('/api/setup/state')).json;
-    assert.deepEqual([state.passed.tvdb, state.needed, state.installUnlocked], [false, [], true]);
+    assert.deepEqual([state.passed.tvdb, state.needed, state.installUnlocked], [false, ['biome'], false]);
     await tv().getByText('Optional').first().waitFor();
-    const next = page.getByRole('button', { name: 'Next: Poke the Beast and install' });
+    const next = page.getByRole('button', { name: 'Next: Set up your Biome' });
     await page.getByText('Everything needed is connected.').waitFor();
     assert.equal(await next.isEnabled(), true);
   });

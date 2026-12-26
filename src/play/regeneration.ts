@@ -4,13 +4,14 @@
  * fails comes back on the next one. Groups expire after a TTL to avoid unbounded growth.
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
+import fs from 'fs';
+import path from 'path';
 import { fileURLToPath } from 'url';
 import type { RegenerationCandidate, RegenerationGroup } from './types.js';
 import type { PlayContext } from './playContext.js';
 import { SEARCH_CACHE_TTL_SECONDS } from '../config/fixedValues.js';
 import { mergeLate } from './lateSources.js';
+import { mergeSaidLanguages } from '../utils/languageCodes.js';
 import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -40,6 +41,13 @@ interface SerializedRegenerationGroup {
   backupsFrom?: number;
 }
 
+function boundedCandidate(candidate: RegenerationCandidate): RegenerationCandidate {
+  const { indexerLanguages: _l, indexerSubtitles: _s, ...rest } = candidate;
+  void _l;
+  void _s;
+  return { ...rest, ...mergeSaidLanguages(candidate) };
+}
+
 function loadRegenerationGroupsFromDisk(): void {
   const ttl = getRegenerationGroupTTLMs();
   const now = Date.now();
@@ -53,7 +61,8 @@ function loadRegenerationGroupsFromDisk(): void {
       if (now - entry.createdAt > ttl) continue;
       const { version: _v, id, ...group } = entry;
       void _v;
-      regenerationGroups.set(id, group);
+      if (!Array.isArray(group.candidates)) continue;
+      regenerationGroups.set(id, { ...group, candidates: group.candidates.map(boundedCandidate) });
     }
     if (regenerationGroups.size) console.log(`💾 Loaded ${regenerationGroups.size} Regeneration group(s) from disk`);
   } catch {}

@@ -4,6 +4,7 @@
  */
 
 import type { RegenerationCandidate } from './types.js';
+import { mergeSaidLanguages } from '../utils/languageCodes.js';
 
 /** Same Source of a list: its NZB link and release name (as the list's entries find their candidate). */
 const candidateKey = (c: RegenerationCandidate): string => `${c.nzbUrl}\u0000${c.title}`;
@@ -20,7 +21,8 @@ export function mergeLate(held: readonly RegenerationCandidate[], late: readonly
     const mine = byKey.get(candidateKey(c));
     if (!mine) { fresh.push(c); continue; }
     const { flow: _flow, flowWhy: _why, proof: _proof, ...fields } = c;
-    Object.assign(mine, fields);
+    const said = mergeSaidLanguages(mine, fields);
+    Object.assign(mine, fields, said);
   }
   return fresh;
 }

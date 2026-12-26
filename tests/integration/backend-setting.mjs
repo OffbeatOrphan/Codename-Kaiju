@@ -1,6 +1,6 @@
 // An old config loads: the legacy text-search switch is dropped, an old config on the Play entry on a press gets the
 // Ambush once, and one that named AltMount plays through the Yamata Reactor, which gets the saved Usenet provider; the
-// config the UI reads and a page's save hold only the Results settings and the Ambush (the reduced shape). Settings
+// config the UI reads and a page's save hold only what the pages show and the three old settings (the reduced shape). Settings
 // deleted before 0.2.0, the first release, are not dropped any more (0.2.0 did that, and nothing reads them).
 // Real config and settings routes over HTTP; the Backend is the fake Yamata Reactor.
 import assert from 'node:assert/strict';
@@ -70,7 +70,7 @@ try {
 
   // The settings API holds the reduced settings shape: it never sends the browser hidden
   // credentials (an older Version's for AltMount among them) or the old card order.
-  await check('the config the UI reads holds only what the pages show: the Results settings, the Ambush, the Field Notes and the Playback page\'s name check', async () => {
+  await check('the config the UI reads holds only the three old settings and what the pages show: the Ambush, the Field Notes and the Playback page\'s name check', async () => {
     const { json } = await call('GET', '/api/config');
     assert.deepEqual(Object.keys(json).sort(), ['detailedLog', 'entryStyle', 'filters', 'headStartDownloads', 'play']);
     assert.deepEqual(Object.keys(json.play), ['whenToResolve', 'oddNamesLookedUp']);

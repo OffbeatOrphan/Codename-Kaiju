@@ -1,7 +1,7 @@
 // Setup's last step, Poke the Beast and install, and the Install page, through a real browser,
 // plus the manifest link over HTTP. The real Codename: Kaiju server serves the built UI on a fresh install with
 // nothing connected. Headless Chromium, as a first-time viewer, finds the step locked with its reason in words while the
-// Usenet provider, the TMDB key and an indexer are added one by one (over the same test-then-save calls Connect uses),
+// Usenet provider, the TMDB key, an indexer and the Biome are added one by one (over the same calls setup's pages use),
 // then sees it open: Poke the Beast plays The Super Mario Bros. Movie by itself as a showing with no Player: it searches
 // the fake indexer, hunts down the list as Pulse Hunt does (the top Source's articles are missing on the fake news
 // server, so its check fails and the second plays), hands the Source to the fake Yamata Reactor and says what it proved; the
@@ -131,10 +131,17 @@ try {
     await lockedWith('Add an indexer first');
   });
 
-  await check('with an indexer passed the step opens: the top Source fails its check, the second plays, and Poke the Beast says played, names it and says one was skipped', async () => {
+  await check('with an indexer passed: "Set up your Biome first", and the server refuses too', async () => {
     const r = await post('/api/indexers/add', { name: 'Release indexer', url: indexer.url, apiKey: 'synthetic-indexer-key' });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     indexer.searches.length = 0; // the add's own test search
+    await lockedWith('Set up your Biome first');
+    assert.equal((await post('/api/setup/try', {})).status, 409);
+    assert.equal((await post('/api/setup/finish', {})).status, 409);
+  });
+
+  await check('with the Biome set up the step opens: the top Source fails its check, the second plays, and Poke the Beast says played, names it and says one was skipped', async () => {
+    await world.setUpBiome(user);
     const readsBefore = news.state.reads.length + news.state.stats.length;
     await page.goto(lanBase + '/setup/try');
     const tryIt = page.getByRole('region', { name: 'Poke the Beast' });
@@ -218,8 +225,8 @@ try {
 
   await check('Poke the Beast asks the backup indexer when the others\' sure Sources are all dead or hidden, as the list does', async () => {
     // The release indexer offers two sure Sources the list keeps neither of: the one Codename: Kaiju remembers dead (the
-    // check before this one) and one in a resolution the viewer hides. The backup indexer offers a live sure Source.
-    const hidden = { title: 'The.Super.Mario.Bros.Movie.2023.720p.BluRay.x264-CKHID', size: 4 * GB };
+    // check before this one) and a cinema recording, which the Biome never plays. The backup indexer offers a live sure Source.
+    const hidden = { title: 'The.Super.Mario.Bros.Movie.2023.1080p.HDCAM.x264-CKHID', size: 4 * GB };
     hidden.link = backend.addMovie('ckhid', hidden.title, Buffer.from('synthetic try-it bytes ckhid'));
     const dead = indexer.offered.find((i) => i.title.endsWith('-CKDEAD'));
     indexer.offer([dead, hidden]);
@@ -228,9 +235,6 @@ try {
     const added = await post('/api/indexers/add', { name: 'Backup indexer', url: backupIndexer.url, apiKey: 'synthetic-backup-key' });
     assert.equal(added.status, 200, JSON.stringify(added.json));
     assert.equal((await post('/api/indexers/Backup%20indexer/backup', { on: true })).status, 200);
-    const filters = (await api('/api/config')).json.filters;
-    const hide720 = { ...filters, enabledPriorities: { ...filters.enabledPriorities, resolution: { ...filters.enabledPriorities?.resolution, '720p': false } } };
-    assert.equal((await api('/api/settings', { method: 'PUT', body: JSON.stringify({ filters: hide720 }) })).status, 200);
     try {
       const asked = backupIndexer.searches.length;
       const r = await post('/api/setup/try', {});
@@ -239,7 +243,6 @@ try {
       assert.equal(r.json.found, 1, 'only the backup\'s Source is kept: ' + JSON.stringify(r.json));
       assert.equal(r.json.played?.title, healthy.title, 'the backup\'s sure Source plays: ' + JSON.stringify(r.json));
     } finally {
-      await api('/api/settings', { method: 'PUT', body: JSON.stringify({ filters }) });
       await post('/api/indexers/Backup%20indexer/remove', {});
       indexer.offer([dead, gone, healthy, second]);
     }

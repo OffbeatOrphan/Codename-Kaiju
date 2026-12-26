@@ -62,7 +62,7 @@ try {
   await check('at an address Codename: Kaiju does not know, the page says how to approve it, light and dark, with no sideways movement', async () => {
     for (const colorScheme of ['light', 'dark']) {
       for (const width of [1440, 390]) {
-        const { ctx, page, answer } = await open(at(CUSTOM) + '/results', { colorScheme, viewport: { width, height: 844 } });
+        const { ctx, page, answer } = await open(at(CUSTOM) + '/biomes', { colorScheme, viewport: { width, height: 844 } });
         assert.equal(answer.status(), 403);
         await page.getByRole('heading', { level: 1, name: "This address isn't approved yet" }).waitFor();
         await page.getByText(`Codename: Kaiju doesn't know ${CUSTOM}:${port}, so its settings stay closed here. Your players keep playing.`).waitFor();

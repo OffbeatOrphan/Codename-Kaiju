@@ -20,6 +20,7 @@
 *      NZBSearchResult matches what Newznab returns in RSS XML
 */
 
+import type { BiomePicks } from './biome/picks.js';
 import type { EntryStyle } from './config/entryStyle.js';
 
 // Stremio Stream - what we return to Stremio
@@ -99,6 +100,7 @@ export interface FilterConfig {
     resolution?: Record<string, boolean>;    // A resolution set to false is hidden
   };
   maxStreamsPerResolution?: number;          // Entries per resolution (undefined = no limit)
+  picks?: BiomePicks;                        // The Biome's answers, beside the three; absent: not set up
 }
 
 // Usenet provider for health checking
@@ -186,6 +188,10 @@ export interface NZBSearchResult {
   category: string;     // Movie/TV category
   isSeasonPack?: boolean;           // True if this is a full-season download
   estimatedEpisodeSize?: number;    // Estimated per-episode size (size / episodes of the pack, or of a file of several)
+  /** Audio languages reported by the indexer (`<newznab:attr name="language">`), merged across sources. */
+  indexerLanguages?: string[];
+  /** Subtitle languages reported by the indexer (`<newznab:attr name="subs">`), merged across sources. */
+  indexerSubtitles?: string[];
   attributes: {         // Extra metadata
     size?: string;
     grabs?: string;     // How many times downloaded

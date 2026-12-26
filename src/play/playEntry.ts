@@ -29,6 +29,7 @@ import { formatBytes } from '../parsers/metadataParsers.js';
 import { preparedAgain } from './playingFile.js';
 import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, type WalkDecision, type WalkEvent } from './walk.js';
 import { isGemini } from './gemini.js';
+import { biomeOf, inHuntOrder } from './biomeHunt.js';
 import { episodeOf, manifestKeyOf, sessionOfProfile, type PlayContext } from './playContext.js';
 import { linkEnded } from '../auth/endedLinks.js';
 import { sureFirst, videoProof } from '../parsers/searchFlow.js';
@@ -450,8 +451,10 @@ export async function playEntryFromCandidates(
   const checks = new AbortController();
 
   try {
+    // The Biome's answers as they are now (a list made before they changed is hunted by them too).
+    const biome = biomeOf(play);
     // Search Flow: the sure Sources are tried first, then the maybe ones.
-    const list = sureFirst(candidates);
+    const list = sureFirst(inHuntOrder(play, candidates));
     // The backups the list's search did not need: asked once no sure Source is left, by whichever hunt of the
     // showing gets there first.
     const backups = backupsOf(sessionKey);
@@ -483,7 +486,7 @@ export async function playEntryFromCandidates(
       hits: new Map([...hits].map(([index, data]) => [index, data.videoPath])),
       open: more !== undefined,
       isMaybe: index => list[index].flow === 'maybe',
-      isGemini: (ready, above) => isGemini(list[ready], list[above]),
+      isGemini: (ready, above) => isGemini(list[ready], list[above], biome),
       isListedLast: index => list[index].listedLast === true,
       backups: backups !== undefined,
       ...(play.length ? { length: play.length } : {}),
@@ -737,7 +740,7 @@ export async function playEntryFromCandidates(
     };
     const takeLate = (whole: RegenerationCandidate[], from = 'a slower indexer') => {
       if (walk.done) return;
-      const ordered = sureFirst(whole);
+      const ordered = sureFirst(inHuntOrder(play, whole));
       const place = placesOf(ordered);
       const fresh = mergeLate(list, ordered);
       for (const c of fresh) lookUpIn(c); // their odd names' lookups start as they join

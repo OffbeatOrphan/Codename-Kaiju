@@ -33,7 +33,7 @@ const check = async (id, fn) => {
   }
 };
 
-const EVERY = ['/status', '/indexers', '/usenet', '/results', '/playback', '/install', '/account', '/setup/login', '/setup/connect', '/setup/try'];
+const EVERY = ['/status', '/indexers', '/usenet', '/biomes', '/playback', '/install', '/account', '/setup/login', '/setup/connect', '/setup/biome', '/setup/try'];
 const file = root + '/config/newest-version.json';
 /** Written whole or not at all, as the helper writes it. */
 const put = (text) => { fs.rmSync(file, { recursive: true, force: true }); fs.writeFileSync(file, text); };

@@ -57,9 +57,11 @@ const WARNING = "This computer's address changed";
 let world, browser;
 try {
   fs.rmSync(helperFile, { force: true });
-  // Set up already: the provider and indexer of the world's config, and a TMDB key, so the Install page is open.
+  // Set up already: the provider and indexer of the world's config, a TMDB key and the Biome, so the Install page is open.
   world = await createUiWorld({ root, config: { searchConfig: { tmdbApiKey: TMDB_KEY } }, selfAliases: ['http://192.168.1.21:1338'] });
-  const { manifestKey, token } = await world.setupUser();
+  const user = await world.setupUser();
+  const { manifestKey, token } = user;
+  await world.setUpBiome(user);
   const port = () => new URL(world.base).port;
   browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });

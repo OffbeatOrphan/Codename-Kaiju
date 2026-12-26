@@ -1,24 +1,23 @@
 /**
  * Gemini: a ready Source no worse than one above it in the list, which the Hunt plays without
- * waiting for the one above. The six things it goes by are all here, and may change with
- * the sort, read with the sort's parsers and its HDR and audio order. What a name does not say is never
+ * waiting for the one above. The six things it goes by are all here, read with the sort's parsers and its HDR and audio
+ * order; in a Biome whose questions are answered, its order says which copy is no worse, and the size, the cut and the
+ * dub are still judged here. What a name does not say is never
  * "the same": a wrong no costs a wait, a wrong yes plays a worse Source. A maybe is never a sure Source's Gemini, nor a
  * pack listed last (`listedLast`) one's that is not: the Walk sees to both (walk.ts, goesBefore).
  */
 
-import { parseMetadata, parseSeasonPack, visualTagFilterKey, type ParsedMetadata } from '../parsers/metadataParsers.js';
+import { parseMetadata, visualTagFilterKey, type ParsedMetadata } from '../parsers/metadataParsers.js';
 import { visualRank, audioRank } from '../addon/sort.js';
+import { noWorse } from '../biome/order.js';
+import { listedRelease, sizeOf, type HuntedBiome } from './biomeHunt.js';
 import type { RegenerationCandidate } from './types.js';
 
 /** At least this part of the size of the one above. */
 const GEMINI_SIZE = 0.75;
 
-/** A season pack by its size per episode; a pack nobody worked that out for (an ID search's find) has no size here. A
- *  file of several episodes by its size per episode too, when that is known. */
-const sizeOf = (c: RegenerationCandidate): number | undefined =>
-  (c.isSeasonPack || parseSeasonPack(c.title) ? c.episodeSize : c.episodeSize ?? c.size) || undefined;
-
-const sameKnown = (ready: string, above: string): boolean => ready === above && ready !== 'Unknown';
+const known = (word: string): boolean => word !== 'Unknown';
+const sameKnown = (ready: string, above: string): boolean => ready === above && known(ready);
 
 function hdrAsGood(ready: string, above: string): boolean {
   if (ready === above) return true;
@@ -40,13 +39,20 @@ function languagesOf(title: string, m: ParsedMetadata): string | undefined {
   return [...m.languages, ...(/(?<!WEB[ ._-]?)\bDL\b/i.test(title) ? ['original'] : [])].sort().join();
 }
 
-export function isGemini(ready: RegenerationCandidate, above: RegenerationCandidate): boolean {
+/** The picture and the sound as good by the Results settings' sort: a Biome without answers. */
+const asGoodAs = (r: ParsedMetadata, a: ParsedMetadata): boolean =>
+  sameKnown(r.resolution, a.resolution) && sameKnown(r.source, a.source)
+  && hdrAsGood(visualTagFilterKey(r.visualTag), visualTagFilterKey(a.visualTag)) && audioRank(r.audioTag) <= audioRank(a.audioTag);
+
+/** `biome`: the answers the Hunt's list follows. They say what is no worse then, in place of the sort: never a copy on a
+ *  lower level, nor one that never plays. */
+export function isGemini(ready: RegenerationCandidate, above: RegenerationCandidate, biome?: HuntedBiome): boolean {
   const r = parseMetadata(ready.title), a = parseMetadata(above.title);
   const size = sizeOf(ready), sizeAbove = sizeOf(above);
   const languages = languagesOf(ready.title, r);
-  return sameKnown(r.resolution, a.resolution)
-    && sameKnown(r.source, a.source)
-    && hdrAsGood(visualTagFilterKey(r.visualTag), visualTagFilterKey(a.visualTag)) && audioRank(r.audioTag) <= audioRank(a.audioTag)
+  return (biome
+    ? [r.resolution, a.resolution, r.source, a.source].every(known) && noWorse(listedRelease(ready), listedRelease(above), biome.picks, biome.title)
+    : asGoodAs(r, a))
     && r.edition === a.edition && cutsOf(ready.title) === cutsOf(above.title)
     // No foreign dub: no other language named (read as English), or the same ones as the one above. A `GERMAN.DL` or
     // `MULTi` name holds the original too, but often plays the dub first.

@@ -3,7 +3,8 @@
 // and a fake Cinemeta naming it. A Player is a plain HTTP client asking the stream list through a profile's link and
 // pressing its entries, as Stremio does:
 //  - the default profile ("King of the Kaiju") keeps today's settings, 4K first; a profile made through the settings API starts
-//    from Codename: Kaiju's defaults with its own link, and one with 4K hidden gets no 4K, from the same search;
+//    from Codename: Kaiju's defaults with its own link, and one of before Version 0.9.2 with 4K hidden gets no 4K, from the
+//    same search; no call changes those three old settings;
 //  - Pulse Hunt through that profile's link plays a 1080p Source; a clicked entry that fails hunts on down that
 //    profile's list only;
 //  - a profile added with no name gets a kaiju name from the list that no other profile has, the page can ask for one
@@ -19,7 +20,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
-import { createUiWorld, UI_WORLD_BOUNDARIES } from './ui-world/world.mjs';
+import { ANY_PICKS, createUiWorld, UI_WORLD_BOUNDARIES } from './ui-world/world.mjs';
 import { createFakeCinemeta } from './parity/fake-cinemeta.mjs';
 import { createReleaseIndexer } from './ui-world/release-indexer.mjs';
 import { assertBytes } from './parity/bytes.mjs';
@@ -77,10 +78,12 @@ const SOURCES = [
   { tag: 'dpfhdtwo', title: `${NAME}.1080p.WEB-DL.x264-DPFHDTWO`, size: 6 * GB },
   { tag: 'dphd', title: `${NAME}.720p.WEB-DL.x264-DPHD`, size: 2 * GB },
 ];
-/** Codename: Kaiju's own defaults for the three Results settings: every resolution shown, resolution first, no limit. */
+/** Codename: Kaiju's own defaults for the three old settings: every resolution shown, resolution first, no limit. */
 const DEFAULTS = { sortOrder: ['quality', 'videoTag', 'size', 'visualTag', 'audioTag'], enabledPriorities: { resolution: {} } };
 /** Mom's TV: 4K and 1440p left out, so 1080p is on top. */
 const TV = { sortOrder: DEFAULTS.sortOrder, enabledPriorities: { resolution: { '4k': false, '1440p': false } } };
+/** A Biome's answers with 1080p wanted and nothing else asked: its list has 1080p on top, then the rest. */
+const FHD_FIRST = { ...ANY_PICKS, sharpness: [['1080p']], holdOn: 'sharpness' };
 
 /** The 25 kaiju names a profile added with no name is given, in the owner's order. */
 const KAIJU_NAMES = ['Shimagon', 'Funagon', 'Kirigon', 'Buchira', 'Hoshira', 'Inkora', 'Kemora', 'Yamirax', 'Kurerax',
@@ -126,6 +129,7 @@ try {
     assert.equal(r.status, 200, `the list through ${prefix}/${key}`);
     return (await r.json()).streams;
   };
+  const answers = async (key, picks) => assert.equal((await api(`/api/profiles/${key}/picks`, { method: 'PUT', body: JSON.stringify({ picks }) })).status, 200);
   /** The list's entries, by Source tag, top first (the Play entry left out). */
   const tagsOf = (streams) => streams.slice(1).map((s) => tagOf(sourceOf(s)));
 
@@ -138,15 +142,7 @@ try {
     assert.equal(tv.default, false);
     assert.deepEqual(tv.filters, DEFAULTS, 'a new profile starts from the defaults');
     assert.notEqual(tv.key, user.manifestKey, 'its own link');
-    const saved = await api(`/api/profiles/${tv.key}`, { method: 'PUT', body: JSON.stringify({ filters: TV }) });
-    assert.equal(saved.status, 200, JSON.stringify(saved.json));
-    assert.deepEqual(saved.json.filters, TV);
-    // A save with no settings is refused in words, the default's as any other's, and changes nothing.
-    for (const key of [user.manifestKey, tv.key]) {
-      const none = await api(`/api/profiles/${key}`, { method: 'PUT', body: JSON.stringify({}) });
-      assert.equal(none.status, 400, `${key === tv.key ? 'the TV' : 'the default'}: ${JSON.stringify(none.json)}`);
-      assert.equal(none.json.error, 'The Results settings are missing.');
-    }
+    await world.giveOldSettings(tv.key, TV);
 
     // Each list's Ambush prepares its top Source; the prepares are held, so both are still under way below.
     backend.slowPrepares('dpfhdone', 60_000);
@@ -245,7 +241,7 @@ try {
     assert.equal(profiles.filter((p) => p.default).length, 1);
     assert.equal(tagsOf(await list(user.manifestKey))[0], 'dpuhd', 'its link and settings as they were: 4K first');
 
-    for (const [name, error] of [['LAPTOP', /already a profile named "LAPTOP"/], ['otomos', /already a profile named/], ['x'.repeat(41), /at most 40 characters/], ['   ', /Give the profile a name/]]) {
+    for (const [name, error] of [['LAPTOP', /already a Biome named "LAPTOP"/], ['otomos', /already a Biome named/], ['x'.repeat(41), /at most 40 characters/], ['   ', /Give the Biome a name/]]) {
       const r = await patch(tv.key, { name });
       assert.equal(r.status, 400, `${name}: ${JSON.stringify(r.json)}`);
       assert.match(r.json.error, error);
@@ -274,9 +270,9 @@ try {
     assert.ok(!tvList.includes('dpuhd'), 'and no 4K');
   });
 
-  await step('a new link for a profile: the old link answers nothing at once, the new one lists with the same settings, name and place', async () => {
+  await step('a new link for a profile: the old link answers nothing at once, the new one lists by the same answers, with its name and place', async () => {
     const made = (await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'Bedroom' }) })).json;
-    await api(`/api/profiles/${made.key}`, { method: 'PUT', body: JSON.stringify({ filters: TV }) });
+    await answers(made.key, FHD_FIRST);
     await api(`/api/profiles/${made.key}`, { method: 'PATCH', body: JSON.stringify({ note: 'Over the bed' }) });
     const before = (await api('/api/profiles')).json;
     assertBytes(await press((await list(made.key))[0]), media('dpfhdone'), 'the old link lists and plays');
@@ -286,8 +282,8 @@ try {
     const renewed = await api(`/api/profiles/${made.key}/new-link`, { method: 'POST' });
     assert.equal(renewed.status, 200, JSON.stringify(renewed.json));
     assert.notEqual(renewed.json.key, made.key, 'a new key');
-    assert.deepEqual([renewed.json.name, renewed.json.note, renewed.json.filters, renewed.json.default],
-      ['Bedroom', 'Over the bed', TV, false], 'its name, note and settings stay');
+    assert.deepEqual([renewed.json.name, renewed.json.note, renewed.json.picks, renewed.json.default],
+      ['Bedroom', 'Over the bed', FHD_FIRST, false], 'its name, note and answers stay');
     const after = (await api('/api/profiles')).json;
     assert.deepEqual(after.map((p) => p.name), before.map((p) => p.name), 'its place in the list stays');
     assert.equal(after.length, before.length);
@@ -296,8 +292,7 @@ try {
         assert.equal((await fetch(`${base}${prefix}/${made.key}/${path}`)).status, 404, `the old link's ${prefix}/${path}`);
       }
     }
-    const tvAgain = tagsOf(await list(renewed.json.key));
-    assert.ok(!tvAgain.includes('dpuhd') && tvAgain[0] === 'dpfhdone', 'the new link lists by the same settings: no 4K, 1080p on top');
+    assert.equal(tagsOf(await list(renewed.json.key))[0], 'dpfhdone', 'the new link lists by the same answers: 1080p on top');
     assert.equal((await fetch(`${base}/stremio/${renewed.json.key}/manifest.json`)).status, 200);
     assert.equal((await api(`/api/profiles/${made.key}/new-link`, { method: 'POST' })).status, 404, 'the old key is no profile\'s now');
     assert.equal((await api(`/api/profiles/${made.key}`, { method: 'PATCH', body: JSON.stringify({ name: 'x' }) })).status, 404);
@@ -449,7 +444,7 @@ try {
 
   await step('a new link stops a video the old link is sending; the same video on another profile goes on to its end', async () => {
     const { key } = (await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'Study' }) })).json;
-    await api(`/api/profiles/${key}`, { method: 'PUT', body: JSON.stringify({ filters: TV }) });
+    await answers(key, FHD_FIRST);
     const release = backend.holdStreams('endfhd');
     let old, other;
     try {
@@ -466,7 +461,7 @@ try {
 
   await step('deleting a profile stops a video it is sending and forgets its prepared sessions; another profile\'s goes on', async () => {
     const { key } = (await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'Guest' }) })).json;
-    await api(`/api/profiles/${key}`, { method: 'PUT', body: JSON.stringify({ filters: TV }) });
+    await answers(key, FHD_FIRST);
     const guestList = await list(key);
     await until(() => sessionsOnDisk().includes(key), 'its top Source is ready');
     assert.equal(sessionsOnDisk().includes(tv.key), true, 'the TV\'s session is ready');
@@ -488,7 +483,7 @@ try {
   await step('Delete makes a profile\'s link stop working, on the old routes too, and frees its name; the default is never deleted', async () => {
     const gone = await api(`/api/profiles/${user.manifestKey}`, { method: 'DELETE' });
     assert.equal(gone.status, 400, JSON.stringify(gone.json));
-    assert.match(gone.json.error, /default profile can't be deleted/);
+    assert.match(gone.json.error, /default Biome can't be deleted/);
     assert.equal((await api('/api/profiles')).json[0].key, user.manifestKey);
     const before = (await api('/api/profiles')).json.length;
     const deleted = await api(`/api/profiles/${tv.key}`, { method: 'DELETE' });
@@ -500,13 +495,38 @@ try {
       assert.equal((await fetch(`${base}${prefix}/${tv.key}/stream/movie/${FILM}.json`)).status, 404, `no list through ${prefix}/<deleted key>`);
     }
     assert.equal((await api(`/api/profiles/${tv.key}`, { method: 'DELETE' })).status, 404, 'deleted already');
-    assert.equal((await api(`/api/profiles/${tv.key}`, { method: 'PUT', body: JSON.stringify({ filters: TV }) })).status, 404);
+    assert.equal((await api(`/api/profiles/${tv.key}/picks`, { method: 'PUT', body: JSON.stringify({ picks: FHD_FIRST }) })).status, 404);
     assert.equal((await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'mom\'s tv' }) })).status, 200, 'its name is free again');
     assert.equal((await list(user.manifestKey)).length > 1, true, 'the default\'s link still lists');
   });
 
+  await step('a new Biome is not set up; the default\'s answers and an added one\'s are saved, leave the three old settings alone and are there after a restart; a wrong one is refused in words, and no call changes the three', async () => {
+    const added = (await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'Attic' }) })).json;
+    assert.deepEqual([added.setUp, 'picks' in added], [false, false]);
+    await world.giveOldSettings(added.key, TV);
+    const both = async () => (await api('/api/profiles')).json.filter((p) => [user.manifestKey, added.key].includes(p.key));
+    const before = await both();
+    const PICKS = { languages: [['en'], ['nl']], foreign: 'original', dubs: false, sharpness: [['4k', '1080p']], source: [['remux'], ['web']], service: [['nf']], color: [],
+      extras: [['atmos']], maxGbPerHour: 20, lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false }, holdOn: 'source' };
+    const wanted = [PICKS, { ...PICKS, sharpness: [['1080p']], maxGbPerHour: null }];
+    const save = (key, picks) => api(`/api/profiles/${key}/picks`, { method: 'PUT', body: JSON.stringify({ picks }) });
+    for (const [i, { key }] of before.entries()) {
+      const wrong = await save(key, { ...PICKS, languages: [] });
+      assert.deepEqual([wrong.status, wrong.json], [400, { error: 'Language: pick at least one.' }]);
+      const saved = await save(key, wanted[i]);
+      assert.equal(saved.status, 200, JSON.stringify(saved.json));
+    }
+    // What the old Results page sent, one left open over the update: the default's three are not saved, another's address is gone.
+    assert.equal((await api('/api/settings', { method: 'PUT', body: JSON.stringify({ filters: TV }) })).status, 200);
+    assert.equal((await api(`/api/profiles/${added.key}`, { method: 'PUT', body: JSON.stringify({ filters: DEFAULTS }) })).status, 404);
+    const kept = before.map((p, i) => [p.key, p.filters, true, wanted[i]]);
+    assert.deepEqual((await both()).map((p) => [p.key, p.filters, p.setUp, p.picks]), kept);
+    await world.restart();
+    assert.deepEqual((await both()).map((p) => [p.key, p.filters, p.setUp, p.picks]), kept, 'after a restart');
+  });
+
   // The upgrade: a Codename: Kaiju of before Device profiles, its one install link already installed, with its own
-  // Results settings (720p hidden, one entry per resolution) and no sign-in. Started again over its config folder.
+  // three old settings (720p hidden, one entry per resolution) and no sign-in. Started again over its config folder.
   await world.stop();
   failed = false;
   const OLD_KEY = 'synthetic-installed-link-key';

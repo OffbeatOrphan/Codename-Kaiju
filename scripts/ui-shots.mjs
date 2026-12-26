@@ -18,8 +18,9 @@ const REPO = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const outAt = args.indexOf('--out');
 const out = path.resolve(outAt >= 0 ? args.splice(outAt, 2)[1] : path.join(REPO, 'ui/.shots'));
-// Create login first: it shows its form only on a fresh install, before any page below signs in.
-const PATHS = args.length ? args : ['/setup/login', '/status', '/indexers', '/usenet', '/results', '/playback', '/install', '/setup/connect', '/setup/try', '/account'];
+// Create login first: it shows its form only on a fresh install, before any page below signs in. The Biome's questions
+// before Install, which sets the Biome up.
+const PATHS = args.length ? args : ['/setup/login', '/status', '/indexers', '/usenet', '/biomes', '/playback', '/setup/connect', '/setup/biome', '/install', '/setup/try', '/account'];
 const CASES = [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark'], [1280, 'light'], [1920, 'dark']];
 
 for (const need of ['dist/server.js', 'ui/dist/index.html']) {
@@ -54,17 +55,21 @@ try {
   // Account's password form is for a signed-in viewer; /account is shot last, after Create login.
   // The Usenet page shows the saved provider to a signed-in viewer.
   // Install shows its link (or asks for this machine's address, as at 127.0.0.1 here) once setup's parts passed: the
-  // world has the provider and an indexer, so the fake TMDB key is saved first.
+  // world has the provider and an indexer, so the fake TMDB key is saved and the Biome set up first.
   const withTmdb = async (page) => {
     await signIn(page);
     await call('/api/lookups/tmdb', { key: 'synthetic-tmdb-key' }); // the world's fake TMDB key (ui/world.mjs TMDB_KEY)
   };
-  const before = { '/setup/connect': signIn, '/results': signIn, '/account': signIn, '/usenet': signIn, '/setup/try': signIn, '/install': withTmdb, '/indexers': signIn, '/playback': signIn };
+  const withBiome = async (page) => {
+    await withTmdb(page);
+    await world.setUpBiome(login);
+  };
+  const before = { '/setup/connect': signIn, '/biomes': signIn, '/account': signIn, '/usenet': signIn, '/setup/biome': signIn, '/setup/try': signIn, '/install': withBiome, '/indexers': signIn, '/playback': signIn };
   // A page's extra states, each shot after the page itself as `<page>-<state>-<theme>-<width>`.
   // Indexers: a second indexer that refuses its key (the world's key-checking indexer), added once.
   let refusing = false;
-  // Results: the Device profiles its `profiles` state adds, once.
-  let profilesAdded = false;
+  // Biomes: the ones its `added` state adds, once.
+  let biomesAdded = false;
   // A newer Version is out: the Kaiju Version Helper's file, there only while the page loads, so no other shot has it.
   const newVersion = async (page) => {
     const file = path.join(root, 'config/newest-version.json');
@@ -170,6 +175,17 @@ try {
         // Drawn off before the shot: its state gone and its transitions (the track's colour, the thumb) finished.
         await page.waitForFunction((el) => el.getAttribute('aria-checked') === 'false' && !el.hasAttribute('data-checked')
           && el.getAnimations({ subtree: true }).every((a) => a.playState === 'finished'), await sw.elementHandle());
+      },
+      // The entry style's other two previews, picked as a draft.
+      compact: async (page) => {
+        await page.getByRole('radio', { name: /^Compact/ }).check();
+        await page.getByText('Unsaved changes').waitFor();
+        await page.evaluate(() => window.scrollTo(0, 0)); // the click scrolled; a full-page shot draws sticky parts where they are
+      },
+      'release-name': async (page) => {
+        await page.getByRole('radio', { name: /^Release name/ }).check();
+        await page.getByText('Unsaved changes').waitFor();
+        await page.evaluate(() => window.scrollTo(0, 0)); // the click scrolled; a full-page shot draws sticky parts where they are
       },
     },
     '/status': { 'new-version': async (page) => { await signIn(page); await newVersion(page); }, // signed out, there is no line
@@ -384,50 +400,27 @@ try {
         await page.getByRole('dialog').waitFor();
       },
     },
-    '/results': { draft: async (page) => {
-      await page.getByRole('checkbox', { name: '720p' }).uncheck();
-      await page.getByText('Unsaved changes').waitFor();
-    },
-    // The entry style's other two previews, picked as a draft.
-    compact: async (page) => {
-      await page.getByRole('radio', { name: /^Compact/ }).check();
-      await page.getByText('Unsaved changes').waitFor();
-      await page.evaluate(() => window.scrollTo(0, 0)); // the click scrolled; a full-page shot draws sticky parts where they are
-    },
-    'release-name': async (page) => {
-      await page.getByRole('radio', { name: /^Release name/ }).check();
-      await page.getByText('Unsaved changes').waitFor();
-      await page.evaluate(() => window.scrollTo(0, 0)); // the click scrolled; a full-page shot draws sticky parts where they are
-    },
-    // Device profiles: two added (once), one with a long name and a note, the TV picked with a change not saved.
-    profiles: async (page) => {
-      if (!profilesAdded) {
-        profilesAdded = true;
+    // Biomes: two added (once), one with a long name and a note.
+    '/biomes': { added: async (page) => {
+      if (!biomesAdded) {
+        biomesAdded = true;
         await call('/api/profiles', { name: "Mom's TV" });
         const long = await call('/api/profiles', { name: 'The bedroom projector by the window' });
         await fetch(world.base + '/api/profiles/' + long.key, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${login.token}` }, body: JSON.stringify({ note: 'Only 720p plays smoothly on it.' }) });
       }
       await page.reload();
-      await page.getByRole('button', { name: "Mom's TV", exact: true }).click();
-      await page.getByRole('checkbox', { name: '4K' }).uncheck();
-      await page.getByRole('button', { name: 'King of the Kaiju', exact: true }).click();
-      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.getByRole('link', { name: "Mom's TV", exact: true }).waitFor();
     },
-    // An added profile picked: only the ring says which one, beside the default's own colour.
-    'profile-picked': async (page) => {
-      await page.getByRole('button', { name: "Mom's TV", exact: true }).click();
-      await page.evaluate(() => window.scrollTo(0, 0));
-    },
-    'profile-add': async (page) => {
-      await page.getByRole('button', { name: 'Add a profile' }).click();
+    add: async (page) => {
+      await page.getByRole('button', { name: 'Add a Biome' }).click();
       await page.waitForFunction(() => document.querySelector('[role=dialog] input')?.value);
     },
-    'profile-details': async (page) => {
+    details: async (page) => {
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'Details of The bedroom projector by the window' }).click();
       await page.getByRole('dialog').getByText('Created').waitFor();
     },
-    'profile-delete': async (page) => {
+    delete: async (page) => {
       await page.keyboard.press('Escape');
       await page.getByRole('dialog').waitFor({ state: 'detached' });
       await page.getByRole('button', { name: "Delete Mom's TV" }).click();

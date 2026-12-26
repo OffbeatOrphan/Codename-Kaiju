@@ -1,5 +1,5 @@
-// Setup step 3, Poke the Beast and install: locked with its reason in words until the provider, the TMDB key and an
-// indexer have passed. Once open, Poke the Beast plays a well-known title as a showing with no Player: Codename: Kaiju searches
+// Setup step 4, Poke the Beast and install: locked with its reason in words until the provider, the TMDB key and an
+// indexer have passed and the Biome is set up. Once open, Poke the Beast plays a well-known title as a showing with no Player: Codename: Kaiju searches
 // it, hunts down its list as Pulse Hunt does and waits for the video, then says what it proved. Past the Slow showing's
 // 60 s the server says it is still waiting and the page asks again for the end. Finish setup ends on the Install page.
 // On an installed computer whose desktop sleeps by itself when plugged in (the install found it), its Install
@@ -14,7 +14,7 @@ import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { SetupRail } from './SetupRail';
 import { useSetupState } from './useSetupState';
-import { lockReason } from './lock';
+import { lockOf, type Lock } from './lock';
 
 interface TryResult {
   title: string;
@@ -41,16 +41,16 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The step while it is locked: the reason, and the way back to Connect. */
-export function Locked({ reason, children, to = '/setup/connect', toLabel = 'Go to Connect' }: { reason: string; children?: ReactNode; to?: string; toLabel?: string }) {
+/** The step while it is locked: the reason, and the way to the step that is missing. */
+export function Locked({ lock, children }: { lock: Lock; children?: ReactNode }) {
   const navigate = useNavigate();
   return (
-    <Block title="Locked" note={to === '/setup/connect' ? 'Needs Connect' : 'Needs a login'}>
+    <Block title="Locked" note={lock.note}>
       <div className="flex flex-col gap-3 px-4 py-3">
-        <p className="m-0 font-semibold">{reason}</p>
+        <p className="m-0 font-semibold">{lock.reason}</p>
         {children}
-        <Button kind="primary" className="self-start" onClick={() => navigate(to)}>
-          {toLabel}
+        <Button kind="primary" className="self-start" onClick={() => navigate(lock.to)}>
+          {lock.toLabel}
         </Button>
       </div>
     </Block>
@@ -131,10 +131,10 @@ export function TryItStep() {
   };
 
   if (status === 'setup_required') return <Navigate to="/setup/login" replace />;
-  const reason = state && lockReason(state);
+  const lock = state && lockOf(state);
   return (
     <div className="flex flex-col gap-6">
-      <PageHead title="Poke the Beast and install" sub="Setup, step 3 of 3. See Codename: Kaiju find and check a release, then add it to your player." />
+      <PageHead title="Poke the Beast and install" sub="Setup, step 4 of 4. See Codename: Kaiju find and check a release, then add it to your player." />
       <MainAndRail
         main={
           status === 'login_required' ? (
@@ -146,11 +146,11 @@ export function TryItStep() {
             <StateLine tone="danger">Codename: Kaiju didn't answer. Check it is running, then reload this page.</StateLine>
           ) : error ? (
             <StateLine tone="danger">{error}</StateLine>
-          ) : !state ? null : reason ? (
-            <Locked reason={reason}>
+          ) : !state ? null : lock ? (
+            <Locked lock={lock}>
               <p className="m-0 text-text-muted">
-                Poke the Beast and install opens when the Usenet provider, the TMDB key and an indexer have passed their tests, so
-                what you install can play.
+                Poke the Beast and install opens when the Usenet provider, the TMDB key and an indexer have passed their tests and
+                your Biome is set up, so what you install can play, the way you like it.
               </p>
             </Locked>
           ) : (
@@ -178,7 +178,7 @@ export function TryItStep() {
             </>
           )
         }
-        rail={<SetupRail current={3} state={state} />}
+        rail={<SetupRail current={4} state={state} />}
       />
     </div>
   );

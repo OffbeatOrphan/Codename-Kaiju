@@ -77,9 +77,9 @@ try {
     await results(page).waitFor();
     const shown = await groups(page);
     assert.deepEqual(shown.map(([g]) => g), ['Pages', 'Actions'], 'an empty box lists the pages and the actions');
-    assert.deepEqual(shown[0][1].slice(0, 7), ['Status', 'Indexers', 'Usenet', 'Results', 'Playback', 'Install', 'Account']);
-    // Every action, not only those that fit beside the ten pages ("Check connections again" too).
-    assert.deepEqual([...shown[1][1]].sort(), ['Add indexer', 'Check connections again', 'Clear cache', 'Clear history']);
+    assert.deepEqual(shown[0][1].slice(0, 7), ['Status', 'Indexers', 'Usenet', 'Biomes', 'Playback', 'Install', 'Account']);
+    // Every action, not only those that fit beside the eleven pages ("Check connections again" too).
+    assert.deepEqual([...shown[1][1]].sort(), ['Add a Biome', 'Add indexer', 'Check connections again', 'Clear cache', 'Clear history']);
     await results(page).getByRole('option', { name: /Usenet/ }).click();
     await heading(page).filter({ hasText: 'Usenet' }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/usenet');
@@ -91,7 +91,7 @@ try {
     const { ctx, page } = await open();
     await page.goto(base + '/status');
     await heading(page).waitFor();
-    for (const [typed, label, path, title] of [['results', 'Results', '/results', 'Results'], ['playb', 'Playback', '/playback', 'Playback'],
+    for (const [typed, label, path, title] of [['biomes', 'Biomes', '/biomes', 'Biomes'], ['playb', 'Playback', '/playback', 'Playback'],
       ['account', 'Account', '/account', 'Account'], ['create login', 'Setup: Create login', '/setup/login', 'Create login']]) {
       await page.keyboard.press('/');
       await page.keyboard.type(typed);

@@ -1,20 +1,20 @@
-// The bar a draft page saves from (Results is a draft with an "Unsaved changes" bar). It sticks to
-// the bottom of the window while the page has changes, says so in words, and holds the page's one primary button.
+// The bar a draft is saved from ("How the list looks" on the Playback page), under what it saves. It says in words that
+// there are changes, and holds the button that saves them.
 // Its words sit in a live region that is always there, so "Unsaved changes", "Saving…", "Saved" and a refused save
-// are each heard when they appear. Closed (no changes, or "Saved"), it is a plain line in the page: nothing sticky is
-// left over the rows under it.
+// are each heard when they appear. Closed (no changes, or "Saved"), it is a plain line in the page.
 import { CircleAlert, CircleCheck, CircleX, LoaderCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export type DraftState = { phase: 'clean' } | { phase: 'dirty' } | { phase: 'saving' } | { phase: 'saved' } | { phase: 'failed'; error: string };
 
-export function UnsavedBar({ state, onSave, onDiscard }: { state: DraftState; onSave: () => void; onDiscard: () => void }) {
+export function UnsavedBar({ state, onSave, onDiscard, className }: { state: DraftState; onSave: () => void; onDiscard: () => void; className?: string }) {
   const open = state.phase === 'dirty' || state.phase === 'saving' || state.phase === 'failed';
   return (
     <div
       className={cn(
         'flex flex-wrap items-center gap-x-4 gap-y-2',
-        open ? 'sticky bottom-4 z-10 min-h-14 rounded-md border border-border-strong bg-raised px-4 py-2.5 shadow-pop' : 'min-h-6',
+        open ? 'min-h-14 rounded-md border border-border-strong bg-raised px-4 py-2.5 shadow-pop' : state.phase === 'saved' ? 'min-h-6' : '',
+        className,
       )}
     >
       <div role="status" className="min-w-0 flex-1 font-medium">

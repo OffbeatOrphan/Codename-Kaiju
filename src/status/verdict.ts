@@ -19,7 +19,7 @@ const count = (n: number) => NUMBER[n] ?? String(n);
 export function verdictOf(c: Connections): Verdict {
   const notSetUp = c.provider.tone === 'off' && c.indexers.tone === 'off';
   if (notSetUp) {
-    return { level: 'warn', text: 'Codename: Kaiju is not set up yet.', reason: 'Three short steps: create a login, connect, then install.', action: { label: 'Finish setup', to: '/setup/connect' } };
+    return { level: 'warn', text: 'Codename: Kaiju is not set up yet.', reason: 'Four short steps: create a login, connect, set up your Biome, then install.', action: { label: 'Finish setup', to: '/setup/connect' } };
   }
   const engine = c.altmount.label ?? 'Yamata Reactor';
   if (c.altmount.tone === 'danger' || c.altmount.tone === 'off') {

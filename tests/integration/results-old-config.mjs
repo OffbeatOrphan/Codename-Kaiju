@@ -1,11 +1,10 @@
-// The Results settings with an old config. An old config holds movie and TV overrides,
+// The three old settings with an old config. An old config holds movie and TV overrides,
 // regex and SEL rules and every other filter setting beside its main three (which resolutions to show, what to prefer
 // in order, entries per resolution), and the old remake and multi-episode switches:
 //  - the stream list it gets through the addon follows the main three only (Codename: Kaiju in a child process per config,
 //    parity/search-child.mjs, against a fake indexer and fake TVDB on loopback);
 //  - through the real server over HTTP (ui-world/world.mjs), it loads with the main three kept and the rest gone from
-//    /api/config and from disk, an old page's save carrying all of them keeps the three and loses the rest, a save
-//    the page could not have sent is refused in words with nothing changed, and the rules routes are gone.
+//    /api/config and from disk, an old page's save of the three changes none of them, and the rules routes are gone.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -132,27 +131,16 @@ try {
       assert.match(world.log(), /Results settings: kept the resolutions, the prefer order and the entries per resolution/);
     });
 
-    await step('an old page\'s save carrying every deleted setting keeps the three and loses the rest', async () => {
+    await step('an old page\'s save of the three, carrying every deleted setting too, changes none of them', async () => {
       const sent = { ...OLD_FILTERS, sortOrder: ['quality', 'regexScore', 'audioTag', 'size', 'videoTag', 'visualTag'], maxStreamsPerResolution: 5 };
       const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ filters: sent, movieFilters: OLD.movieFilters, tvFilters: OLD.tvFilters }) });
       assert.equal(r.status, 200, JSON.stringify(r.json));
-      const want = { sortOrder: ['quality', 'audioTag', 'size', 'videoTag', 'visualTag'], enabledPriorities: { resolution: { '720p': false } }, maxStreamsPerResolution: 5 };
-      assert.deepEqual(r.json.filters, want);
+      assert.deepEqual(r.json.filters, MAIN);
       assert.equal('movieFilters' in r.json, false);
       const d = diskConfig();
-      assert.deepEqual(d.filters, want);
+      assert.deepEqual(d.filters, MAIN);
       assert.equal('movieFilters' in d, false);
       assert.equal('tvFilters' in d, false);
-    });
-
-    await step('a save the page could not have sent is refused in words, with nothing changed', async () => {
-      const before = diskConfig();
-      const all = Object.fromEntries(['4k', '1440p', '1080p', '720p', 'Unknown', '576p', '540p', '480p', '360p', '240p', '144p'].map(x => [x, false]));
-      const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ cacheTTL: 12345, filters: { sortOrder: MAIN.sortOrder, enabledPriorities: { resolution: all } } }) });
-      assert.equal(r.status, 400);
-      assert.deepEqual(r.json, { error: 'Show at least one resolution.' });
-      assert.deepEqual(diskConfig(), before, 'nothing saved, not even the other setting it carried');
-      assert.notEqual((await api('/api/config')).json.cacheTTL, 12345);
     });
 
     await step('the regex and SEL rules routes are gone', async () => {
@@ -165,22 +153,16 @@ try {
     await world.stop();
   }
 
-  // The old settings app's "Max Streams Per Resolution" had no top; the Results page offers 1 to 50. A saved 100 loads
-  // as 50, so it never makes a Results change unsavable.
+  // The old settings app's "Max Streams Per Resolution" had no top; the page after it offered 1 to 50. A saved 100 loads as 50.
   const big = await createUiWorld({ root, config: { filters: { sortOrder: MAIN.sortOrder, enabledPriorities: { resolution: {} }, maxStreamsPerResolution: 100 } } });
   try {
-    await step('an old limit above 50 loads as 50, and a save from the Results page then goes through', async () => {
+    await step('an old limit above 50 loads as 50', async () => {
       const login = await (await fetch(big.base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: 'viewer', password: 'synthetic-password' }) })).json();
       const auth = { 'Content-Type': 'application/json', Authorization: `Bearer ${login.token}` };
       const loaded = (await (await fetch(big.base + '/api/config', { headers: auth })).json()).filters;
-      assert.equal(loaded.maxStreamsPerResolution, 50, 'loaded as the page\'s top');
+      assert.equal(loaded.maxStreamsPerResolution, 50, 'loaded as the top');
       assert.equal(diskConfig().filters.maxStreamsPerResolution, 50);
-      // The page sends back what it loaded, with one resolution hidden.
-      const r = await fetch(big.base + '/api/settings', { method: 'PUT', headers: auth,
-        body: JSON.stringify({ filters: { ...loaded, enabledPriorities: { resolution: { '720p': false } } } }) });
-      assert.equal(r.status, 200, await r.text());
-      assert.deepEqual(diskConfig().filters.enabledPriorities, { resolution: { '720p': false } });
     });
   } finally {
     await big.stop();

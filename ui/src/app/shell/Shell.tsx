@@ -88,7 +88,7 @@ function Sidebar({ failing, version }: { failing: number; version: string | null
 function PhoneBar({ failing }: { failing: number }) {
   const { pathname } = useLocation();
   const { list, setup } = useNavList(failing);
-  const current = [setup, ...list].find((w) => w && pathname === w.path) ?? null;
+  const current = [setup, ...list].find((w) => w && (pathname === w.path || pathname.startsWith(`${w.path}/`))) ?? null; // a Biome's own page is under Biomes
   return (
     <header className="flex items-center justify-between gap-4 border-b border-border bg-surface px-4 py-2 lg:hidden">
       <Link to="/status" className="flex min-h-11 items-center rounded-sm pt-1 text-text no-underline">

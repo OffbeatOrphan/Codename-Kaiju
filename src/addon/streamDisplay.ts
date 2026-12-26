@@ -1,5 +1,5 @@
 // The words of each stream list entry: its `name` (the player's narrow left column) and `title` (the
-// lines beside it), in the entry style the Results page sets (src/config/entryStyle.ts):
+// lines beside it), in the entry style the Playback page sets (src/config/entryStyle.ts):
 //  - Detailed: today's entries, a line for each kind of detail, each with its icon.
 //  - Compact: two short lines, the source, HDR and audio, then the size and release group.
 //  - Release name: the release's own name, then its size and indexer.

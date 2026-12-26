@@ -1,8 +1,8 @@
 /**
  * Stream Count Limit
  *
- * The Results page's "entries per resolution", applied after sorting so the top-ranked entries of each
- * resolution stay.
+ * The old setting "entries per resolution", for a Biome without answers: applied after sorting, so the
+ * top-ranked entries of each resolution stay.
  */
 
 import { parseQuality } from '../parsers/metadataParsers.js';

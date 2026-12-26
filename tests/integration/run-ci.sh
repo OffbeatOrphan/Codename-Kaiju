@@ -11,8 +11,8 @@ git diff --quiet HEAD -- src ui/src || { echo "SOURCE-DIFF: uncommitted app chan
 [[ -f dist/server.js && -z "$(find src -type f -newer dist/server.js -print -quit)" ]] || { echo "STALE-DIST: dist/ is missing or older than src/; run npm run build (npm run test:integration / test:a4 do it)"; exit 16; }
 # The browser suites (ui-*.mjs) load ui/dist: refuse one older than the UI's source (npm run test:integration builds it).
 if [[ -d ui/src ]]; then
-  [[ -f ui/dist/index.html && -z "$(find ui/src ui/index.html -type f -newer ui/dist/index.html -print -quit 2>/dev/null)" ]] || {
-    echo "STALE-UI: ui/dist/ is missing or older than ui/src/; run npm run build:ui (npm run test:integration does it)"; exit 18; }
+  [[ -f ui/dist/index.html && -z "$(find ui/src ui/index.html src/biome -type f -newer ui/dist/index.html -print -quit 2>/dev/null)" ]] || {
+    echo "STALE-UI: ui/dist/ is missing or older than ui/src/ or src/biome/; run npm run build:ui (npm run test:integration does it)"; exit 18; }
 fi
 before="$(mktemp)"
 after="$(mktemp)"

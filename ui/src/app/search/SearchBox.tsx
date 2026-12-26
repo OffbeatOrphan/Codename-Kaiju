@@ -90,11 +90,15 @@ export function SearchBox() {
   // A result was chosen: once its page is showing, focus its setting, then forget the landing so Back and reload don't
   // repeat it.
   useEffect(() => {
-    const landing = location.state as Landing | null;
+    const landing = location.state as (Landing & Record<string, unknown>) | null;
     if (!landing || !('searchTarget' in landing)) return;
     const path = location.pathname;
     land(landing.searchTarget, () => window.location.pathname === path);
-    navigate(location.pathname + location.search + location.hash, { replace: true, state: null });
+    const { searchTarget: _, ...rest } = landing;
+    navigate(location.pathname + location.search + location.hash, {
+      replace: true,
+      state: Object.keys(rest).length ? rest : null,
+    });
   }, [location.key]);
 
   const groups = useMemo(() => findEntries(entries, q), [entries, q]);
@@ -108,7 +112,9 @@ export function SearchBox() {
     setQ('');
     setActive(0);
     back.current = null;
-    const state: Landing = { searchTarget: e.target ?? null };
+    const samePath = new URL(e.to, window.location.origin).pathname === location.pathname;
+    const kept = samePath && location.state && typeof location.state === 'object' ? (location.state as Record<string, unknown>) : {};
+    const state: Landing & Record<string, unknown> = { ...kept, searchTarget: e.target ?? null };
     navigate(e.to, { state });
   };
 

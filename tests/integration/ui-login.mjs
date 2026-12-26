@@ -28,7 +28,7 @@ const OLD_CONFIG = {
     password: BLOCK_PASSWORD, enabled: false, type: 'backup' }] },
   indexers: [],
 };
-const SETTINGS_PAGES = [['/status', 'Status'], ['/indexers', 'Indexers'], ['/usenet', 'Usenet'], ['/results', 'Results'], ['/playback', 'Playback'], ['/install', 'Install'], ['/account', 'Account']];
+const SETTINGS_PAGES = [['/status', 'Status'], ['/indexers', 'Indexers'], ['/usenet', 'Usenet'], ['/biomes', 'Biomes'], ['/playback', 'Playback'], ['/install', 'Install'], ['/account', 'Account']];
 
 const check = async (id, fn) => {
   const started = Date.now();

@@ -2,14 +2,16 @@
 // - The editable vector logo stays in ui/assets/icon.svg, never copied into ui/dist/, while ui/public/ keeps the
 //   served runtime assets.
 // - Production backend and UI builds emit no .js.map source maps.
+// - The settings app builds from what its own stage copies, the server's modules it shares included.
+// - The image has the MIT notice of the TRaSH Guides' group lists, in the built file that holds them.
 // - The runtime stage strips unused package-manager tools from the running container while keeping node and wget.
 // - Every base image is named by its tag and its fingerprint, and no npm install runs a package's own scripts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
@@ -68,6 +70,29 @@ test('UI production build omits icon.svg and .map files while keeping required p
   }
 });
 
+test('the settings app type-checks with nothing but the files its image stage copies', () => {
+  const dockerfile = readFileSync(join(REPO, 'Dockerfile'), 'utf8');
+  const uiStage = /^FROM node:\S+ AS ui-builder[\s\S]*?(?=^FROM )/m.exec(dockerfile)?.[0] ?? '';
+  const workdir = /^WORKDIR (\S+)$/m.exec(uiStage)?.[1] ?? '';
+  const root = mkdtempSync(join(tmpdir(), 'ck-ui-stage-'));
+  try {
+    for (const [, from] of uiStage.matchAll(/^COPY (.+)$/gm)) {
+      const [to, ...sources] = from.split(/\s+/).reverse();
+      for (const source of sources.map((s) => s.replace(/\*$/, ''))) {
+        // As Docker: a folder's content goes into the target, a file goes in under its own name
+        const target = join(root, resolve(workdir, to), source.endsWith('/') ? '' : basename(source));
+        cpSync(join(REPO, source), target, { recursive: true, filter: (f) => !/^(node_modules|dist)$/.test(basename(f)) });
+      }
+    }
+    const ui = join(root, workdir);
+    symlinkSync(join(REPO, 'ui/node_modules'), join(ui, 'node_modules'));
+    const r = spawnSync(process.execPath, [join(ui, 'node_modules/typescript/bin/tsc')], { cwd: ui, encoding: 'utf8' });
+    assert.equal(r.status, 0, `tsc failed:\n${r.stdout}\n${r.stderr}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('backend TypeScript build omits .js.map source maps', () => {
   const tsconfig = JSON.parse(readFileSync(join(REPO, 'tsconfig.json'), 'utf8'));
   assert.equal(tsconfig.compilerOptions?.sourceMap, false, 'tsconfig.json must not emit source maps');
@@ -80,6 +105,11 @@ test('backend TypeScript build omits .js.map source maps', () => {
     });
     assert.equal(r.status, 0, `tsc failed:\n${r.stdout}\n${r.stderr}`);
     assert.ok(existsSync(join(outDir, 'server.js')), 'backend build must emit server.js');
+
+    // The image copies this folder whole (COPY --from=backend-builder /app/dist)
+    const groups = readFileSync(join(outDir, 'biome/releaseGroups.js'), 'utf8');
+    assert.match(groups, /Copyright \(c\) 2021 TRaSH/, 'the group lists must ship with whose they are');
+    assert.match(groups, /Permission is hereby granted, free of charge[\s\S]*THE SOFTWARE IS PROVIDED "AS IS"/, 'and with the whole MIT notice');
 
     const backendMaps = walk(outDir, outDir).filter((p) => p.endsWith('.map'));
     assert.deepEqual(backendMaps, [], `backend build must not emit source maps: ${backendMaps.slice(0, 5).join(', ')}`);

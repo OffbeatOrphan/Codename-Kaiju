@@ -42,22 +42,28 @@ function DropdownMenuContent({
   );
 }
 
-/** A menu entry that is a link (a page address), so it can be opened in a new tab too. */
+const itemLook =
+  'flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-sm px-3 text-[14px] text-text no-underline outline-none data-[highlighted]:bg-raised';
+
+/** A menu entry that is a link (a page address), so it can be opened in a new tab too. The menu closes with it. */
 function DropdownMenuLinkItem({ className, ...props }: MenuPrimitive.LinkItem.Props) {
   return (
     <MenuPrimitive.LinkItem
       data-slot="dropdown-menu-item"
-      className={cn(
-        'flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-sm px-3 text-[14px] text-text no-underline outline-none data-[highlighted]:bg-raised',
-        className,
-      )}
+      closeOnClick
+      className={cn(itemLook, className)}
       {...props}
     />
   );
+}
+
+/** A menu entry that does something on this page. */
+function DropdownMenuItem({ className, ...props }: MenuPrimitive.Item.Props) {
+  return <MenuPrimitive.Item data-slot="dropdown-menu-item" className={cn(itemLook, className)} {...props} />;
 }
 
 function DropdownMenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
   return <MenuPrimitive.Separator data-slot="dropdown-menu-separator" className={cn('mx-3 my-1.5 h-px bg-border', className)} {...props} />;
 }
 
-export { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLinkItem, DropdownMenuSeparator };
+export { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuSeparator };

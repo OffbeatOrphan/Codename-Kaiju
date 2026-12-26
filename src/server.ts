@@ -25,7 +25,7 @@ import { createGuesses } from './auth/guesses.js';
 import { refuseWhileFileUnreadable, requireAuth, unreadableFile, validateManifestKey, cutOpenRequests } from './auth/authMiddleware.js';
 import { endProfileSessions } from './play/playEntry.js';
 import { createProfileRoutes } from './routes/profiles.js';
-import { profilesOf, addProfile, newProfileName, saveProfileResults, changeProfile, deleteProfile, renewProfileLink, linksOf, rememberPlayerAddress, profileNameOf } from './config/deviceProfiles.js';
+import { profilesOf, addProfile, newProfileName, saveProfilePicks, changeProfile, deleteProfile, renewProfileLink, linksOf, rememberPlayerAddress, profileNameOf } from './config/deviceProfiles.js';
 import { bindDetailedLog } from './utils/appLog.js';
 import { requestContext } from './requestContext.js';
 import { answerRouteErrors } from './routeErrors.js';
@@ -219,9 +219,11 @@ app.use('/api/setup', createSetupRoutes({
   desktopSleepsWhenPluggedIn: () => readHelperFile(HELPER_FILE).desktopSleepsWhenPluggedIn === true,
 }));
 
-// Device profiles: each install link's own Results settings (src/config/deviceProfiles.ts).
+// Device profiles: each install link's own answers (src/config/deviceProfiles.ts).
 const endProfile = (key: string) => { cutOpenRequests(key); endProfileSessions(key); };
-app.use('/api/profiles', createProfileRoutes({ profilesOf, addProfile, newProfileName, saveProfileResults, changeProfile,
+app.use('/api/profiles', createProfileRoutes({ profilesOf, addProfile, newProfileName, changeProfile,
+  // New answers count at once: what Pulse Hunt found by the old ones is forgotten, and a hunt by them ends.
+  saveProfilePicks: (userId, key, picks) => { const saved = saveProfilePicks(userId, key, picks); if (saved) endProfileSessions(key); return saved; },
   deleteProfile: (userId, key) => deleteProfile(userId, key, endProfile),
   renewProfileLink: (userId, key) => renewProfileLink(userId, key, endProfile) }));
 

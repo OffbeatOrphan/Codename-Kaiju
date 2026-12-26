@@ -49,7 +49,7 @@ export function ConnectStep() {
   };
   return (
     <div className="flex flex-col gap-6">
-      <PageHead title="Connect" sub="Setup, step 2 of 3. Each part is tested when you save; what passed stays saved." />
+      <PageHead title="Connect" sub="Setup, step 2 of 4. Each part is tested when you save; what passed stays saved." />
       <MainAndRail
         main={
           status === 'login_required' ? (

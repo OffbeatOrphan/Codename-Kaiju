@@ -1,13 +1,14 @@
 // Page layout: a page head (22px title, one-line summary), then one grid on every page: the main
 // column and a 320px rail beside it from 1280px (below that the rail goes under the main column), 40px apart.
 // Section heads are one line (17px title, then a short summary); boxes share one radius and border.
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /** The page's title. It takes focus when the page is opened from another page, so a screen reader hears where it is. */
 export function PageHead({ title, sub }: { title: string; sub?: ReactNode }) {
   const h1 = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
+  // Before the page is painted: a search result that lands on a setting drawn along with the title takes the focus after it.
+  useLayoutEffect(() => {
     document.title = `${title} · Codename: Kaiju`;
     if (window.history.state?.idx > 0) h1.current?.focus();
   }, [title]);

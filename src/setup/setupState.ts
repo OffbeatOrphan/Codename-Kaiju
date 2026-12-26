@@ -3,19 +3,21 @@
  * of the first unfinished step, so a reload or a later visit resumes there.
  *
  * It is read from what Codename: Kaiju keeps, not stored apart: the settings app saves a connection (provider, TMDB key,
- * indexer, TVDB key) only after its test passes, so a saved one is a passed one. An install with
- * everything saved and no `setupFinished` counts as set up.
+ * indexer, TVDB key) only after its test passes, so a saved one is a passed one; the Biome has passed when the default
+ * Biome's questions are answered. An install with no `setupFinished` counts as set up, and one that is set up stays so
+ * without those answers: it may be older than the questions.
  */
 
 import { config, configData, saveConfigFile, appProvider } from '../config/index.js';
+import { defaultProfileSetUp } from '../config/deviceProfiles.js';
 
-export type SetupPart = 'login' | 'provider' | 'tmdb' | 'indexer' | 'tvdb';
-/** The parts Install waits for, in the order Connect asks for them. */
-const REQUIRED: SetupPart[] = ['provider', 'tmdb', 'indexer'];
+export type SetupPart = 'login' | 'provider' | 'tmdb' | 'indexer' | 'tvdb' | 'biome';
+/** The parts Install waits for, in the order setup asks for them: Connect's three, then the Biome. */
+const REQUIRED: SetupPart[] = ['provider', 'tmdb', 'indexer', 'biome'];
 
 export interface SetupState {
   passed: Record<SetupPart, boolean>;
-  /** Required parts not passed yet, in Connect's order. */
+  /** Required parts not passed yet, in setup's order. */
   needed: SetupPart[];
   /** Install's link may show: setup's required parts passed, or setup is done. */
   installUnlocked: boolean;
@@ -47,6 +49,7 @@ export function getSetupState(hasLogin: boolean): SetupState {
     tmdb: !!configData.searchConfig?.tmdbApiKey,
     indexer: (configData.indexers ?? []).some(i => i.enabled !== false),
     tvdb: !!configData.searchConfig?.tvdbApiKey,
+    biome: defaultProfileSetUp(),
   };
   const needed = REQUIRED.filter(p => !passed[p]);
   const finished = hasLogin && configData.setupFinished !== false;
@@ -55,8 +58,9 @@ export function getSetupState(hasLogin: boolean): SetupState {
   const installUnlocked = hasLogin && (needed.length === 0 || finished);
   const next = !hasLogin ? '/setup/login'
     : finished ? '/status'
-    : needed.length > 0 ? '/setup/connect'
-    : '/setup/try';
+    : needed.length === 0 ? '/setup/try'
+    : needed[0] === 'biome' ? '/setup/biome'
+    : '/setup/connect';
   return { passed, needed, installUnlocked, finished, next };
 }
 

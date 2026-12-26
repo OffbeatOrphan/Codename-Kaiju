@@ -209,6 +209,16 @@ test('GET /api/status and verdict use Yamata Reactor label and StatusPage.tsx ex
   assert.equal(data.connections.altmount.label, 'Yamata Reactor');
   assert.equal(data.connections.provider.tone, 'ok');
 
+  const notSetUpVerdict = verdictOf({
+    checkedAt: new Date().toISOString(),
+    altmount: { tone: 'ok', state: 'Connected', label: 'Yamata Reactor' },
+    provider: { tone: 'off', state: 'Not set up' },
+    indexers: { tone: 'off', state: 'None on', list: [], off: 0 },
+    lookups: { tone: 'off', state: 'Not set up', tmdb: 'off', tvdb: 'off' },
+  });
+  assert.equal(notSetUpVerdict.text, 'Codename: Kaiju is not set up yet.');
+  assert.equal(notSetUpVerdict.reason, 'Four short steps: create a login, connect, set up your Biome, then install.');
+
   const downVerdict = verdictOf({
     checkedAt: new Date().toISOString(),
     altmount: { tone: 'danger', state: 'Not answering', detail: 'Yamata Reactor is not answering', label: 'Yamata Reactor' },
@@ -223,6 +233,7 @@ test('GET /api/status and verdict use Yamata Reactor label and StatusPage.tsx ex
   // The page takes the Backend's name from the server, so it names neither itself, whichever runs.
   const page = (file: string) => fs.readFileSync(path.resolve(`ui/src/app/pages/status/${file}`), 'utf8');
   assert.doesNotMatch(page('StatusPage.tsx'), /\b(AltMount|Yamata Reactor|Distributor|NNTP)\b/);
+  assert.match(page('StatusPage.tsx'), /Four short steps: create a login, connect, set up your Biome, then install\./);
   // The search box finds the check by its name.
   assert.match(page('status.search.ts'), /words: '[^']*\byamata reactor\b/);
 });

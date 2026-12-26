@@ -15,7 +15,7 @@ const RUNNERS = ['tests/integration/run-ci.sh', 'tests/a4/run-ci.sh'];
 const OLD = new Date('2020-01-01T00:00:00Z');
 const NEW = new Date('2026-01-01T00:00:00Z');
 
-function runIn(runner: string, distTime: Date, srcTime: Date) {
+function runIn(runner: string, distTime: Date, srcTime: Date, more: (dir: string) => void = () => {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ck-stale-dist-'));
   try {
     mkdirSync(join(dir, 'tests/integration'), { recursive: true });
@@ -26,6 +26,7 @@ function runIn(runner: string, distTime: Date, srcTime: Date) {
     writeFileSync(join(dir, 'dist/server.js'), 'export {};\n');
     writeFileSync(join(dir, 'bin/sudo'), '#!/bin/sh\necho SUDO-REACHED\nexit 99\n');
     chmodSync(join(dir, 'bin/sudo'), 0o755);
+    more(dir);
     const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, stdio: 'ignore' });
     git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'fixture');
     utimesSync(join(dir, 'dist/server.js'), distTime, distTime);
@@ -51,3 +52,18 @@ for (const runner of RUNNERS) {
     assert.match(r.out, /SUDO-REACHED/, r.out); // got past the check to the next step
   });
 }
+
+test('the integration runner refuses a ui/dist/ older than the modules the settings app shares with the server', () => {
+  const uiBuilt = new Date('2025-01-01T00:00:00Z');
+  const run = (sharedTime: Date) => runIn(RUNNERS[0], NEW, OLD, (dir) => {
+    for (const [file, time] of [['ui/dist/index.html', uiBuilt], ['ui/src/main.tsx', OLD], ['ui/index.html', OLD], ['src/biome/picks.ts', sharedTime]] as const) {
+      mkdirSync(join(dir, file, '..'), { recursive: true });
+      writeFileSync(join(dir, file), '\n');
+      utimesSync(join(dir, file), time, time);
+    }
+  });
+  assert.match(run(OLD).out, /SUDO-REACHED/);
+  const stale = run(new Date('2025-06-01T00:00:00Z'));
+  assert.equal(stale.status, 18, stale.out);
+  assert.match(stale.out, /STALE-UI/);
+});

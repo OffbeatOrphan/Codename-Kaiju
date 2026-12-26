@@ -136,7 +136,7 @@ try {
 
   await check('the settings app\'s pages carry the security headers and a player\'s answers are as they were', async () => {
     const SHUT = ['content-security-policy', 'x-frame-options', 'referrer-policy', 'permissions-policy'];
-    const pages = [await ask('/'), await ask('/results'), await ask('/index.html'), await ask('/account'), await ask('/', { headers: { Host: 'website.example' } })];
+    const pages = [await ask('/'), await ask('/biomes'), await ask('/index.html'), await ask('/account'), await ask('/', { headers: { Host: 'website.example' } })];
     for (const page of pages) {
       assert.match(page.headers['content-type'], /^text\/html/);
       const csp = page.headers['content-security-policy'];

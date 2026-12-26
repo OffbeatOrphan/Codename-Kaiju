@@ -3,7 +3,7 @@
  * routes, which answer 404 JSON for any first path segment that isn't a manifest key. The app's own list is
  * ui/src/app/pages.ts; the browser test (tests/integration/ui-shell.mjs) loads every page it links.
  */
-export const UI_PAGE_SEGMENTS = ['status', 'indexers', 'usenet', 'results', 'playback', 'install', 'account', 'setup'] as const;
+export const UI_PAGE_SEGMENTS = ['status', 'indexers', 'usenet', 'results', 'biomes', 'playback', 'install', 'account', 'setup'] as const;
 
 /** A path the settings app answers: one of its pages, or below one (the setup steps). */
 export const UI_PAGE_PATH = new RegExp(`^/(?:${UI_PAGE_SEGMENTS.join('|')})(?:/.*)?$`);

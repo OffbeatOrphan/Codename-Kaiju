@@ -19,6 +19,7 @@ import { indexerContentKey } from './dedup.js';
 import { asRead } from '../config/capsMigration.js';
 import type { ReleaseSource } from '../play/types.js';
 import { originsOf, type OtherNames } from '../anime/otherNames.js';
+import { mergeSaidLanguages, type SaidLanguages } from '../utils/languageCodes.js';
 
 /** A way of asking an indexer: by one of its IDs, or by name (`text`, the searchers' own word for it). */
 export type SearchWay = 'imdb' | 'tmdb' | 'tvdb' | 'text';
@@ -147,17 +148,17 @@ export const foundByName = <T extends object>(results: T[], name: string, number
  * and post date (`indexerContentKey`): an indexer's ID and name searches can hand out different links for one release. A
  * result no way tagged was found by name (a pack or fallback query).
  */
-export function mergeFound<T extends { link?: string; title?: string; size?: number; pubDate?: string; indexerName?: string; foundBy?: FoundBy[] }>(
+export function mergeFound<T extends { link?: string; title?: string; size?: number; pubDate?: string; indexerName?: string; foundBy?: FoundBy[] } & SaidLanguages>(
   results: T[],
-): (T & { foundBy: FoundBy[] })[] {
-  const out: (T & { foundBy: FoundBy[] })[] = [];
-  const byKey = new Map<string, T & { foundBy: FoundBy[] }>();
+): (T & { foundBy: FoundBy[] } & SaidLanguages)[] {
+  const out: (T & { foundBy: FoundBy[] } & SaidLanguages)[] = [];
+  const byKey = new Map<string, T & { foundBy: FoundBy[] } & SaidLanguages>();
   for (const r of results) {
     const keys = [indexerContentKey(r), ...(r.link ? [`${r.indexerName ?? ''}\u0000${r.link}`] : [])];
     const ways = r.foundBy ?? ['name'];
     const seen = keys.map(k => byKey.get(k)).find(Boolean);
     if (!seen) {
-      const entry = { ...r, foundBy: [...ways] };
+      const entry = { ...r, ...mergeSaidLanguages(r), foundBy: [...ways] };
       out.push(entry);
       for (const k of keys) byKey.set(k, entry);
       continue;
@@ -165,6 +166,7 @@ export function mergeFound<T extends { link?: string; title?: string; size?: num
     for (const k of keys) if (!byKey.has(k)) byKey.set(k, seen);
     for (const w of ways) if (!seen.foundBy.includes(w)) seen.foundBy.push(w);
     seen.foundBy = idFirst(seen.foundBy);
+    Object.assign(seen, mergeSaidLanguages(seen, r));
   }
   return out;
 }
@@ -185,11 +187,11 @@ const sameSize = (a: number | undefined, b: number | undefined): boolean =>
  * Sources in order (`sources`, one per indexer: two uploads of one name on the same indexer are two Releases). Its size
  * is compared with the first Source's. Every Release has `sources`, one when a single indexer has it.
  */
-export function mergeReleases<T extends { title?: string; size?: number; indexerName?: string; foundBy?: FoundBy[] }>(
+export function mergeReleases<T extends { title?: string; size?: number; indexerName?: string; foundBy?: FoundBy[] } & SaidLanguages>(
   sources: T[],
-): (T & { sources: T[] })[] {
-  const out: (T & { sources: T[] })[] = [];
-  const byName = new Map<string, (T & { sources: T[] })[]>();
+): (T & { sources: T[] } & SaidLanguages)[] {
+  const out: (T & { sources: T[] } & SaidLanguages)[] = [];
+  const byName = new Map<string, (T & { sources: T[] } & SaidLanguages)[]>();
   for (const s of sources) {
     const { sources: _ignored, ...source } = s as T & { sources?: unknown };
     const key = releaseNameKey(s.title);
@@ -199,9 +201,10 @@ export function mergeReleases<T extends { title?: string; size?: number; indexer
       release.sources.push(source as T);
       for (const w of s.foundBy ?? []) if (!release.foundBy?.includes(w)) release.foundBy = [...(release.foundBy ?? []), w];
       if (release.foundBy) release.foundBy = idFirst(release.foundBy);
+      Object.assign(release, mergeSaidLanguages(release, s));
       continue;
     }
-    const fresh = { ...(source as T), sources: [source as T] };
+    const fresh = { ...(source as T), ...mergeSaidLanguages(s), sources: [source as T] };
     named.push(fresh);
     byName.set(key, named);
     out.push(fresh);

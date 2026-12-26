@@ -48,6 +48,10 @@ export interface RegenerationCandidate {
   /** The ways that found it (Kaiju Search's FoundBy): Search memory remembers the way a played Source was found
    *  and the Walk tries what its way found first. Absent in a group saved by an older Version. */
   foundBy?: string[];
+  /** Audio languages reported by the indexer(s) for this Release. Absent when none or in a group saved by an older Version. */
+  indexerLanguages?: string[];
+  /** Subtitle languages reported by the indexer(s) for this Release. Absent when none or in a group saved by an older Version. */
+  indexerSubtitles?: string[];
 }
 
 export interface RegenerationGroup {

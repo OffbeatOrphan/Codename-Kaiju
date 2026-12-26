@@ -94,7 +94,7 @@ async function start({ mainBackup, secondBackup, secondOffers }) {
     return { status: r.status, json: await r.json().catch(() => null) };
   };
   const tv = (await api('/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'Mom\'s TV' }) })).json;
-  assert.equal((await api(`/api/profiles/${tv.key}`, { method: 'PUT', body: JSON.stringify({ filters: TV }) })).status, 200);
+  await world.giveOldSettings(tv.key, TV);
   const list = async (key) => {
     const r = await fetch(`${world.base}/stremio/${key}/stream/movie/${FILM}.json`);
     assert.equal(r.status, 200, `the list through /stremio/${key}`);

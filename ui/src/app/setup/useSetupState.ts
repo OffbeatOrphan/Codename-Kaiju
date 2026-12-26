@@ -1,9 +1,9 @@
-// Setup's state as the server keeps it: which parts passed, whether Install is unlocked, and where setup goes on.
+// Setup's state as the server keeps it: which parts passed (the Biome too), whether Install is unlocked, and where setup goes on.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/auth/auth';
 
-export type SetupPart = 'login' | 'provider' | 'tmdb' | 'indexer' | 'tvdb';
+export type SetupPart = 'login' | 'provider' | 'tmdb' | 'indexer' | 'tvdb' | 'biome';
 
 export interface SetupState {
   passed: Record<SetupPart, boolean>;

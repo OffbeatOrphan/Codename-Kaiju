@@ -8,3 +8,5 @@ export const MANIFEST_PATH = '/manifest.json';
 export const STREAM_LIST_PATH = '/stream/:type/:id/:extra?.json';
 /** A play, under `/play`: the stream entry (its file name is only for the player to show) and the video. */
 export const PLAY_PATHS = { stream: '/stream/:filename?', video: '/v' } as const;
+/** The file name in the play link of the entry that says every copy found is one the Biome's answers never play. */
+export const NEVER_PLAYS_PATH = 'never-plays';

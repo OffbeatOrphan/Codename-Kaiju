@@ -18,10 +18,10 @@ assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
 const report = { id: 'INT-UI-SHELL-001', boundaries: UI_WORLD_BOUNDARIES, results: [] };
 
 const PAGES = [
-  ['/status', 'Status'], ['/indexers', 'Indexers'], ['/usenet', 'Usenet'], ['/results', 'Results'],
+  ['/status', 'Status'], ['/indexers', 'Indexers'], ['/usenet', 'Usenet'], ['/biomes', 'Biomes'],
   ['/playback', 'Playback'], ['/install', 'Install'], ['/account', 'Account'],
 ];
-const SETUP = [['/setup/login', 'Create login'], ['/setup/connect', 'Connect'], ['/setup/try', 'Poke the Beast and install']];
+const SETUP = [['/setup/login', 'Create login'], ['/setup/connect', 'Connect'], ['/setup/biome', 'Set up your Biome'], ['/setup/try', 'Poke the Beast and install']];
 const EVERY = [...PAGES, ...SETUP];
 const WIDTHS = [1280, 1366, 1440, 1920, 390];
 // The tokens' cyan values.
@@ -120,7 +120,7 @@ try {
     const version = (await (await fetch(base + '/health')).json()).version;
     await page.getByText(`Version ${version}`).waitFor();
     await page.goto(base + '/setup/connect');
-    assert.match(await nav.getByRole('link').first().textContent(), /^Setup\s*2 of 3$/);
+    assert.match(await nav.getByRole('link').first().textContent(), /^Setup\s*2 of 4$/);
     await ctx.close();
   });
 
