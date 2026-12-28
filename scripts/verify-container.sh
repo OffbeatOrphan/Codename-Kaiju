@@ -102,6 +102,11 @@ CONTAINER_STARTED=1
 docker run -d \
   --name "$CONTAINER_NAME" \
   --user "$(id -u):$(id -g)" \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
+  --pids-limit=2048 \
   -v "$CONFIG_DIR:/app/config" \
   "$IMAGE" >/dev/null
 
@@ -144,12 +149,13 @@ if ! printf '%s\n' "$root_html" | grep -qi '<!doctype html'; then
 fi
 echo "Root HTML check OK."
 
-# The Backend it starts by itself (the Yamata Reactor, with no BACKEND_ID set) answers: the file the helper reads says so
+# The Backend it starts by itself (the Yamata Reactor, with no BACKEND_ID set) answers: the file the helper reads says so,
+# as `reactor`, or in an image of 0.9.4 as `altmount`
 startup_check=""
 backend_reached=0
 for _ in $(seq 1 "${VERIFY_STARTUP_TRIES:-60}"); do
   startup_check="$(docker exec "$CONTAINER_NAME" cat /app/config/startup-check.json 2>/dev/null || true)"
-  if node -e 'try { process.exit(JSON.parse(process.argv[1]).altmount === "reached" ? 0 : 1); } catch { process.exit(1); }' "$startup_check"; then
+  if node -e 'try { const says = JSON.parse(process.argv[1]); process.exit((says.reactor ?? says.altmount) === "reached" ? 0 : 1); } catch { process.exit(1); }' "$startup_check"; then
     backend_reached=1
     break
   fi

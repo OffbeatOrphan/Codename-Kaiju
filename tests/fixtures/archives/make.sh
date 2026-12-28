@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Rebuilds the archive fixtures for tests/unit/health-pass-rule.test.ts (RAR4 sets that pass),
-# tests/unit/encrypted-7z.test.ts (7z with an encrypted header) and tests/unit/health-video-length.test.ts (a film's length).
+# Rebuilds the archive fixtures for distributor/crates/reactor/tests/safeguard_1_5_prepare.rs and
+# tests/integration/parity/ (archive-builder.mjs, archive-releases.mjs, play-time-world.mjs).
 # Real archives from 7-Zip (those here: p7zip 16.02, the encrypted-*.7z 7-Zip 26.00; a rerun makes every one with the
 # 7z on the PATH), RAR 7.23 for RAR5 and RAR 6.24 for
 # RAR4 (RAR 7 no longer writes RAR4; both from rarlab.com, looked for under

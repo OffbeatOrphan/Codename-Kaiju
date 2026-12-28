@@ -353,9 +353,8 @@ export function titleContainsSeasonPack(name: string, season: number): { matched
 }
 
 /**
- * Keyword detector for series-pack release titles. Single source of truth
- * shared by the indexer-result filter (titleContainsSeasonPack) and the
- * WebDAV scanner's folder check (folderCouldContainSeason). Catches the
+ * Keyword detector for series-pack release titles, used by the
+ * indexer-result filter (titleContainsSeasonPack). Catches the
  * canonical pack keywords that don't include explicit Sxx tokens:
  * Complete, All Seasons, Full Series, Anthology, Boxset, Collection, Saga.
  *
@@ -369,11 +368,11 @@ export function hasSeriesPackKeyword(text: string): boolean {
 }
 
 /**
- * Extract every Sxx season token from a release title or folder name.
+ * Extract every Sxx season token from a release title.
  * Handles single-episode (`S01E01`), bare seasons (`S01`), and multi-episode
  * chains (`S06E14E15`). Two-digit seasons only; `S100+` won't match.
  *
- * Shared by the indexer-result season filter and the WebDAV folder filter.
+ * Used by the indexer-result season filter and season-pack pagination.
  */
 export function extractSeasonTokens(text: string): number[] {
   const out: number[] = [];

@@ -21,12 +21,12 @@ export function verdictOf(c: Connections): Verdict {
   if (notSetUp) {
     return { level: 'warn', text: 'Codename: Kaiju is not set up yet.', reason: 'Four short steps: create a login, connect, set up your Biome, then install.', action: { label: 'Finish setup', to: '/setup/connect' } };
   }
-  const engine = c.altmount.label ?? 'Yamata Reactor';
-  if (c.altmount.tone === 'danger' || c.altmount.tone === 'off') {
+  const engine = c.reactor.label ?? 'Yamata Reactor';
+  if (c.reactor.tone === 'danger' || c.reactor.tone === 'off') {
     return {
       level: 'danger',
-      text: c.altmount.tone === 'off' ? `Nothing can play: ${engine} is not set up.` : `Nothing can play: ${engine} is not answering.`,
-      reason: c.altmount.detail ? `${c.altmount.detail}. If this stays, restart Codename: Kaiju.` : 'If this stays, restart Codename: Kaiju.',
+      text: c.reactor.tone === 'off' ? `Nothing can play: ${engine} is not set up.` : `Nothing can play: ${engine} is not answering.`,
+      reason: c.reactor.detail ? `${c.reactor.detail}. If this stays, restart Codename: Kaiju.` : 'If this stays, restart Codename: Kaiju.',
       action: { label: 'Check again', check: true },
     };
   }

@@ -204,14 +204,15 @@ test('GET /api/status and verdict use Yamata Reactor label and StatusPage.tsx ex
   };
   const resp = await fetch(`${baseUrl}/api/status?fresh=1`);
   assert.equal(resp.status, 200);
-  const data = await resp.json() as { cachesVideo: boolean; connections: { altmount: { tone: string; label?: string }; provider: { tone: string } }; verdict: { text: string; reason?: string } };
-  assert.equal(data.connections.altmount.tone, 'ok');
-  assert.equal(data.connections.altmount.label, 'Yamata Reactor');
+  const data = await resp.json() as { cachesVideo: boolean; connections: { reactor: { tone: string; label?: string }; provider: { tone: string } }; verdict: { text: string; reason?: string } };
+  assert.deepEqual(Object.keys(data.connections), ['checkedAt', 'reactor', 'provider', 'indexers', 'lookups']);
+  assert.equal(data.connections.reactor.tone, 'ok');
+  assert.equal(data.connections.reactor.label, 'Yamata Reactor');
   assert.equal(data.connections.provider.tone, 'ok');
 
   const notSetUpVerdict = verdictOf({
     checkedAt: new Date().toISOString(),
-    altmount: { tone: 'ok', state: 'Connected', label: 'Yamata Reactor' },
+    reactor: { tone: 'ok', state: 'Connected', label: 'Yamata Reactor' },
     provider: { tone: 'off', state: 'Not set up' },
     indexers: { tone: 'off', state: 'None on', list: [], off: 0 },
     lookups: { tone: 'off', state: 'Not set up', tmdb: 'off', tvdb: 'off' },
@@ -221,7 +222,7 @@ test('GET /api/status and verdict use Yamata Reactor label and StatusPage.tsx ex
 
   const downVerdict = verdictOf({
     checkedAt: new Date().toISOString(),
-    altmount: { tone: 'danger', state: 'Not answering', detail: 'Yamata Reactor is not answering', label: 'Yamata Reactor' },
+    reactor: { tone: 'danger', state: 'Not answering', detail: 'Yamata Reactor is not answering', label: 'Yamata Reactor' },
     provider: { tone: 'ok', state: 'Connected' },
     indexers: { tone: 'ok', state: '1 answering', list: [], off: 0 },
     lookups: { tone: 'ok', state: 'TMDB connected', tmdb: 'ok', tvdb: 'off' },

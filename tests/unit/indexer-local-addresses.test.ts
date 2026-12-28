@@ -207,6 +207,91 @@ test('a name with an internet address when it is checked and a local one when it
   assert.deepEqual(reached, [], 'nothing reached the local program');
 });
 
+test('a name with a local address when checked and only an internet one when the test search connects is refused on add and update', async () => {
+  // Rewrite rebind.test only AFTER localOnly lookup would have run (no URL rewrite here: we assert the lookup itself refuses
+  // before any socket connects to ON_THE_INTERNET, and the route returns 422 with the internet-address error).
+  let addAsked = 0;
+  await withNames({ 'rebind-add.test': () => (addAsked++ === 0 ? ['127.0.0.1'] : [ON_THE_INTERNET]) }, async () => {
+    const added: unknown[] = [];
+    const app = express();
+    app.use(express.json());
+    app.use('/api/indexers', createIndexerRoutes({
+      getIndexers: () => [], addIndexer: (i) => { added.push(i); return { ...i, enabled: true }; },
+      fetchIndexerCaps: async () => { throw new Error('not asked'); }, fetchFromIndexer,
+    }));
+    const server = app.listen(0, '127.0.0.1');
+    servers.push(server);
+    await new Promise<void>(r => server.once('listening', () => r()));
+    let res: Response | undefined;
+    await captureLogs(async () => {
+      res = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/indexers/add`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'RebindAdd', url: `http://rebind-add.test:${indexerPort}/api`, apiKey: 'k' }),
+      });
+    });
+    assert.equal(res?.status, 422);
+    assert.match(((await res!.json()) as { message: string }).message, /internet address/);
+    assert.deepEqual(added, [], 'not saved');
+    assert.ok(addAsked >= 2, 'looked up again as the test search connected');
+  });
+
+  // Same for POST /api/indexers/:name/update.
+  const write = fs.writeFileSync, rename = fs.renameSync;
+  const writes = mock.method(fs, 'writeFileSync', (file: fs.PathOrFileDescriptor, ...rest: unknown[]) =>
+    (String(file).startsWith(CONFIG_FILE) ? undefined : (write as (...a: unknown[]) => void)(file, ...rest)));
+  const renames = mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => (String(to) === CONFIG_FILE ? undefined : rename(from, to)));
+  try {
+    let editAsked = 0;
+    configData.indexers = [{ name: 'RebindEdit', url: 'http://indexer.test/api', apiKey: 'k', enabled: true, local: false }];
+    await withNames({ 'rebind-edit.test': () => (editAsked++ === 0 ? ['127.0.0.1'] : [ON_THE_INTERNET]) }, async () => {
+      const app = express();
+      app.use(express.json());
+      app.use('/api/indexers', createIndexerTableRoutes({ fetchFromIndexer }));
+      const server = app.listen(0, '127.0.0.1');
+      servers.push(server);
+      await new Promise<void>(r => server.once('listening', () => r()));
+      let res: Response | undefined;
+      await captureLogs(async () => {
+        res = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/indexers/RebindEdit/update`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: `http://rebind-edit.test:${indexerPort}/api`, apiKey: 'k2' }),
+        });
+      });
+      assert.equal(res?.status, 422);
+      assert.match(((await res!.json()) as { message: string }).message, /internet address/);
+      assert.equal(configData.indexers[0].local, false);
+      assert.equal(configData.indexers[0].url, 'http://indexer.test/api');
+      assert.ok(editAsked >= 2);
+    });
+  } finally {
+    writes.mock.restore();
+    renames.mock.restore();
+  }
+
+  // A dual-stack home indexer with both an internet and a local address still connects on its local address and saves as local.
+  await withNames({ 'dual-home.test': [ON_THE_INTERNET, '127.0.0.1'] }, async () => {
+    const added: Record<string, unknown>[] = [];
+    const app = express();
+    app.use(express.json());
+    app.use('/api/indexers', createIndexerRoutes({
+      getIndexers: () => [], addIndexer: (i) => { added.push(i as Record<string, unknown>); return { ...i, enabled: true }; },
+      fetchIndexerCaps: async () => { throw new Error('none'); }, fetchFromIndexer,
+    }));
+    const server = app.listen(0, '127.0.0.1');
+    servers.push(server);
+    await new Promise<void>(r => server.once('listening', () => r()));
+    let res: Response | undefined;
+    await captureLogs(async () => {
+      res = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/indexers/add`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'DualHome', url: `http://dual-home.test:${indexerPort}/api`, apiKey: 'k' }),
+      });
+    });
+    assert.equal(res?.status, 200);
+    assert.deepEqual(added.map(i => [i.name, i.local]), [['DualHome', true]]);
+  });
+});
+
 test('a name whose addresses are all on the internet is connected to', async () => {
   await withNames({ 'far.test': [ON_THE_INTERNET] }, async (looked) => {
     // Nothing answers at a documentation address: the request ends by its own limit or the network's word, never by the check.

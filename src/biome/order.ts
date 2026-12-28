@@ -2,7 +2,7 @@
 // left out. Pure, and the one home of that order: every list, Pulse Hunt and the choice of a backup ask here.
 // A page may use it too, so it keeps to picks.ts's rule: nothing from outside src/biome/, no Node, ES2020.
 
-import { HELD, heldOrder, stepsAway, withClosest, type Held } from './closest.js';
+import { HELD, heldOrder, stepsAway, withClosest } from './closest.js';
 import { screenPlaysColor, screenPlaysSharpness, type BiomePicks, type ReleaseFacts } from './picks.js';
 
 /** A release as the order sees it. */

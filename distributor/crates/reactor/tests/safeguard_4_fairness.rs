@@ -4,7 +4,7 @@
 mod stream_world;
 
 use std::fmt::Write as _;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -289,4 +289,124 @@ async fn a_changed_login_is_tested_within_the_plan_that_all_the_others_share() {
     for plan in plans {
         plan.await.expect("this plan");
     }
+}
+
+/// A server that answers each connect with 502 after `delay`, and one that greets and streams a body slowly.
+fn slow_502_server(delay: Duration) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let port = listener.local_addr().expect("its address").port();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            thread::spawn(move || {
+                thread::sleep(delay);
+                let _ = (&stream).write_all(b"502 too many connections\r\n");
+            });
+        }
+    });
+    port
+}
+
+fn slow_body_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let port = listener.local_addr().expect("its address").port();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            thread::spawn(move || {
+                let mut out = &stream;
+                if out.write_all(b"200 hello\r\n").is_err() {
+                    return;
+                }
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    return;
+                }
+                if out
+                    .write_all(
+                        b"222 0 <login-test@kaiju.invalid>\r\n=ybegin line=128 size=2000000 name=t.bin\r\n",
+                    )
+                    .is_err()
+                {
+                    return;
+                }
+                let chunk = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n";
+                loop {
+                    if out.write_all(chunk).is_err() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            });
+        }
+    });
+    port
+}
+
+/// A login test that connects or asks slowly gives up within its own time limit and frees the plan's place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_test_gives_up_within_its_own_time_limit_and_returns_the_place() {
+    let slow_connect = async {
+        let house = House::new(1, false).await;
+        let film = house.film(60);
+        let mut login = house.login();
+        login["port"] = slow_502_server(Duration::from_millis(6500)).into();
+        let (played, tried) = tokio::time::timeout(Duration::from_secs(22), async {
+            tokio::join!(
+                async {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    house.world.get("one").await
+                },
+                house.world.post("/v1/login-test", &login)
+            )
+        })
+        .await
+        .expect("slow 502 login test ends within its time limit");
+        same(&played.body, &film, "the film");
+        let tried = tried.json();
+        assert_eq!(tried["ok"], false, "{tried}");
+        assert_eq!(tried["message"], "The server did not answer in time.");
+        let (peak, refused) = (
+            house.door.peak.load(SeqCst),
+            house.door.refused.load(SeqCst),
+        );
+        assert_eq!((peak, refused), (1, 0));
+    };
+
+    let slow_ask = async {
+        let world = World::new().await;
+        let door = Arc::<Door>::default();
+        let port = door.start(world.provider.start(), 1);
+        let provider = json!({"id": "one", "host": "127.0.0.1", "port": port, "tls": false,
+                              "username": "", "password": "", "connections": 1});
+        world
+            .configure(json!({"providers": [provider], "settings": {"check_ahead": false}}))
+            .await;
+        let film = video(60 * PIECE);
+        world.film("one", "One.mkv", &film, PIECE);
+        for i in 0..60 {
+            world
+                .provider
+                .fault(&format!("one-{i}@x"), Fault::Late(LATE));
+        }
+        let login = json!({"host": "127.0.0.1", "port": slow_body_server(), "tls": false,
+                           "username": "", "password": ""});
+        let (played, tried) = tokio::time::timeout(Duration::from_secs(22), async {
+            tokio::join!(
+                async {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    world.get("one").await
+                },
+                world.post("/v1/login-test", &login)
+            )
+        })
+        .await
+        .expect("slow body login test ends within its time limit");
+        same(&played.body, &film, "the film");
+        let tried = tried.json();
+        assert_eq!(tried["ok"], false, "{tried}");
+        assert_eq!(tried["message"], "The server did not answer in time.");
+        let (peak, refused) = (door.peak.load(SeqCst), door.refused.load(SeqCst));
+        assert_eq!((peak, refused), (1, 0));
+    };
+
+    tokio::join!(slow_connect, slow_ask);
 }

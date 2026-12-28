@@ -1,0 +1,30 @@
+{
+  "about": "\"Check now\": the two files Codename: Kaiju and the Kaiju Version Helper leave each other in the settings folder. Both sides are tested against these examples: installer/test_look_now.py and tests/integration/ui-look-now.mjs.",
+  "requestFile": "look-request",
+  "answerFile": "look-answer.json",
+  "id": "0123456789abcdef",
+  "request": "look now 0123456789abcdef\n",
+  "seconds": 90,
+  "startNothing": [
+    "",
+    "look now",
+    "look now\n",
+    "look now 0123456789abcde\n",
+    "look now 0123456789abcdef0\n",
+    "look now 0123456789ABCDEF\n",
+    "look now 0123456789abcdeg\n",
+    "look now 0123456789abcdef\n\n",
+    "look now 0123456789abcdef; reboot\n",
+    " look now 0123456789abcdef\n",
+    "LOOK NOW 0123456789abcdef\n",
+    "look  now 0123456789abcdef\n",
+    "look now 0123456789abcdef\nlook now 0123456789abcdef\n",
+    "update to 0.1.2\n",
+    "go back\n"
+  ],
+  "answers": {
+    "a newer Version is out": { "request": "0123456789abcdef", "found": "newer", "version": "0.1.2", "lookedAt": "2027-01-15T08:02:05Z" },
+    "nothing newer is out": { "request": "0123456789abcdef", "found": "none", "version": null, "lookedAt": "2027-01-15T08:02:05Z" },
+    "the look failed": { "request": "0123456789abcdef", "found": "failed", "version": null, "lookedAt": "2027-01-15T08:02:05Z" }
+  }
+}

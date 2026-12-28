@@ -133,7 +133,7 @@ try {
       assert.ok(!text.includes(LOGIN.password), `${init.method ?? 'GET'} ${path} says it`);
       return r.status;
     };
-    for (const path of ['/api/usenet/provider', '/api/usenet/altmount', '/api/status?fresh=1', '/api/setup/state', '/api/config', '/api/entry-styles',
+    for (const path of ['/api/usenet/provider', '/api/usenet/reactor', '/api/status?fresh=1', '/api/setup/state', '/api/config', '/api/entry-styles',
       '/api/indexers', '/api/indexers/table', '/api/indexers/failing', '/api/distributor-settings', '/api/profiles', '/api/install/link', '/api/lookups',
       '/api/helper', '/api/version', '/api/auth/status', '/api/auth/recovery']) assert.equal(await said(path), 200, path);
     const post = (body) => said('/api/usenet/provider', { method: 'POST', body: JSON.stringify({ ...noUsername(locked), connections: 20, ...body }) });

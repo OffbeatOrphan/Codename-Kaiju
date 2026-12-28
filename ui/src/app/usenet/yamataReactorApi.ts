@@ -14,7 +14,6 @@ type EngineReply = {
   ok?: boolean;
   state?: string;
   detail?: string;
-  builtIn?: boolean;
   backend?: EngineBackendId;
   reactor?: YamataReactorHealthView;
   message?: string;
@@ -27,7 +26,7 @@ const tuningWhy = (status: number, body: TuningReply) =>
     : sanitizeUserFacingReactorText(body.error ?? body.message ?? `Codename: Kaiju answered ${status}.`);
 
 export async function loadUsenetEngineStatus(): Promise<UsenetEngineStatus> {
-  const r = await api<EngineReply>('/api/usenet/altmount');
+  const r = await api<EngineReply>('/api/usenet/reactor');
   if (r.status !== 200 || typeof r.body?.state !== 'string') {
     return {
       ok: false,
@@ -39,7 +38,6 @@ export async function loadUsenetEngineStatus(): Promise<UsenetEngineStatus> {
     ok: r.body.ok === true,
     state: r.body.state,
     detail: r.body.detail,
-    builtIn: r.body.builtIn,
     backend: r.body.backend,
     reactor: r.body.reactor,
   };

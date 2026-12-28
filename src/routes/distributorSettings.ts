@@ -1,11 +1,9 @@
 /**
  * Distributor tuning routes — /api/distributor-settings
  *
- *   GET    /api/distributor-settings       — Current effective values, defaults, saved overrides, and inUse flag
+ *   GET    /api/distributor-settings       — Current effective values, defaults, and saved overrides
  *   PUT    /api/distributor-settings       — Validate, save overrides to config.json, and push to the Distributor
  *   DELETE /api/distributor-settings       — Reset all overrides to {} (defaults) and push to the Distributor
- *
- * Never reads or returns `configData.distributor.altmountLogin` (secret).
  */
 
 import { Router } from 'express';
@@ -22,7 +20,6 @@ export interface DistributorSettingsDeps {
   saveOverrides: (overrides: DistributorSettings) => void;
   /** Sends updated settings to the Distributor if running. Resolves to an error string, or '' on success. */
   configure: () => Promise<string>;
-  inUse: () => boolean;
 }
 
 /** The Distributor is the Yamata Reactor to users. */
@@ -45,7 +42,6 @@ export function createDistributorSettingsRoutes(deps: DistributorSettingsDeps): 
       settings: effectiveDistributorSettings(overrides),
       defaults: { ...DISTRIBUTOR_SETTINGS_DEFAULTS },
       overrides,
-      inUse: deps.inUse(),
     });
   });
 
@@ -68,7 +64,6 @@ export function createDistributorSettingsRoutes(deps: DistributorSettingsDeps): 
       settings: parsed.effective,
       defaults: { ...DISTRIBUTOR_SETTINGS_DEFAULTS },
       overrides: parsed.overrides,
-      inUse: deps.inUse(),
       ...(problem ? { warning: `Saved, but ${problem}` } : {}),
     });
   });
@@ -85,7 +80,6 @@ export function createDistributorSettingsRoutes(deps: DistributorSettingsDeps): 
       settings: effectiveDistributorSettings({}),
       defaults: { ...DISTRIBUTOR_SETTINGS_DEFAULTS },
       overrides: {},
-      inUse: deps.inUse(),
       ...(problem ? { warning: `Reset to defaults, but ${problem}` } : {}),
     });
   }

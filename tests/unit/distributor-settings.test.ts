@@ -16,7 +16,7 @@ import {
 import { createDistributorSettingsRoutes } from '../../src/routes/distributorSettings.ts';
 
 async function withServer(
-  opts: { inUse?: boolean; configure?: () => Promise<string> } = {},
+  opts: { configure?: () => Promise<string> } = {},
   run: (ctx: {
     call: (method: string, path?: string, body?: unknown) => Promise<{ status: number; text: string; json: any }>;
     configureCalls: () => number;
@@ -42,7 +42,6 @@ async function withServer(
         calls++;
         return opts.configure ? opts.configure() : '';
       },
-      inUse: () => opts.inUse ?? true,
     }),
   );
 
@@ -75,11 +74,10 @@ async function withServer(
   }
 }
 
-test('GET returns the exact defaults and the inUse flag', async () => {
-  await withServer({ inUse: true }, async ({ call }) => {
+test('GET returns the exact defaults', async () => {
+  await withServer({}, async ({ call }) => {
     const res = await call('GET');
     assert.equal(res.status, 200);
-    assert.equal(res.json.inUse, true);
     assert.deepEqual(res.json.overrides, {});
     assert.deepEqual(res.json.defaults, DISTRIBUTOR_SETTINGS_DEFAULTS);
     assert.deepEqual(res.json.settings, {
@@ -98,7 +96,7 @@ test('GET returns the exact defaults and the inUse flag', async () => {
 });
 
 test('PUT valid settings saves to configData, persists to disk and calls configure()', async () => {
-  await withServer({ inUse: true }, async ({ call, configureCalls }) => {
+  await withServer({}, async ({ call, configureCalls }) => {
     const updated = {
       piece_inflight: 8,
       stat_inflight: 20,
@@ -220,7 +218,7 @@ test('PUT rejects every out-of-range, cross-field, type, and unknown-key violati
 
 test('non-fatal configure() error still saves settings and reports warning cleanly', async () => {
   await withServer(
-    { inUse: true, configure: async () => 'the Distributor is not running' },
+    { configure: async () => 'the Distributor is not running' },
     async ({ call, configureCalls }) => {
       const res = await call('PUT', '', { piece_inflight: 6 });
       assert.equal(res.status, 200);
@@ -235,7 +233,7 @@ test('non-fatal configure() error still saves settings and reports warning clean
 });
 
 test('DELETE resets to the defaults; a PUT keeps every number it leaves out', async () => {
-  await withServer({ inUse: false }, async ({ call, configureCalls }) => {
+  await withServer({}, async ({ call, configureCalls }) => {
     configData.distributor = {
       settings: { piece_inflight: 12, check_ahead: false, retry_late_sec: 1.5 },
     };
@@ -265,7 +263,7 @@ test('DELETE resets to the defaults; a PUT keeps every number it leaves out', as
 
 // The reset is DELETE: the POST alias no page called is gone, and asking it changes nothing.
 test('POST /reset is not a route: the overrides stay', async () => {
-  await withServer({ inUse: false }, async ({ call, configureCalls }) => {
+  await withServer({}, async ({ call, configureCalls }) => {
     configData.distributor = { settings: { piece_inflight: 12 } };
     const r = await call('POST', '/reset', {});
     assert.equal(r.status, 404);

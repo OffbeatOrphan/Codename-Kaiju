@@ -5,10 +5,47 @@
  * and custom fallbacks where the library has gaps.
  */
 
-import { Parser, type ParsedResult } from '@aiostreams/release-parser';
+import { Parser, handlers as defaultHandlers, type Handler, type ParsedResult } from '@aiostreams/release-parser';
 import { keptByName } from '../utils/keptByName.js';
 
-const releaseParser = new Parser().addDefaultHandlers();
+/** Maximum items a single numeric range expands to inside the release parser, per field. */
+const MAX_PARSER_RANGE: Record<string, number> = {
+  seasons: 200,
+  volumes: 200,
+  episodes: 2000,
+};
+
+/** Whether a matched two-number range spans more than `cap` items. */
+function rangeExceedsCap(text: string, cap: number): boolean {
+  const nums = text.match(/\d+/g);
+  if (!nums || nums.length !== 2) return false;
+  const lo = Number(nums[0]), hi = Number(nums[1]);
+  return hi > lo && (!Number.isFinite(hi - lo) || hi - lo > cap);
+}
+
+/** Wraps range-expanding handlers so spans past MAX_PARSER_RANGE are dropped before array expansion. */
+function boundRangeHandler(handler: Handler): Handler {
+  const cap = MAX_PARSER_RANGE[handler.field];
+  if (cap === undefined || !handler.transform) return handler;
+  const orig = handler.transform;
+  const isCapComposite = handler.pattern?.source.includes('caa?p') ?? false;
+  return {
+    ...handler,
+    transform: (title, m, result) => {
+      if (typeof m.value === 'string' && rangeExceedsCap(m.value, cap)) {
+        m.value = null;
+        return;
+      }
+      if (isCapComposite && m.mValue && rangeExceedsCap(m.mValue, cap)) {
+        m.value = null;
+        return;
+      }
+      orig(title, m, result);
+    },
+  };
+}
+
+const releaseParser = new Parser().addHandlers(defaultHandlers.map(boundRangeHandler));
 
 // ISO 639-1 code → display name mapping for language detection
 const LANG_CODE_TO_DISPLAY: Record<string, string> = {
@@ -81,6 +118,11 @@ function forParser(title: string): string {
   return capped;
 }
 
+/** Single entry point into the release parser so every caller shares length, slow-letter, and range bounds. */
+function parseRelease(title: string): ParsedResult {
+  return releaseParser.parse(forParser(title));
+}
+
 const readMetadataCached = keptByName(readMetadata);
 
 /** A release name's metadata, kept by the name: read only, as every caller gets the same object. */
@@ -94,7 +136,7 @@ function readMetadata(title: string): ParsedMetadata {
   // end-of-title with nothing after; trailing dashes/spaces are always
   // indexer-side formatting artifacts.
   const cleanedTitle = title.replace(/[\s\-]+$/, '');
-  const parsed = releaseParser.parse(forParser(cleanedTitle));
+  const parsed = parseRelease(cleanedTitle);
 
   return {
     resolution: parseResolution(parsed, title),
@@ -386,12 +428,17 @@ export function parseReleaseGroup(title: string): string {
 
 // ── Clean Title ──────────────────────────────────────────────────────
 
+const MAX_CLEAN_TITLE_EPISODES = 10;
+
 function buildCleanTitle(parsed: ParsedResult): string {
   let title = parsed.title ?? 'Unknown';
   if (parsed.seasons && parsed.seasons.length > 0) {
     const s = String(parsed.seasons[0]).padStart(2, '0');
     if (parsed.episodes && parsed.episodes.length > 0) {
-      const eps = parsed.episodes.map((e: number) => 'E' + String(e).padStart(2, '0')).join('');
+      const pad = (e: number) => 'E' + String(e).padStart(2, '0');
+      const eps = parsed.episodes.length > MAX_CLEAN_TITLE_EPISODES
+        ? `${pad(parsed.episodes[0])}-${pad(parsed.episodes[parsed.episodes.length - 1])}`
+        : parsed.episodes.map(pad).join('');
       title += ` S${s}${eps}`;
     } else {
       title += ` S${s}`;
@@ -405,7 +452,7 @@ export function parseCleanTitle(title: string): string {
 }
 
 export function parseYear(title: string): string | undefined {
-  return releaseParser.parse(forParser(title)).year;
+  return parseRelease(title).year;
 }
 
 /**
@@ -415,7 +462,7 @@ export function parseYear(title: string): string | undefined {
  * the full search pipeline that normally tags pack results upstream.
  */
 export function parseSeasonPack(title: string): boolean {
-  const parsed = releaseParser.parse(forParser(title));
+  const parsed = parseRelease(title);
   return (parsed.seasons?.length ?? 0) > 0 && (parsed.episodes?.length ?? 0) === 0;
 }
 

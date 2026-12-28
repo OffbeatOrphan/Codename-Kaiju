@@ -16,7 +16,7 @@ import { lookupFailed, mayPass } from './failedLookups.js';
 export const STEP_LOG_TAG = '[KAIJU-STEP]';
 
 export const STEP_NAMES = [
-  'indexer_page', 'play_check', 'nzb_fetch', 'unscramble', 'upload', 'import_wait', 'first_byte', 'played', 'play_failed',
+  'indexer_page', 'play_check', 'nzb_fetch', 'import_wait', 'first_byte', 'played', 'play_failed',
   // The stream list's own steps: the whole request (`list`, with the process trace), then its parts.
   'list', 'list_filter', 'list_sort', 'list_build', 'regeneration_group', 'head_start',
   // The title lookup's lines, dev switch only: what it waited for and the whole of it, and each request to a title place.

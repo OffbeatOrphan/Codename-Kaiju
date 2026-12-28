@@ -16,7 +16,7 @@ import { assertBytes } from '../integration/parity/bytes.mjs';
 
 const redirected = redirectConfigDir('ck-kaiju-doorway-');
 
-const { configData, PLAYING_FILE } = await import('../../src/config/index.ts');
+const { PLAYING_FILE } = await import('../../src/config/index.ts');
 const { createKaijuBackend, setKaijuBackendForTests } = await import('../../src/backends/index.ts');
 const { createPlayStreamRoutes } = await import('../../src/routes/play.ts');
 const { mountPlayerLinks } = await import('../../src/addon/stremioRoutes.ts');
@@ -106,7 +106,7 @@ before(async () => {
   mountPlayerLinks(app, {
     meta: { manifest: { id: 'a', name: 'A' }, resolveBaseUrl: () => baseUrl, getContext: () => undefined, profileNameOf: () => undefined },
     addon: { manifest: () => ({ id: 'a' }), streams: async () => ({ streams: [] }) },
-    playRoutes: createPlayStreamRoutes({ config: configData as any, handleStream: async () => {} }),
+    playRoutes: createPlayStreamRoutes({ handleStream: async () => {} }),
     validateManifestKey: (req, res, next) => { if (req.params.manifestKey === 'biome-alpha') next(); else res.status(404).json({ error: 'Not found' }); },
     rememberPlayerAddressOf: (_req, _res, next) => next(),
     contextMiddleware: () => (_req, _res, next) => next(),
@@ -324,7 +324,7 @@ test('resolveBaseUrl and /play/v _fb validation clamp X-Forwarded-Proto, reject 
   mountPlayerLinks(proxyApp, {
     meta: { manifest: { id: 'a', name: 'A' }, resolveBaseUrl, getContext: () => undefined, profileNameOf: () => undefined },
     addon: { manifest: () => ({ id: 'a' }), streams: async () => ({ streams: [] }) },
-    playRoutes: createPlayStreamRoutes({ config: configData as any, handleStream: async () => {} }),
+    playRoutes: createPlayStreamRoutes({ handleStream: async () => {} }),
     validateManifestKey: (req, res, next) => {
       if (req.params.manifestKey === 'biome-alpha') next();
       else res.status(404).json({ error: 'Not found' });

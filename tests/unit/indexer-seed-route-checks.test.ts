@@ -116,3 +116,19 @@ test('Add indexer answers when a saved entry has a name that is no text', async 
   await captureLogs(async () => { same = await post('/add', { name: 'new ONE', url: 'http://127.0.0.1:9/new/api', apiKey: 'k' }); });
   assert.equal(same?.status, 409);
 });
+
+test('Add indexer refuses a website that is not a web address, and saves one that is', async () => {
+  const { saved, post } = await routes();
+  for (const website of ['javascript:alert(1)', 'file:///etc/hosts', 7]) {
+    const r = await post('/add', { name: 'Bad site', url: 'http://127.0.0.1:9/api', apiKey: 'k', website });
+    assert.equal(r.status, 400, String(website));
+    assert.equal(r.json.ok, false);
+    assert.deepEqual(saved, []);
+  }
+  let ok: Awaited<ReturnType<typeof post>> | undefined;
+  await captureLogs(async () => {
+    ok = await post('/add', { name: 'Good site', url: 'http://127.0.0.1:9/api', apiKey: 'k', website: 'https://indexer.example/profile' });
+  });
+  assert.equal(ok?.status, 200, JSON.stringify(ok?.json));
+  assert.equal(saved[0]?.website, 'https://indexer.example/profile');
+});

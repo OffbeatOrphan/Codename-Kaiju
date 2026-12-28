@@ -125,7 +125,7 @@ function Connections({ data, now, checking, onCheck }: { data: StatusData | null
   const c = data?.connections;
   const rows: { name: string; tone: StateTone; state: string; detail?: string; to?: { label: string; path: string }; }[] = c
     ? [
-        { name: c.altmount.label ?? 'Streaming', ...c.altmount },
+        { name: c.reactor.label ?? 'Streaming', ...c.reactor },
         { name: 'Usenet provider', ...c.provider, to: c.provider.tone === 'ok' ? undefined : { label: c.provider.tone === 'off' ? 'Add provider' : 'Fix provider', path: '/usenet' } },
         { name: 'Indexers', ...c.indexers, to: c.indexers.tone === 'ok' ? undefined : { label: c.indexers.tone === 'off' ? 'Add an indexer' : 'Open indexers', path: '/indexers' } },
         {

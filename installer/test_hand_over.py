@@ -65,9 +65,9 @@ class ServiceLaptop(LookingLaptop):
         with open(os.path.join(self.root, path), 'rb') as f:
             return f.read()
 
-    def run(self, argv, cwd=None):
+    def run(self, argv, cwd=None, limit=None, env=None):
         if argv[0] != 'systemctl':
-            return super().run(argv, cwd)
+            return super().run(argv, cwd, limit, env)
         self.ran.append(list(argv))
         if argv[1] == 'daemon-reload':
             self.loaded = self.read(UNIT)

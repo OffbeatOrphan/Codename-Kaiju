@@ -192,7 +192,7 @@ export function clearResolvedSessions(): void {
   }
 }
 
-/** Cancel all running Play entry sessions (called on settings change). */
+/** Cancel all running Play entry sessions (used by tests to reset active hunts). */
 export function cancelAllPlayEntryWalks(): void {
   const activeCount = activeSessions.size;
   if (activeCount > 0) {

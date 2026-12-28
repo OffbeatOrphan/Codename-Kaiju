@@ -20,7 +20,6 @@ export interface UsenetEngineStatus {
   ok: boolean;
   state: string;
   detail?: string;
-  builtIn?: boolean;
   backend?: EngineBackendId;
   reactor?: YamataReactorHealthView;
 }

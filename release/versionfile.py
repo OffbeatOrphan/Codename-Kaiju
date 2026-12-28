@@ -1,6 +1,5 @@
 """The Version file's format, its one home: a JSON asset of a Version's GitHub Release,
-draft or published, naming the Version's number, its commit and the fingerprint of Codename: Kaiju's image (up to 0.8.0,
-which ran AltMount in a second container, of AltMount's too: `altmount`);
+draft or published, naming the Version's number, its commit and the fingerprint of Codename: Kaiju's image;
 also the Release's other files by fingerprint (PARTS) and where to look for Versions from then on (`place`).
 Programs already on computers read it, so its fields' meaning never changes. The file's name,
 the image's field and the helper's file name are never renamed.
@@ -46,13 +45,12 @@ def fingerprint(data):
     return 'sha256:' + hashlib.sha256(data).hexdigest()
 
 
-def text(number, commit, codename_kaiju, files, place, altmount=None):
+def text(number, commit, codename_kaiju, files, place):
     """The Version file of Version `number`, made at `commit`, its image named by fingerprint. `files`: {name: bytes}
-    of the Release's files, holding every one of PARTS; `place`: the address of the Releases list; `altmount`: AltMount's
-    image, which only a Version up to 0.8.0 names."""
+    of the Release's files, holding every one of PARTS; `place`: the address of the Releases list."""
     parts = {part: fingerprint(files[name]) for part, name in PARTS.items()}
-    return json.dumps({'version': number, 'commit': commit, 'codename_kaiju': codename_kaiju,
-                       **({'altmount': altmount} if altmount else {}), **parts, 'place': place}, indent=2) + '\n'
+    return json.dumps({'version': number, 'commit': commit, 'codename_kaiju': codename_kaiju, **parts, 'place': place},
+                      indent=2) + '\n'
 
 
 def fault(v, number):
@@ -63,9 +61,8 @@ def fault(v, number):
         return f"it names Version {v.get('version')}"
     if not re.fullmatch(r'[0-9a-f]{40}', str(v.get('commit'))):
         return 'its commit is not a commit id'
-    for key in ('codename_kaiju', *(['altmount'] if 'altmount' in v else [])):
-        if not fingerprint_of(v.get(key)):
-            return f'its {key} does not name an image by its fingerprint'
+    if not fingerprint_of(v.get('codename_kaiju')):
+        return 'its codename_kaiju does not name an image by its fingerprint'
     for part in PARTS:
         if part in v and not re.fullmatch(DIGEST, str(v[part])):
             return f'its {part} is not a fingerprint'

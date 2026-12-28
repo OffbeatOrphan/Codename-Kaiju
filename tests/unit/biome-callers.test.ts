@@ -100,7 +100,7 @@ async function makeIndexer(name: string, offered: Offered[], { held = false, bac
 }
 
 const app = express();
-app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ config, handleStream }));
+app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ handleStream }));
 const base = await listen(app);
 
 const PICKS: BiomePicks = {

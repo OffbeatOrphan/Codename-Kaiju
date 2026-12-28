@@ -39,8 +39,7 @@ export interface StatusData {
   verdict: Verdict;
   connections: {
     checkedAt: string;
-    /** The Backend's state; the field keeps its first name. */
-    altmount: Connection;
+    reactor: Connection;
     provider: Connection;
     indexers: Connection & { list: { name: string; tone: 'ok' | 'danger'; message: string }[]; off: number };
     lookups: Connection & { tmdb: Tone; tvdb: Tone };

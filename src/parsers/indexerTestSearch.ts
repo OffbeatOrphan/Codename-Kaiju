@@ -8,8 +8,9 @@
  */
 
 import { BodyTooLargeError, limits } from '../limits.js';
+import { parseNewznabErrorTag } from './newznabClient.js';
 
-export type FetchLike = (url: string, options?: { headers?: Record<string, string>; signal?: AbortSignal; maxBytes?: number; local?: boolean })
+export type FetchLike = (url: string, options?: { headers?: Record<string, string>; signal?: AbortSignal; maxBytes?: number; local?: boolean; firstHopLocal?: boolean })
   => Promise<{ ok: boolean; status: number; statusText: string; text: () => Promise<string> }>;
 
 export interface TestSearch { ok: boolean; message: string; results?: number }
@@ -24,7 +25,13 @@ export async function runTestSearch(fetchFn: FetchLike, url: string, apiKey: str
   const searchUrl = `${url}?t=search&apikey=${encodeURIComponent(apiKey)}&q=test&limit=10`;
   let status: number, statusText: string, body: string;
   try {
-    const r = await fetchFn(searchUrl, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(15_000), maxBytes: limits.indexerAnswerBytes, local });
+    const r = await fetchFn(searchUrl, {
+      headers: { 'User-Agent': userAgent },
+      signal: AbortSignal.timeout(15_000),
+      maxBytes: limits.indexerAnswerBytes,
+      local,
+      ...(local ? { firstHopLocal: true } : {}),
+    });
     ({ status, statusText } = r);
     body = await r.text();
   } catch (e) {
@@ -33,8 +40,8 @@ export async function runTestSearch(fetchFn: FetchLike, url: string, apiKey: str
     const why = err?.name === 'TimeoutError' ? 'no answer in 15 seconds' : err?.cause?.code ?? err?.message ?? 'no answer';
     return { ok: false, message: `Test search failed: couldn't reach ${host(url)} (${why}). Check the API address.` };
   }
-  const error = /<error\b[^>]*\bdescription="([^"]*)"/i.exec(body);
-  if (error) return { ok: false, message: `Test search failed: the indexer answered “${unescapeXml(error[1])}”.` };
+  const error = parseNewznabErrorTag(body);
+  if (error?.description !== undefined) return { ok: false, message: `Test search failed: the indexer answered “${unescapeXml(error.description)}”.` };
   if (status < 200 || status >= 300) {
     return { ok: false, message: `Test search failed: the indexer answered ${status}${statusText ? ` ${statusText}` : ''}.` };
   }

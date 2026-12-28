@@ -7,7 +7,7 @@ import type { Request, Response } from 'express';
 import { noSavedSecretsInWords } from '../../src/config/savedSecrets.ts';
 import { configData } from '../../src/config/index.ts';
 
-const saved = { approvedAddresses: configData.approvedAddresses, healthChecks: configData.healthChecks, altmountApiKey: configData.altmountApiKey, altmountUrl: configData.altmountUrl, altmountBuiltIn: configData.altmountBuiltIn };
+const saved = { approvedAddresses: configData.approvedAddresses, healthChecks: configData.healthChecks };
 after(() => { Object.assign(configData, saved); });
 
 /** The message as a route's answer gives it, with this password saved and these addresses approved. */
@@ -43,14 +43,6 @@ test('a password that is, or holds, an approved address is taken out', () => {
 test('a password written in base64 or in small-letter address signs is taken out too', () => {
   assert.equal(said(`Refused: Basic ${Buffer.from('a/long+password').toString('base64')}`, 'a/long+password'), 'Refused: Basic •••');
   assert.equal(said('Refused: a%2flong%2bpassword', 'a/long+password'), 'Refused: •••');
-});
-
-test('what an upgraded config still holds of AltMount is taken out too: its key, its address\'s login, its built-in login', () => {
-  Object.assign(configData, {
-    altmountApiKey: 'synthetic-old-key', altmountUrl: 'http://old-user:synthetic-old-login@altmount.example:8080',
-    altmountBuiltIn: { username: 'kaiju', password: 'synthetic-built-in' },
-  });
-  assert.equal(said('Refused: synthetic-old-key, synthetic-old-login, synthetic-built-in', 'unrelated-password'), 'Refused: •••, •••, •••');
 });
 
 test('loginError and login_error fields inside nested API answers have saved secrets scrubbed in every encoded form', () => {

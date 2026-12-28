@@ -9,7 +9,6 @@
  * the priority dedup.
  */
 
-import { config } from '../config/index.js';
 import { SEARCH_SWITCHES } from '../config/searchSwitches.js';
 import { isBareArchivePart, matchedJunkKind, safeLogTitle, JUNK_EMOJI } from './junkFilter.js';
 import { named } from '../utils/appLog.js';

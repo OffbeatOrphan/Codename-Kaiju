@@ -96,11 +96,11 @@ class TheInstall(SetUp):
             self.put(f'{PLACE}/{left}', b'{}')
         real, seen = self.laptop.run, []
 
-        def run(argv, cwd=None):
+        def run(argv, cwd=None, **more):
             if argv[:2] == ['systemctl', 'restart']:
                 seen.append(sorted(os.listdir(self.at(PLACE))))
                 self.assertEqual(sorted(os.listdir(self.at(f'{PLACE}/last-working'))), ['codename-kaiju-helper.service', 'codename_kaiju.py'])
-            return real(argv, cwd)
+            return real(argv, cwd, **more)
         with mock.patch.object(self.laptop, 'run', run):
             self.installed()
         self.assertEqual(seen[0], ['codename_kaiju.py', 'last-working', 'now'])

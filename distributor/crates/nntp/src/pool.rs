@@ -252,7 +252,7 @@ struct State {
     workers: Vec<Worker>,
     /// Reserved from before the handshake until the socket closes, including QUIT. Each
     /// slot has one owner, a [`Slot`], in exactly one [`Role`]: `connecting`,
-    /// `closing`, or serving (the rest).
+    /// `closing`, `places`, or serving (the rest).
     slots: usize,
     /// Mirror of `slots` for tracking `replace`-displaced pools in `close`/`exclusive`.
     own_slots: Arc<AtomicUsize>,
@@ -261,6 +261,8 @@ struct State {
     connecting: usize,
     /// Sockets out of dispatch that are still open: saying QUIT or draining to close.
     closing_sockets: usize,
+    /// Slots held outside the pool by a [`Place`].
+    places: usize,
     closing: bool,
     /// `(limit, since)` after the provider turned a connect away while others were up.
     throttle: Option<(usize, Instant)>,
@@ -1954,7 +1956,7 @@ impl Pool {
                 {
                     let left = wait_until.saturating_duration_since(now);
                     Action::WaitRecovery(tokio::time::Instant::now() + left)
-                } else if full && state.serving() < state.slots {
+                } else if full && state.serving() + state.places < state.slots {
                     Action::Wait // one is saying goodbye
                 } else if full {
                     let idle = |w: &Worker| w.load.load(Ordering::Relaxed) == 0;
@@ -1963,8 +1965,10 @@ impl Pool {
                         // The provider may count it a while longer: its refusal then pauses nobody.
                         state.begin_recovery(1, now);
                         Action::Wait
-                    } else {
+                    } else if open {
                         Action::Ask
+                    } else {
+                        Action::Wait
                     }
                 } else {
                     let reservation = state.reserve_retry(self.config.max_connections, now);
@@ -2085,13 +2089,13 @@ impl Pool {
                 let full = state.slots >= self.limit(&state);
                 if !full && state.total_occupied() < self.config.max_connections {
                     state.reserve(1);
-                    drop(state);
                     let mut slot = self.slot(None);
-                    slot.closing();
+                    slot.set_role(&mut state, Role::Place);
+                    drop(state);
                     return Some(Place { slot });
                 }
                 // A place that is being taken or given up is waited for; else one without work is given up.
-                if full && state.serving() >= state.slots {
+                if full && state.serving() + state.places >= state.slots {
                     let idle = |w: &Worker| w.load.load(Ordering::Relaxed) == 0;
                     if let Some(at) = state.workers.iter().position(idle) {
                         state.workers.swap_remove(at);
@@ -3765,10 +3769,10 @@ impl Pool {
         }
     }
 
-    /// No request in flight, no connect running and no socket closing.
+    /// No request in flight, no connect running, no socket closing and no place held outside the pool.
     pub(crate) fn quiescent(&self) -> bool {
         let state = self.lock();
-        self.busy() == 0 && state.connecting == 0 && state.closing_sockets == 0
+        self.busy() == 0 && state.connecting == 0 && state.closing_sockets == 0 && state.places == 0
     }
 
     /// Production workers taking requests, and how many of them have none.
@@ -4255,6 +4259,8 @@ enum Role {
     Serving,
     /// Out of dispatch: saying QUIT or closing.
     Closing,
+    /// Held outside the pool by a [`Place`].
+    Place,
 }
 
 /// One provider slot, owned first by the handshake and then by the worker.
@@ -4405,11 +4411,13 @@ impl Slot {
         match self.role {
             Role::Connecting => state.connecting -= 1,
             Role::Closing => state.closing_sockets -= 1,
+            Role::Place => state.places -= 1,
             Role::Serving => {}
         }
         match role {
             Role::Connecting => state.connecting += 1,
             Role::Closing => state.closing_sockets += 1,
+            Role::Place => state.places += 1,
             Role::Serving => {}
         }
         self.role = role;
@@ -4465,6 +4473,7 @@ impl Drop for Slot {
             match self.role {
                 Role::Connecting => state.connecting -= 1,
                 Role::Closing => state.closing_sockets -= 1,
+                Role::Place => state.places -= 1,
                 Role::Serving => {}
             }
             // A probe that ended without a verdict lets the next connect go; any other
@@ -4492,8 +4501,8 @@ impl Drop for Slot {
     }
 }
 
-/// A place of the plan that [`Pool::place`] gave to a connection that is not the pool's own. The pool counts it as a
-/// connection that is closing, until this is dropped.
+/// A place of the plan that [`Pool::place`] gave to a connection that is not the pool's own. The pool counts it in
+/// its own role until this is dropped.
 pub struct Place {
     slot: Slot,
 }

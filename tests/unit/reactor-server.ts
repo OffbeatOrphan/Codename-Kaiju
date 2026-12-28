@@ -36,8 +36,10 @@ dns.lookup = (host, ...rest) => (host === 'localhost' ? lookup(host, ...rest) : 
 
 export const provider = { host: '127.0.0.1', port: 9, useTLS: false, username: 'someone', password: 'synthetic-word', connections: 7 };
 
-/** Starts it with `provider` saved. `login`: what the Reactor answers a login test. Always `stop()` it. */
-export async function startReactorServer(signal: AbortSignal, login: Record<string, unknown> = { ok: true }) {
+/** Starts it with `provider` saved. `login`: what the Reactor answers a login test. `config`: the settings file in place of
+ *  that one, null for none; `env`: set for the server too. Always `stop()` it. */
+export async function startReactorServer(signal: AbortSignal, login: Record<string, unknown> = { ok: true },
+  { config, env = {} }: { config?: Record<string, unknown> | null; env?: Record<string, string> } = {}) {
   const app = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-reactor-server-'));
   const at = (name: string) => path.join(app, name);
   fs.cpSync(path.join(REPO_ROOT, 'src'), at('src'), { recursive: true });
@@ -46,8 +48,10 @@ export async function startReactorServer(signal: AbortSignal, login: Record<stri
   fs.writeFileSync(at('reactor.cjs'), PROGRAM, { mode: 0o755 });
   fs.writeFileSync(at('offline.mjs'), OFFLINE);
   fs.writeFileSync(at('notes'), '');
-  fs.mkdirSync(at('config'));
-  fs.writeFileSync(at('config/config.json'), JSON.stringify({ indexers: [], healthChecks: { providers: [{ id: 'p', name: 'P', enabled: true, type: 'pool', ...provider }] } }));
+  if (config !== null) {
+    fs.mkdirSync(at('config'));
+    fs.writeFileSync(at('config/config.json'), JSON.stringify(config ?? { indexers: [], healthChecks: { providers: [{ id: 'p', name: 'P', enabled: true, type: 'pool', ...provider }] } }));
+  }
 
   const free = net.createServer().listen(0, '127.0.0.1');
   await new Promise(r => free.once('listening', r));
@@ -57,7 +61,7 @@ export async function startReactorServer(signal: AbortSignal, login: Record<stri
   const server = spawn(process.execPath, ['--import', './offline.mjs', '--import', 'tsx', 'src/server.ts'], {
     cwd: app, signal, stdio: ['ignore', 'pipe', 'pipe'],
     // The Go Distributor's program is there too, as in the image: running it would leave its own note.
-    env: { ...clean, PORT: String(port), ALTMOUNT_BUILT_IN: 'true', KAIJU_REACTOR_BIN: at('reactor.cjs'), KAIJU_DISTRIBUTOR_BIN: at('reactor.cjs'), STANDIN_NOTES: at('notes'), STANDIN_LOGIN: JSON.stringify(login) },
+    env: { ...clean, PORT: String(port), ALTMOUNT_BUILT_IN: 'true', KAIJU_REACTOR_BIN: at('reactor.cjs'), KAIJU_DISTRIBUTOR_BIN: at('reactor.cjs'), STANDIN_NOTES: at('notes'), STANDIN_LOGIN: JSON.stringify(login), ...env },
   });
   const ended = new Promise<number | null>(r => server.once('exit', r));
   server.on('error', () => {}); // the test's time was up
@@ -91,6 +95,8 @@ export async function startReactorServer(signal: AbortSignal, login: Record<stri
       look();
     }),
     log: () => log,
+    /** The settings file as it is now. */
+    saved: () => JSON.parse(fs.readFileSync(at('config/config.json'), 'utf8')) as Record<string, any>,
     startupCheck: () => JSON.parse(fs.readFileSync(at('config/startup-check.json'), 'utf8')),
     signUp: async () => { token = (await api('POST', '/api/auth/setup', { username: 'viewer', password: 'synthetic-password' })).token; },
     /** Waits for a line of the server's log. */

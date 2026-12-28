@@ -23,7 +23,7 @@ const wordsOf = (text: string) => [...text.matchAll(/[\p{L}\p{N}]+/gu)]
 /** The name with its title taken out, as the app reads the title: what is left are the tags. An x stands where it was,
  *  so that a name which begins with a tag's word can be told from one where the tag follows the title. */
 function withoutTitle(name: string, read: ParsedMetadata): string {
-  const title = wordsOf(read.cleanTitle.replace(/ S\d+(?:E\d+)*$/, '')).map((w) => w.word);
+  const title = wordsOf(read.cleanTitle.replace(/ S\d+(?:E\d+(?:-E\d+)?)*$/, '')).map((w) => w.word);
   const words = wordsOf(name);
   const first = words.findIndex((_, i) => title.length > 0 && title.every((word, n) => words[i + n]?.word === word));
   return first < 0 ? name : `${name.slice(0, words[first].start)}x${name.slice(words[first + title.length - 1].end)}`;

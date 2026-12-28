@@ -56,7 +56,7 @@ export function deduplicateAndPreFilter(allResults: any[], hasRemake?: boolean, 
 
 /**
  * User-preference-dependent processing: junk filter, dedup-by-url, then the asking Biome's answers alone, or while its
- * questions are not answered its Results settings (hidden resolutions, the prefer order, entries per resolution).
+ * questions are not answered its three old settings (hidden resolutions, the prefer order, entries per resolution).
  * Runs on every request (including cache hits) to reflect current settings.
  * Deprioritized packs (yearless remake season packs) are filtered separately
  * and appended after sorting but before the limit.
@@ -75,7 +75,7 @@ export function applyUserFilters(
   results = deduplicateByIndexerContent(results);
   results = deduplicateByUrl(results);
 
-  // The asking Device profile's Results settings (`resultsSettingsFor`); the default's without one.
+  // The asking Device profile's answers and three old settings (`resultsSettingsFor`); the default's without one.
   const filterConfig = options?.filters ?? config.filters;
   const picks = filterConfig?.picks;
   if (picks) {

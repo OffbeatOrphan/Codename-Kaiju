@@ -44,10 +44,10 @@ test('no NzbDAV client code is left', () => {
 });
 
 // The Node checks, archive readers and Unscramble went with AltMount: the Yamata Reactor does that work itself, on its own
-// connections. Only the NZB cache and the login test are left of src/health/.
+// connections. Only the NZB cache is left of src/health/.
 test('no Node Usenet client, archive reader or AltMount code is left', () => {
   assert.ok(!fs.existsSync(path.join(SRC, 'archive')), 'src/archive/ is back');
-  assert.deepEqual(fs.readdirSync(path.join(SRC, 'health')).sort(), ['nzbContentCache.ts', 'usenetLoginTest.ts']);
+  assert.deepEqual(fs.readdirSync(path.join(SRC, 'health')).sort(), ['nzbContentCache.ts']);
   assert.deepEqual(fs.readdirSync(path.join(SRC, 'distributor')).sort(), ['ipc.ts', 'program.ts', 'types.ts']);
 });
 

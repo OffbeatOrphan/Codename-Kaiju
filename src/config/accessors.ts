@@ -12,16 +12,9 @@
 import type { Config, SearchConfig, HealthCheckConfig, PlayConfig, FilterConfig } from '../types.js';
 import { defaultResultsSettings } from './resultsSettings.js';
 import { DEFAULT_ENTRY_STYLE, type EntryStyle } from './entryStyle.js';
-import { DEFAULT_ALTMOUNT_CATEGORY } from '../types.js';
 import { configData } from './schema.js';
 import { PLAY_WAIT_DEFAULTS } from '../play/timeoutDefaults.js';
 import { tuningEnv, tuningInt, type TuningNumber } from './tuning.js';
-
-/** Return env var value if set (non-empty), otherwise undefined. */
-function envStr(name: string): string | undefined {
-  const v = process.env[name];
-  return v !== undefined && v !== '' ? v : undefined;
-}
 
 /** Parse a value as an integer. Returns undefined if not set or invalid. */
 function intOf(v: string | undefined): number | undefined {
@@ -40,11 +33,6 @@ function oneOf<T extends string>(v: string | undefined, allowed: T[]): T | undef
   return v !== undefined && (allowed as string[]).includes(v) ? v as T : undefined;
 }
 
-/** Validate an env var against a list of allowed values. */
-function envEnum<T extends string>(name: string, allowed: T[]): T | undefined {
-  return oneOf(envStr(name), allowed);
-}
-
 // Export config in the format expected by the rest of the app
 export const config: Config = {
   get devDiagnostics() {
@@ -55,15 +43,6 @@ export const config: Config = {
   },
   get indexers() {
     return configData.indexers;
-  },
-  get altmountUrl() {
-    return envStr('ALTMOUNT_URL') || configData.altmountUrl;
-  },
-  get altmountApiKey() {
-    return envStr('ALTMOUNT_API_KEY') || configData.altmountApiKey;
-  },
-  get altmountCategory() {
-    return envStr('ALTMOUNT_CATEGORY') || configData.altmountCategory || DEFAULT_ALTMOUNT_CATEGORY;
   },
   /** The TMDB and TVDB keys. The search switches are fixed (searchSwitches.ts). */
   get searchConfig(): SearchConfig {

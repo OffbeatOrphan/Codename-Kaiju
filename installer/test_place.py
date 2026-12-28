@@ -38,7 +38,7 @@ class TheMove(Moving):
     def test_a_signed_version_moves_where_the_helper_looks_from_the_next_look_on(self):
         self.releases(self.release('0.1.2', says=NEW))
         self.releases(self.release('0.1.3', says=NEW), self.release('0.1.2', says=NEW), place=NEW)
-        self.run_helper(hours=6.1)
+        self.run_helper(hours=1.1)
         self.assertEqual((self.told()['place'], self.told()['version']), (NEW, '0.1.3'))
         del self.laptop.downloads[LIST]  # the old place is gone
         self.looks(NEW, '0.1.3')

@@ -1,7 +1,5 @@
-// An old config loads: the legacy text-search switch is dropped, an old config on the Play entry on a press gets the
-// Ambush once, and one that named AltMount plays through the Yamata Reactor, which gets the saved Usenet provider; the
-// config the UI reads and a page's save hold only what the pages show and the three old settings (the reduced shape). Settings
-// deleted before 0.2.0, the first release, are not dropped any more (0.2.0 did that, and nothing reads them).
+// A config that named AltMount plays through the Yamata Reactor, which gets the saved Usenet provider; the config the UI
+// reads and a page's save hold only what the pages show and the three old settings (the reduced shape).
 // Real config and settings routes over HTTP; the Backend is the fake Yamata Reactor.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -25,14 +23,12 @@ try {
   const dead = 'http://127.0.0.1:1';
 
   const provider = { id: 'p1', name: 'News', host: 'news.example', port: 563, useTLS: true, username: 'u', password: 'p', enabled: true, type: 'pool' };
-  // An old config: the Play entry on a press, an indexer opted out of the walk, per-indexer timeout fields, a
-  // health-check connection cap, and the legacy text-search switch.
   const old = { altmountUrl: oldBackend, altmountApiKey: 'synthetic-old-key',
     distributor: { settings: { piece_inflight: 4, kaiju_share_pct: 50, altmount_share_pct: 50 }, altmountLogin: { username: 'altmount', password: 'synthetic-old-password' } },
-    healthChecks: { providers: [provider], maxTotalConnections: 9, verifyTlsCertificates: false },
-    play: { whenToResolve: 'on-tile-selection', healthCheckIndexers: { Direct: false } },
-    indexers: [{ name: 'Direct', url: 'http://direct.example/api', apiKey: 'k', enabled: true, pagination: true, maxPages: 3, timeoutEnabled: false, timeout: 45 }],
-    searchConfig: { tmdbApiKey: 'synthetic-tmdb' }, useTextSearch: true };
+    healthChecks: { providers: [provider], verifyTlsCertificates: false },
+    play: { whenToResolve: 'on-results' },
+    indexers: [{ name: 'Direct', url: 'http://direct.example/api', apiKey: 'k', enabled: true, pagination: true, maxPages: 3 }],
+    searchConfig: { tmdbApiKey: 'synthetic-tmdb' } };
   fs.mkdirSync(root + '/config', { recursive: true });
   fs.writeFileSync(configFile, JSON.stringify(old));
 
@@ -64,8 +60,8 @@ try {
     await reactorPlays();
     const { providers, settings } = reactor.configs.at(-1);
     assert.deepEqual(providers.map(p => [p.id, p.host, p.port, p.tls, p.verifyTls, p.username, p.password]), [['p1', 'news.example', 563, true, false, 'u', 'p']]);
-    assert.deepEqual(settings, { piece_inflight: 4 }, 'AltMount\'s own numbers are gone');
-    assert.deepEqual(diskConfig().distributor, { settings: { piece_inflight: 4 } }, 'and so is the login made for it, on disk');
+    assert.equal(settings.piece_inflight, 4);
+    for (const k of ['altmountUrl', 'altmountApiKey', 'distributor']) assert.deepEqual(diskConfig()[k], old[k], `${k} is left in the file as it was`);
   });
 
   // The settings API holds the reduced settings shape: it never sends the browser hidden
@@ -88,28 +84,15 @@ try {
     assert.equal(d.entryStyle, 'compact', 'the page\'s own setting is saved');
   });
 
-  await check('an old config loses the legacy text-search switch, the connection cap and per-indexer timeout; pagination and the rest stay', async () => {
+  await check('the settings in use are kept as they were', async () => {
     const d = diskConfig();
-    assert.equal('useTextSearch' in d, false);
-    assert.equal('maxTotalConnections' in d.healthChecks, false);
-    assert.equal('timeoutEnabled' in d.indexers[0], false);
-    assert.equal('timeout' in d.indexers[0], false);
-    assert.equal(d.indexers[0].name, 'Direct'); assert.equal(d.indexers[0].pagination, true); assert.equal(d.indexers[0].maxPages, 3);
-    assert.equal(d.searchConfig.tmdbApiKey, 'synthetic-tmdb');
-    assert.deepEqual(d.healthChecks.providers, [provider]); assert.equal(d.healthChecks.verifyTlsCertificates, false);
+    for (const k of ['indexers', 'searchConfig', 'healthChecks', 'play']) assert.deepEqual(d[k], old[k], k);
   });
 
-  await check('an old config on the Play entry on a press gets the Ambush, and loses the opt-out of the walk', async () => {
-    assert.deepEqual(diskConfig().play, { whenToResolve: 'on-results' }, 'on disk');
-    const { json } = await call('GET', '/api/config');
-    assert.equal(json.play.whenToResolve, 'on-results', 'in the config the UI reads');
-  });
-
-  await check('the Ambush move runs once: a later choice of the Play entry on a press stays', async () => {
+  await check('a page\'s choice of the Play entry on a press is saved', async () => {
     const put = await call('PUT', '/api/settings', { play: { whenToResolve: 'on-tile-selection' } });
     assert.equal(put.status, 200);
     assert.equal(diskConfig().play.whenToResolve, 'on-tile-selection');
-    assert.equal(diskConfig().headStartMigrated, true);
   });
 
   await check('asking for another Backend changes nothing: the Yamata Reactor stays the Backend', async () => {

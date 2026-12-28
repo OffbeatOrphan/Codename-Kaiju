@@ -206,8 +206,6 @@ dns.lookup = (host, ...rest) => (host === 'localhost' ? lookup(host, ...rest) : 
   const app = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-s3-server-tls-'));
   after(() => fs.rmSync(app, { recursive: true, force: true }));
   fs.cpSync(path.join(REPO_ROOT, 'src'), path.join(app, 'src'), { recursive: true });
-  // Remove usenetLoginTest.ts in the temp copy to prove server.ts never loads it in kaiju mode.
-  fs.rmSync(path.join(app, 'src/health/usenetLoginTest.ts'), { force: true });
   for (const f of ['package.json', 'tsconfig.json']) fs.copyFileSync(path.join(REPO_ROOT, f), path.join(app, f));
   fs.symlinkSync(path.join(REPO_ROOT, 'node_modules'), path.join(app, 'node_modules'));
   const at = (name: string) => path.join(app, name);
@@ -223,10 +221,16 @@ dns.lookup = (host, ...rest) => (host === 'localhost' ? lookup(host, ...rest) : 
   const notes = () => (fs.existsSync(at('notes')) ? fs.readFileSync(at('notes'), 'utf8').trim().split('\n').map(l => JSON.parse(l) as { what: string; body?: any }) : []);
   const asked = (what: string) => notes().filter(n => n.what === what).map(n => n.body);
 
-  const free = net.createServer().listen(0, '127.0.0.1');
-  await new Promise(r => free.once('listening', r));
-  const { port } = free.address() as AddressInfo;
-  await new Promise(r => free.close(r));
+  // Below the range outgoing connections get their ports from (32768 up on Linux): a port of theirs, freed here, could be
+  // taken again in the seconds the server needs to start.
+  let port = 0;
+  for (let tries = 0; !port && tries < 50; tries++) {
+    const candidate = 20000 + Math.floor(Math.random() * 12000);
+    const free = net.createServer();
+    const listening = await new Promise<boolean>(r => { free.once('error', () => r(false)); free.listen(candidate, () => r(true)); });
+    if (listening) { await new Promise(r => free.close(r)); port = candidate; }
+  }
+  assert.ok(port, 'no free port found');
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(INDEXER_|HEALTH_CHECK_|ALTMOUNT|KAIJU_|NODE_TEST_CONTEXT|NODE_OPTIONS|BASE_URL)/.test(k)));
   const server = spawn(process.execPath, ['--import', './offline.mjs', '--import', 'tsx', 'src/server.ts'], {
     cwd: app, signal: t.signal, stdio: ['ignore', 'pipe', 'pipe'],

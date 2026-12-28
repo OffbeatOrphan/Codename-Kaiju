@@ -473,15 +473,6 @@ impl ApiError {
             "as many are under way as the limit allows",
         )
     }
-
-    #[must_use]
-    pub fn not_built() -> Self {
-        Self::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "not_implemented",
-            "not built yet",
-        )
-    }
 }
 
 impl IntoResponse for ApiError {

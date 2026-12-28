@@ -14,7 +14,6 @@ import { captureLogs } from './capture-logs.ts';
 import { assertBytes } from '../integration/parity/bytes.mjs';
 
 const redirected = redirectConfigDir('ck-stream-meter-');
-const { configData } = await import('../../src/config/index.ts');
 const { createKaijuBackend, setKaijuBackendForTests } = await import('../../src/backends/index.ts');
 const { createPlayStreamRoutes } = await import('../../src/routes/play.ts');
 const { StreamMeter, LONGEST_KEPT, MAX_WAIT_LINES } = await import('../../src/play/streamMeter.ts');
@@ -171,7 +170,7 @@ before(async () => {
   const web = express();
   // A player that is gone before its request reaches the video's route.
   web.use((req, res, next) => { if (!req.headers['x-left']) { next(); return; } res.once('close', () => { next(); leftCame(); }); req.socket.destroy(); });
-  web.use('/:manifestKey/play', createPlayStreamRoutes({ config: configData as any, handleStream: async () => {} }));
+  web.use('/:manifestKey/play', createPlayStreamRoutes({ handleStream: async () => {} }));
   // A small buffer: every piece fills the connection, and more goes on only when it has drained.
   app = http.createServer({ highWaterMark: 1 }, web);
   await new Promise<void>(r => app.listen(0, '127.0.0.1', r));

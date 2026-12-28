@@ -121,7 +121,7 @@ test('runtime config/state writers create 0o600 files and tighten pre-existing 0
     configDir: startupDir,
     version: '0.5.1',
     settingsLost: () => null,
-    altmount: async () => ({ ok: true, message: '' }),
+    reactor: async () => ({ ok: true, message: '' }),
     providerLogin: () => null,
     testLogin: async () => ({ ok: true, message: '' }),
   }));

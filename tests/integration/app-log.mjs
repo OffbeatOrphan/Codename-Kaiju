@@ -43,6 +43,7 @@ const SECRETS = {
   'the password in an indexer\'s address': 'marked-address-password', 'the key in an indexer\'s address': 'marked-address-key',
   'the password an older Version made for AltMount': 'marked-old-altmount-password', 'the Distributor\'s old login': 'marked-old-distributor-password', 'the TMDB key': TMDB_KEY, 'the TVDB key': TVDB_KEY, 'the login\'s password': VIEWER.password,
   'the key an oversized indexer was sent': 'marked-big-indexer-key', 'the password in a refused address': 'marked-refused-password', 'the key in a refused address': 'marked-refused-key',
+  'a typed redirect key': 'marked-typed-redirect-key',
 };
 /** Words only the titles, their releases and the usernames hold. */
 const NAMES = ['quokkazilla', 'wombatron', 'QZGRP', FILM, SHOW, VIEWER.username, 'marked-news-user', 'marked-path-word'];
@@ -75,9 +76,18 @@ try {
   const cinemeta = await createFakeCinemeta(listen, capture('movie-tt7286456.json'), capture(shows));
   cinemeta.add(FILM, { name: 'Quokkazilla Returns', year: '2023' });
   cinemeta.addShow(SHOW, { name: 'Wombatron Nights', year: '2021', episodes: [1, 2, 3].map((episode) => ({ season: 1, episode })) });
-  // A site whose answers redirect to one whose address holds a key, and a link that is gone.
+  // A site whose answers redirect to one whose address holds a key in its path and query, a code-300 reply echoing a key, and a link that is gone.
   const gone = await listen((req, res) => { res.writeHead(404); res.end('gone'); });
-  const moved = await listen((req, res) => { res.writeHead(302, { Location: `${gone}/moved/nzb?apikey=${SECRETS["a link's own key"]}` }); res.end(); });
+  const moved = await listen((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const echoed = u.searchParams.get('apikey') || SECRETS["a link's own key"];
+    res.writeHead(302, { Location: `${gone}/moved/${encodeURIComponent(echoed)}/nzb?apikey=${encodeURIComponent(echoed)}` });
+    res.end();
+  });
+  const code300 = await listen((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    res.end(`<?xml version="1.0" encoding="UTF-8"?><error code="300" description="No such item for ${SECRETS['the repeating indexer\'s key']}"/>`);
+  });
   // An indexer that finds nothing and says so with the words and the key it was sent, as an error of its own.
   const repeating = await listen((req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1'), asked = u.searchParams;
@@ -115,6 +125,7 @@ try {
     return { title, size: Math.round((2 - i * 0.6) * GB), tag: `qzsaid${i}`, link: keyed(backend.addRefused(`qzsaid${i}`, title, 'no_video', said)) };
   }));
   films.push({ title: 'Quokkazilla.Returns.2023.720p.WEB-DL.x264-QZGRPBIGNZB', size: Math.round(0.3 * GB), tag: 'qzbig', link: `${oversizedNzb}/big.nzb?apikey=${key}` });
+  films.push({ title: 'Quokkazilla.Returns.2023.720p.WEB-DL.x264-QZGRP300', size: Math.round(0.25 * GB), tag: 'qz300', link: `${code300}/gone.nzb?apikey=${key}` });
   films[3].link = keyed(backend.addMovie('qz3', films[3].title, bytes('qz3')));
   films[4].link = keyed(backend.addMovie('qz4', films[4].title, bytes('qz4')));
   const episodes = [{ title: 'Wombatron.Nights.S01E02.1080p.WEB-DL.x264-QZGRP', size: 2 * GB, tag: 'wn1' }, { title: 'Wombatron.Nights.S01E02.720p.WEB-DL.x264-QZGRP', size: GB, tag: 'wn2' }];
@@ -157,6 +168,7 @@ try {
     await call(`/stremio/${installKey}/stream/movie/%E0%A4%A.json?apikey=${SECRETS['the indexer key']}`);
     await call('/api/settings', { method: 'PUT', body: `{"apiKey":"${SECRETS['the indexer key']}", broken` });
     await post('/api/indexers/add', { name: 'Gone indexer', url: `${gone}/api`, apiKey: SECRETS['the indexer key'] });
+    await post('/api/indexers/add', { name: 'Moved indexer', url: `${moved}/api`, apiKey: SECRETS['a typed redirect key'] });
     await post('/api/usenet/provider', { host: news.host, port: 9, useTLS: false, username: 'marked-news-user', password: SECRETS['the Usenet password'], connections: 4 });
     await post('/api/auth/login', { ...VIEWER, password: SECRETS['the Usenet password'] });
     await post('/api/auth/recovery', { proof: { kind: 'provider-password', value: 'typed-now' }, username: VIEWER.username, password: VIEWER.password });
@@ -175,6 +187,12 @@ try {
     assert.deepEqual(log.split('\n').map((line) => [marksIn(line, SECRETS), line]).filter(([marks]) => marks.length), [], 'no key or password is in the log');
     const queries = log.split('\n').filter((l) => /[a-z]+:\/\/[^\s"']*\?[^\s"'*]/i.test(l) || /\/[\w.%-]+\?\w+=/.test(l));
     assert.deepEqual(queries, [], 'no web address keeps its query');
+    for (const file of ['stats.json', 'dead-nzbs.json']) {
+      const full = `${root}/config/${file}`;
+      if (fs.existsSync(full)) {
+        assert.deepEqual(marksIn(fs.readFileSync(full, 'utf8'), SECRETS), [], `no saved key or password is in config/${file}`);
+      }
+    }
   };
   const noName = (log) => { for (const n of NAMES) assert.deepEqual(linesWith(log, n).slice(0, 12), [], `"${n}" is not in the log`); };
 
@@ -186,6 +204,7 @@ try {
   await check('with Field Notes off, as it comes, an evening leaves no title, release name, username, key or address query in the log', async () => {
     assert.equal(JSON.parse((await call('/api/config')).text).detailedLog, false, 'off by default');
     await anEvening();
+    assert.ok(fs.existsSync(`${root}/config/stats.json`) && fs.existsSync(`${root}/config/dead-nzbs.json`), 'stats.json and dead-nzbs.json were written');
     noSecret(said());
     noName(said());
   });

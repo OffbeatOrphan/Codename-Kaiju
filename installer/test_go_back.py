@@ -13,16 +13,15 @@ import test_update
 from test_hand_over import A, HELPERS, OTHER_UNIT, UNIT, Killed, helper
 from test_install import stored
 from test_rescue import full_disk
-from test_update import COMPOSE, GOOD, SIGNATURE, VERSION_FILE, Update, compose_file, images
+from test_update import COMPOSE, OF_0_9_4, SIGNATURE, VERSION_FILE, Update, compose_file, images
 
 B = helper(OTHER_UNIT, then='# the helper of 0.1.2')
 NO_ROOM = test_update.GoingBackWithTrouble.NO_ROOM
-MINE = ('.env', 'config/config.json', 'altmount/altmount.db')
+MINE = ('.env', 'config/config.json', 'altmount/altmount.db')  # the last never copied, put back or changed
 
 
 class GoBack(Update):
-    """A computer updated from 0.1.1 (A) to 0.1.2 (B), whose user then changed a setting. A has AltMount beside it, as
-    0.8.0, and B is one container, as 0.9.0; the AltMount folder A left was changed too."""
+    """A computer updated from 0.1.1 (A) to 0.1.2 (B), whose user then changed a setting."""
 
     AS_COPY = Update.COPY
     PROGRAM = B
@@ -37,8 +36,6 @@ class GoBack(Update):
         self.click(4)
         self.assertEqual((self.told()['state'], self.laptop.runs()), ('updated', '0.1.2'), self.said)
         self.mine('config/config.json', 'changed in B')
-        if self.ALTMOUNT_FOLDER:
-            self.mine('altmount/altmount.db', 'moved forward since')
         self.bs_unit = self.laptop.read(UNIT)
         self.bs_folder, self.bs_helpers = self.settings(), self.inside()
         self.laptop.images -= {stored(i) for i in images('0.1.0')}
@@ -74,7 +71,7 @@ class GoBack(Update):
         """A runs with its own settings, and nothing of B or of the going back is left."""
         self.assertEqual({k: self.told()[k] for k in ('state', 'from', 'to', 'failed', 'again')}, {
             'state': 'went back', 'from': '0.1.2', 'to': '0.1.1', 'failed': '', 'again': False}, self.said)
-        self.assertEqual((self.laptop.runs(), self.laptop.ruined), ('0.1.1', False))
+        self.assertEqual(self.laptop.runs(), '0.1.1')
         self.assertEqual({k: v for k, v in self.folder_now().items() if k in (*MINE, COMPOSE)}, {
             '.env': self.bs_folder['.env'], 'config/config.json': '{"made": "up"}', COMPOSE: compose_file('0.1.1'),
             **({'altmount/altmount.db': 'made up'} if self.ALTMOUNT_FOLDER else {})})
@@ -85,7 +82,7 @@ class GoBack(Update):
         self.assertEqual((self.at('codename_kaiju.py') == helper_, self.laptop.read(UNIT)), (True, unit), self.said)
         self.assertEqual((self.at('last-working/codename_kaiju.py') == helper_, self.at('last-working/codename-kaiju-helper.service')), (True, unit))
         self.assertEqual(self.laptop.images, {stored(i) for i in images('0.1.1')} | {'photos:1'})
-        self.assertEqual(self.containers(), sorted(stored(i) for i in images('0.1.1')))  # AltMount's too, when A has one
+        self.assertEqual(self.containers(), [stored(images('0.1.1')[0])])
         self.assertNotIn('before', self.facts())
 
 
@@ -97,13 +94,27 @@ class AGoodGoingBack(GoBack):
         self.assertEqual(self.at('rescue.py').decode(), self.rescue)
         self.assertEqual(self.ran(B=self.PROGRAM), ['B+', 'A'])
 
-    def test_altmounts_folder_comes_back_from_the_copy_though_it_was_thrown_away_since(self):
-        """0.9.0 has no use for it, so its user may have made room."""
-        shutil.rmtree(os.path.join(self.folder, 'altmount'))
+    def test_a_copy_that_0_9_4s_helper_made_with_an_altmount_folder_works_and_only_the_settings_come_from_it(self):
+        self.mine(self.AS_COPY + 'altmount/altmount.db', 'of the copy')
         self.go_back()
         self.is_back()
-        new, = (n for n in self.copies() if n.endswith('0.1.2'))
-        self.assertNotIn(f'copies/{new}/altmount/', self.folder_now())  # B's own copy has none, and is whole
+        self.assertEqual(self.folder_now()[self.AS_COPY + 'altmount/altmount.db'], 'of the copy')  # the copy is left as it is
+
+    def test_an_a_with_0_9_4s_helper_gets_it_and_updates_again(self):
+        older = helper(then=test_update.AS_0_9_4)
+        self.put(f'{HELPERS}/before/codename_kaiju.py', older.decode())
+        self.go_back()
+        self.assertEqual((self.told()['state'], self.laptop.runs(), self.at('codename_kaiju.py') == older), ('went back', '0.1.1', True), self.said)
+        self.assertEqual(self.folder_now()['config/config.json'], '{"made": "up"}')
+        self.click()
+        self.assertEqual((self.told()['state'], self.laptop.runs(), self.facts()['before']), ('updated', '0.1.2', '0.1.1'), self.said)
+
+    def test_an_altmount_folder_thrown_away_since_is_not_made_again(self):
+        self.mine(self.AS_COPY + 'altmount/altmount.db', 'of the copy')
+        shutil.rmtree(os.path.join(self.folder, 'altmount'))
+        self.go_back()
+        self.assertEqual((self.told()['state'], self.laptop.runs()), ('went back', '0.1.1'), self.said)
+        self.assertNotIn('altmount/', self.folder_now())
 
     def test_as_result_and_facts_are_this_going_backs_before_a_starts(self):
         """The copy holds what Codename: Kaiju was told as it was made: an old "updating" to B would have it update again."""
@@ -116,8 +127,16 @@ class AGoodGoingBack(GoBack):
         self.assertNotIn('before', facts)
         self.assertEqual([n for n in start if n.startswith(('config/new-helper', 'config/update-request', 'config/startup-check'))], [])
 
+    def test_a_look_now_the_copy_caught_does_not_come_back(self):
+        for name in ('look-request', 'look-answer.json'):
+            self.mine(self.AS_COPY + f'config/{name}', 'look now 0123456789abcdef\n')
+        self.go_back()
+        self.is_back()
+        for folder in (dict(self.laptop.steps)['start 0.1.1'], self.folder_now()):
+            self.assertEqual([n for n in folder if n.startswith('config/look-')], [])
+
     def test_as_old_start_up_check_does_not_count(self):
-        self.mine(self.AS_COPY + 'config/startup-check.json', json.dumps({'version': '0.1.1', **GOOD}))
+        self.mine(self.AS_COPY + 'config/startup-check.json', json.dumps({'version': '0.1.1', **OF_0_9_4}))
         self.laptop.a_says = []
         self.go_back(12)
         self.assertIn('Codename: Kaiju 0.1.1 did not say whether it works', self.told()['failed'])
@@ -145,24 +164,24 @@ class AGoodGoingBack(GoBack):
         self.is_back()
         new = [n for n in self.copies() if n.startswith('2027') and n.endswith('0.1.2')]
         self.assertEqual(self.copies(), [self.AS_COPY.split('/')[1], *new, '2030-12-02-120000-0.1.2', '2030-12-03-120000-0.1.2'])
-        copy = {n: self.folder_at('copies').get(f'copies/{new[0]}/{n}') for n in self.bs_folder}
-        self.assertEqual(copy, self.bs_folder)
+        copied = {n: text for n, text in self.bs_folder.items() if not n.startswith('altmount')}
+        self.assertEqual({n: self.folder_at('copies').get(f'copies/{new[0]}/{n}') for n in copied}, copied)
         self.assertEqual(self.folder_now()[self.AS_COPY + 'config/config.json'], '{"made": "up"}')
 
     def test_the_copy_this_update_made_is_the_one_also_when_its_user_keeps_it_for_good(self):
         for name in ('2026-01-01-120000-0.1.1', '2031-01-01-120000-0.1.1'):  # the clock was ahead
-            for file in ('config/config.json', 'altmount/altmount.db', 'MADE-BY-AN-UPDATE.txt'):
+            for file in ('config/config.json', 'MADE-BY-AN-UPDATE.txt'):
                 self.mine(f'copies/{name}/{file}', 'of an update to B that failed')
         os.remove(os.path.join(self.folder, self.AS_COPY, 'MADE-BY-AN-UPDATE.txt'))  # as that file says
         self.go_back()
         self.is_back()
 
     def test_images_that_are_gone_are_downloaded_while_b_still_runs(self):
-        self.laptop.images.discard(stored(images('0.1.1')[1]))
+        self.laptop.images.discard(stored(images('0.1.1')[0]))
         self.go_back()
         self.is_back()
         self.assertEqual(self.names(), ['pull', 'stop', 'start 0.1.1'])
-        self.assertIn(['docker', 'pull', images('0.1.1')[1]], self.laptop.ran)
+        self.assertIn(['docker', 'pull', images('0.1.1')[0]], self.laptop.ran)
 
     def test_the_log_says_each_step(self):
         lines = len(self.log().splitlines())
@@ -189,10 +208,8 @@ class AGoodGoingBack(GoBack):
         return {n: t for n, t in self.folder_now().items() if n.startswith(start)}
 
 
-class OneContainer(GoBack):
-    """A is one container too, as from a later Version back to 0.9.0: its copy has no altmount/, and is whole without."""
-
-    ONE_CONTAINER, ALTMOUNT_FOLDER = True, False
+class NoAltMountFolder(GoBack):
+    ALTMOUNT_FOLDER = False
 
     def test_a_is_offered_and_gone_back_to_and_no_altmount_folder_is_made(self):
         self.assertEqual(self.facts()['before'], '0.1.1')
@@ -207,6 +224,66 @@ class OneContainer(GoBack):
         self.assertEqual(self.facts()['before'], '0.1.1')
 
 
+class TheReactorsCache(GoBack):
+    """The Yamata Reactor's cache fills itself again: A starts with an empty one, whatever the copy holds."""
+
+    def b(self, *a, **k):
+        for name, text in (('reactor-cache/block', 'pieces of a video'), ('reactor-catalog/film', 'prepared in A')):
+            self.mine(f'config/{name}', text)
+        super().b(*a, **k)
+
+    def setUp(self):
+        super().setUp()
+        self.mine('config/reactor-cache/block', 'pieces played in B')
+        self.mine('config/reactor-catalog/film', 'prepared in B')
+
+    def reactors(self, folder, top=''):
+        """What is there of the Yamata Reactor's two folders."""
+        return {n[len(top):]: text for n, text in folder.items() if n.startswith(f'{top}config/reactor-')}
+
+    def of(self, version):
+        """As they are in a copy of that Version, and when it is put back."""
+        return {'config/reactor-cache/': None, 'config/reactor-catalog/': None, 'config/reactor-catalog/film': f'prepared in {version}'}
+
+    def is_back_with_an_empty_cache(self):
+        self.is_back()
+        for folder in (dict(self.laptop.steps)['start 0.1.1'], self.folder_now()):
+            self.assertEqual(self.reactors(folder), self.of('A'))
+
+    def test_a_copy_without_it(self):
+        self.assertEqual(self.reactors(self.folder_now(), self.AS_COPY), self.of('A'))
+        self.go_back()
+        self.is_back_with_an_empty_cache()
+        bs, = (n for n in self.copies() if n.endswith('-0.1.2'))
+        self.assertEqual(self.reactors(self.folder_now(), f'copies/{bs}/'), self.of('B'))
+
+    def test_an_older_copy_that_holds_it_is_left_as_it_is(self):
+        block = self.AS_COPY + 'config/reactor-cache/block'
+        self.mine(block, 'pieces of a video')
+        self.go_back()
+        self.is_back_with_an_empty_cache()
+        self.assertEqual(self.folder_now()[block], 'pieces of a video')
+
+    def test_an_older_copy_that_holds_it_without_room_for_a_second_one(self):
+        self.mine(self.AS_COPY + 'config/reactor-cache/block', 'pieces of a video')
+        self.instead(helper(OTHER_UNIT, then=f'# 0.1.2\n{NO_ROOM}'))
+        self.go_back()
+        self.is_back()
+        self.assertEqual(self.reactors(self.folder_now()), {**self.of('A'), 'config/reactor-cache/block': 'pieces of a video'})
+
+    def test_a_link_in_its_place_in_the_copy_is_never_followed(self):
+        elsewhere, planted = os.path.join(self.home, 'elsewhere'), os.path.join(self.folder, self.AS_COPY, 'config/reactor-cache')
+        shutil.rmtree(planted)
+        os.makedirs(elsewhere)
+        with open(os.path.join(elsewhere, 'mine'), 'w') as f:
+            f.write('mine')
+        os.symlink(elsewhere, planted)
+        self.go_back()
+        self.is_back()
+        self.assertEqual(os.readlink(os.path.join(self.folder, 'config/reactor-cache')), elsewhere)
+        self.assertEqual((os.listdir(elsewhere), [p for p in self.laptop.owners if p.startswith('elsewhere')]), (['mine'], []))
+
+
 class TheVersionBefore(GoBack):
     """`before` in the helper's file: Codename: Kaiju's button is there with it."""
 
@@ -215,10 +292,10 @@ class TheVersionBefore(GoBack):
         self.assertEqual(self.facts()['port'], 1400)
 
     def test_without_a_whole_copy_of_it_there_is_none_and_a_request_changes_nothing(self):
-        for gone in ('altmount', ''):
+        for gone in ('config', ''):
             with self.subTest(gone=gone):
                 self.setUp()
-                for name in ('config/config.json', 'altmount/altmount.db', 'MADE-BY-AN-UPDATE.txt'):
+                for name in ('config/config.json', 'MADE-BY-AN-UPDATE.txt'):
                     self.mine(f'copies/2026-01-01-120000-0.1.1/{name}', 'of an update to B that failed')
                 copy = os.path.join(self.folder, self.AS_COPY)
                 os.rename(os.path.join(copy, gone), os.path.join(self.home, 'elsewhere'))
@@ -248,12 +325,11 @@ class Failing(GoBack):
     def still_b(self, *words, can_go_back=True):
         self.assertEqual({k: self.told()[k] for k in ('state', 'from', 'to', 'again')}, {
             'state': 'nothing changed', 'from': '0.1.2', 'to': '0.1.1', 'again': False}, self.said)
-        self.assertEqual((self.laptop.runs(), self.containers()), ('0.1.2', [stored(images('0.1.2')[0])]))  # no AltMount of A's
+        self.assertEqual((self.laptop.runs(), self.containers()), ('0.1.2', [stored(images('0.1.2')[0])]))
         self.assertEqual(self.settings(), self.bs_folder)
         self.assertEqual((self.inside(), self.laptop.read(UNIT)), (self.bs_helpers, self.bs_unit), self.said)
         self.assertEqual({n for n in os.listdir(self.folder) if n.startswith('.') and not n.endswith('.new')}, {'.env'})
         self.assertLessEqual({stored(i) for i in images('0.1.2')}, self.laptop.images)
-        self.assertFalse(self.laptop.ruined)
         self.assertEqual(self.facts().get('before'), '0.1.1' if can_go_back else None)
         for w in words:
             self.assertIn(w, self.told()['failed'], self.said)
@@ -273,11 +349,12 @@ class GoingBackThatFails(Failing):
                 ('Codename: Kaiju 0.1.1 did not answer.', {'silent': ('0.1.1',)}),
                 ("Codename: Kaiju 0.1.1 can't stream:", {'a_says': [(5, {'provider': 'logged in'})]}),
                 ('Codename: Kaiju 0.1.1 could not log in to the Usenet provider: 481',
-                 {'a_says': [(5, {**GOOD, 'provider': 'failed', 'providerDetail': '481'})]})):
+                 {'a_says': [(5, {**OF_0_9_4, 'provider': 'failed', 'providerDetail': '481'})]})):
             with self.subTest(words):
                 self.setUp()
                 self.fails(words, 'Codename: Kaiju 0.1.2 works again.', **laptop)
-                self.assertEqual(self.names(), ['stop', 'start 0.1.1', 'stop', 'start 0.1.2'])
+                again = [] if 'did not start' in words else ['stop']  # an A that never ran needs no stopping
+                self.assertEqual(self.names(), ['stop', 'start 0.1.1', *again, 'start 0.1.2'])
                 self.assertLessEqual({stored(i) for i in images('0.1.1')}, self.laptop.images)
 
     def test_it_can_be_tried_again_by_hand(self):
@@ -291,6 +368,14 @@ class GoingBackThatFails(Failing):
         self.laptop.registry.discard(stored(images('0.1.1')[0]))
         self.fails('Codename: Kaiju 0.1.1 could not be downloaded: Error response from daemon: manifest unknown')
         self.assertEqual(self.names(), ['pull'])
+
+    def test_a_settings_folder_that_is_a_link(self):
+        self.laptop.images.discard(stored(images('0.1.1')[0]))
+        copies, untouched = self.copies(), self.link_during_the_download()
+        self.go_back()
+        self.assertEqual((self.names(), self.laptop.runs(), self.copies()), (['pull'], '0.1.2', copies), self.said)
+        untouched()
+        self.assertIn(f"{os.path.join(self.folder, 'config')} is a link", self.said)
 
     def test_a_codename_kaiju_that_cannot_be_stopped(self):
         self.fails('could not be stopped', stop_fails='cannot stop')
@@ -336,6 +421,12 @@ class LittleRoom(Failing):
         self.is_back()
         self.assertNotIn(self.AS_COPY.split('/')[1], self.copies())
 
+    def test_a_copy_with_an_altmount_folder_goes_back_too_and_leaves_the_one_there(self):
+        self.PROGRAM = self.at('codename_kaiju.py')
+        self.mine(self.AS_COPY + 'altmount/altmount.db', 'of the copy')
+        self.go_back()
+        self.is_back()
+
     def test_an_a_that_fails_then_still_ends_with_b_and_its_settings(self):
         """Both copies are used up, so A cannot be gone back to any more, and Codename: Kaiju shows no button."""
         self.laptop.silent = ('0.1.1',)
@@ -343,17 +434,20 @@ class LittleRoom(Failing):
         self.still_b('did not answer', can_go_back=False)
         self.assertEqual(self.copies(), [])
 
-    def test_a_power_cut_between_the_two_folders(self):
-        renames = [0]
+    def test_a_power_cut_between_its_two_renames_or_after_them(self):
+        for cut, can_go_back in ((1, True), (2, False)):  # the copy not used yet, and used
+            with self.subTest(cut=cut):
+                self.setUp()
+                renames = [0]
 
-        def rename(source, *a, _real=os.rename, **k):
-            _real(source, *a, **k)
-            renames[0] += source in ('config', 'altmount')
-            if renames[0] == 2:
-                raise Killed
-        with mock.patch('os.rename', rename):
-            self.go_back(14)
-        self.still_b('Going back was cut off.', can_go_back=False)
+                def rename(source, *a, _real=os.rename, **k):
+                    _real(source, *a, **k)
+                    renames[0] += source == 'config'
+                    if renames[0] == cut and source == 'config':
+                        raise Killed
+                with mock.patch('os.rename', rename):
+                    self.go_back(14)
+                self.still_b('Going back was cut off.', can_go_back=can_go_back)
 
 
 class FullDisk(Failing):
@@ -521,7 +615,7 @@ class FailingAndCutOff(CutOff):
 class AnUpdateNotEndedYet(Update):
     def test_the_last_working_helper_it_still_needs_is_kept(self):
         """An update to B failed, and the disk is too full to put A's helper back: going back to 0.1.0 waits for that."""
-        for name in ('config/config.json', 'altmount/altmount.db', 'MADE-BY-AN-UPDATE.txt'):
+        for name in ('config/config.json', 'MADE-BY-AN-UPDATE.txt'):
             self.mine(f'copies/{self.COPY_BEFORE}/{name}', '')
         full = full_disk(self.laptop, links=False)
         self.laptop.fill = full.__enter__

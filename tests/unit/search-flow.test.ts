@@ -59,6 +59,46 @@ test('a chain of episodes names only its own; a range names every one between it
   }
 });
 
+test('wide episode and season ranges pass through UsenetSearcher and markSources without expanding a list', async () => {
+  const onePiece = 'One.Piece.S01E0001-E1100.1080p';
+  const overlap = 'Some.Show.S01E01-E03.S01E02-E05.1080p';
+  const many = 'Some.Show.' + Array.from({ length: 30 }, (_, k) => `S${String(k + 1).padStart(2, '0')}E0001-E9999`).join('.');
+  const wideSeason = 'Some.Show.S001-S999.1080p';
+  const indexer = await fakeIndexer([onePiece, overlap, many, wideSeason], []);
+  try {
+    const searcher = new UsenetSearcher({ name: 'FakeIdx', url: indexer.url, apiKey: 'k', enabled: true, local: true });
+    const animeTitle: FlowTitle = { type: 'series', name: 'One Piece', season: 1, episode: 500 };
+    const showTitle: FlowTitle = { type: 'series', name: 'Some Show', season: 1, episode: 4 };
+    const started = performance.now();
+
+    const animeFound = await withFlowTitle(animeTitle, () => searcher.searchTVShowPacks('One Piece', 1, 500, 1100, undefined, undefined, undefined, undefined));
+    const animeHit = animeFound.find(r => r.title === onePiece);
+    assert.ok(animeHit, 'One Piece S01E0001-E1100 kept by UsenetSearcher');
+    assert.equal(animeHit.estimatedEpisodeSize, Math.round(animeHit.size / 1100));
+    const pastEnd = await withFlowTitle({ ...animeTitle, episode: 1101 }, () => searcher.searchTVShowPacks('One Piece', 1, 1101, 1100, undefined, undefined, undefined, undefined));
+    assert.equal(pastEnd.find(r => r.title === onePiece), undefined);
+
+    const showFound = await withFlowTitle(showTitle, () => searcher.searchTVShowPacks('Some Show', 1, 4, 10, undefined, undefined, undefined, undefined));
+    const overlapHit = showFound.find(r => r.title === overlap);
+    assert.ok(overlapHit, 'overlapping spans kept by UsenetSearcher');
+    assert.equal(overlapHit.estimatedEpisodeSize, Math.round(overlapHit.size / 5));
+    const manyHit = showFound.find(r => r.title === many);
+    assert.ok(manyHit, 'wide 40-span release kept by UsenetSearcher');
+    assert.equal(manyHit.estimatedEpisodeSize, Math.round(manyHit.size / 9999));
+
+    const [markedAnime] = markSources([{ title: onePiece }], animeTitle);
+    assert.equal(markedAnime.flow, 'sure');
+    const [markedMany] = markSources([{ title: many }], { type: 'series', name: 'Some Show', season: 1, episode: 500 });
+    assert.equal(markedMany.flow, 'sure');
+    const [markedSeason] = markSources([{ title: wideSeason }], { type: 'series', name: 'Some Show', season: 500, episode: 1 });
+    assert.equal(markedSeason.flow, 'sure');
+
+    assert.ok(performance.now() - started < 500);
+  } finally {
+    indexer.close();
+  }
+});
+
 test('an episode written with no E is read: S0407 is S04E07 and S01071 is S01E71', () => {
   // Invented names but The Wire's, the same as the quick check's copy is tested on (test_an_episode_written_with_no_e)
   const wire = (season: number, episode: number): FlowTitle => ({ type: 'series', name: 'The Wire', season, episode });

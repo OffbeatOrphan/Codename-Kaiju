@@ -4,6 +4,7 @@
 // way Codename: Kaiju is asked every few seconds; it answers during the download, then not for about a minute. Once the
 // update has ended and another Version answers, the page is loaded again, so that it is that Version's own. When
 // Codename: Kaiju is not back after 15 minutes, the open page has the line to paste.
+// After Check now it is asked every few seconds too, until it says what came of the look.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import { useAuth } from '@/auth/auth';
@@ -35,12 +36,20 @@ export interface LastUpdate {
   failed: string;
 }
 
+/** Looking for a newer Version: when the helper last got an answer, and what came of Check now (src/setup/lookNow.ts). */
+export interface Look {
+  lookedAt: string | null;
+  state?: 'looking' | 'newer' | 'none' | 'failed' | 'no answer';
+  version?: string;
+}
+
 interface Answer {
   newest?: Newest | null;
   running?: string;
   before?: string | null;
   update?: Update | null;
   last?: LastUpdate | null;
+  look?: Look | null;
   message?: string;
   playing?: boolean;
 }
@@ -51,16 +60,20 @@ interface NewestVersion {
   before: string | null;
   update: Update | null;
   last: LastUpdate | null;
+  /** null without a helper that looks. */
+  look: Look | null;
   /** The line to paste in a terminal: Codename: Kaiju is not back from the update. */
   notBack: string | null;
   /** A click's call to /api/version/<what>; returns what went wrong, in words, or that a video is playing. */
-  send: (what: 'not-now' | 'update' | 'go-back' | 'close', body?: object) => Promise<{ wrong?: string; playing?: boolean }>;
+  send: (what: 'not-now' | 'update' | 'go-back' | 'close' | 'look', body?: object) => Promise<{ wrong?: string; playing?: boolean }>;
 }
 
 const ASK_MS = 3000;
 const NOT_BACK_MS = 15 * 60_000;
+/** Codename: Kaiju itself says after 90 seconds that no helper answered; when it says nothing either, the page does. */
+const LOOK_MS = 100_000;
 export const isUnderWay = (update?: Update | null) => update?.phase === 'working' || update?.phase === 'asks';
-const Ctx = createContext<NewestVersion>({ newest: null, before: null, update: null, last: null, notBack: null, send: async () => ({}) });
+const Ctx = createContext<NewestVersion>({ newest: null, before: null, update: null, last: null, look: null, notBack: null, send: async () => ({}) });
 
 export function NewestVersionProvider({ children }: { children: ReactNode }) {
   const { status } = useAuth();
@@ -79,7 +92,9 @@ export function NewestVersionProvider({ children }: { children: ReactNode }) {
     const mine = ++asked.current;
     const r = await api<Answer>('/api/version');
     if (r.status && r.status < 500) answered.current = performance.now();
-    setAway(performance.now() - answered.current >= NOT_BACK_MS);
+    const silent = performance.now() - answered.current;
+    setAway(silent >= NOT_BACK_MS);
+    if (silent >= LOOK_MS) setSaid((s) => (s.look?.state === 'looking' ? { ...s, look: { ...s.look, state: 'no answer' } } : s));
     if (r.status === 200 && mine === asked.current) take(r.body);
   }, [take]);
   useEffect(() => {
@@ -88,8 +103,9 @@ export function NewestVersionProvider({ children }: { children: ReactNode }) {
     setSaid({});
   }, [status, pathname, ask]);
   const working = isUnderWay(said.update);
+  const waiting = working || said.look?.state === 'looking';
   useEffect(() => {
-    if (!working) return;
+    if (!waiting) return;
     let next: ReturnType<typeof setTimeout>;
     let over = false;
     const round = async () => {
@@ -101,7 +117,7 @@ export function NewestVersionProvider({ children }: { children: ReactNode }) {
       over = true;
       clearTimeout(next);
     };
-  }, [working, ask]);
+  }, [waiting, ask]);
   const send: NewestVersion['send'] = async (what, body = {}) => {
     const r = await api<Answer>(`/api/version/${what}`, { method: 'POST', body });
     if (r.body.playing) return { playing: true };
@@ -112,7 +128,7 @@ export function NewestVersionProvider({ children }: { children: ReactNode }) {
     take(r.body);
     return {};
   };
-  return <Ctx.Provider value={{ newest: said.newest ?? null, before: said.before ?? null, update: said.update ?? null, last: said.last ?? null, notBack: (working && away && said.update?.repairLine) || null, send }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ newest: said.newest ?? null, before: said.before ?? null, update: said.update ?? null, last: said.last ?? null, look: said.look ?? null, notBack: (working && away && said.update?.repairLine) || null, send }}>{children}</Ctx.Provider>;
 }
 
 export const useNewestVersion = () => useContext(Ctx);

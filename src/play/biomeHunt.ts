@@ -3,7 +3,7 @@
  * hunts of a list (Pulse Hunt, a clicked entry's) and the Gemini. What is asked for, whose Biome it is and the title's
  * facts come from the play context, so a hunt orders its candidates as their list did, but by the answers of now: what
  * the person has since said never to play is in no hunt. A Biome without answers has no order here: its list keeps the
- * Results settings' and its hunts the list's.
+ * three old settings' order and its hunts the list's.
  */
 
 import { resultsSettingsFor } from '../config/deviceProfiles.js';

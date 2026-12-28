@@ -13,7 +13,6 @@ import express from 'express';
 import { clearSearchCache, addonManifest, streamsFor } from './addon/index.js';
 import { mountPlayerLinks } from './addon/stremioRoutes.js';
 import { config, getIndexers, addIndexer, updateSettings, getProviders, addProvider, updateProvider } from './config/index.js';
-import { runStaleIndexerStatsCleanup } from './statsTracker.js';
 import { handleStream, clearProfileStreamState } from './play/index.js';
 import { fetchFromIndexer } from './indexerFetch.js';
 import { fetchIndexerCaps } from './parsers/newznabClient.js';
@@ -62,15 +61,16 @@ import { tryIt } from './setup/tryIt.js';
 import { readHelperFile } from './setup/helperFile.js';
 import { playerAddressOf } from './setup/installAddress.js';
 import { pageHeaders, setStaticHeaders } from './securityHeaders.js';
-import { settingsOnly, settingsPageOnly } from './setup/settingsAddress.js';
+import { isSettingsPage, refuseUnknownPage, settingsOnly, settingsPageOnly } from './setup/settingsAddress.js';
 import { createAddressRoutes } from './routes/addresses.js';
 import { createInstallRoutes } from './routes/install.js';
 import { isNewer, isVersion, readNewestVersion } from './setup/newestVersion.js';
 import { createVersionRoutes } from './routes/version.js';
 import { checkYamataReactorReadiness, startStartupCheck } from './setup/startupCheck.js';
-import { loginResult, type LoginResult, type UsenetLogin } from './setup/loginResult.js';
+import { testProviderLogin } from './setup/providerLogin.js';
 import { HelperRepair } from './setup/helperRepair.js';
 import { Updating } from './setup/updating.js';
+import { LookNow } from './setup/lookNow.js';
 import { videoPlaying } from './play/playingFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -96,9 +96,9 @@ const addresses = {
 };
 app.use('/api', settingsOnly(addresses));
 // The settings app's own pages carry the security headers; what Players are answered does not.
-const isSettingsPage = (reqPath: string) => /^\/(?:stremio\/?)?(?:index\.html)?$/.test(reqPath) || UI_PAGE_PATH.test(reqPath) || OLD_UI_PATH.test(reqPath);
+const uiIndexFile = path.join(__dirname, '..', 'ui', 'dist', 'index.html');
 app.use((req, res, next) => { if (isSettingsPage(req.path)) pageHeaders(res); next(); });
-app.use(settingsPageOnly(addresses, path.join(__dirname, '..', 'ui', 'dist', 'index.html')));
+app.use(settingsPageOnly(addresses, uiIndexFile));
 // A save from an old settings page can still carry its regex and SEL rules (deleted: dropped on save), which can
 // exceed Express's default 100 KB. 5 MB is headroom while still a hard cap against pathological payloads.
 app.use(express.json({ limit: '5mb' }));
@@ -172,7 +172,6 @@ app.use('/api/distributor-settings', createDistributorSettingsRoutes({
     saveConfigFile(configData);
   }),
   configure: () => syncProvider(),
-  inUse: () => true,
 }));
 
 /** After a provider save or a changed number: the Yamata Reactor gets the whole config. Resolves to why it did not take it, or ''. */
@@ -183,15 +182,6 @@ const syncProvider = async (): Promise<string> => {
 
 // The Usenet page's two checks, which the start-up check runs too.
 const verifyTlsCertificates = () => config.healthChecks?.verifyTlsCertificates !== false;
-
-const testProviderLogin = async (s: UsenetLogin): Promise<LoginResult> => {
-  const backend = getActiveBackend();
-  if (!backend.loginTest) return loginResult({ ok: false, message: `the ${backend.label} has no login test` });
-  return loginResult(await backend.loginTest({
-    ...s,
-    verifyTlsCertificates: s.verifyTlsCertificates ?? verifyTlsCertificates(),
-  }));
-};
 
 const reactorState = async () => {
   const backend = getActiveBackend();
@@ -210,7 +200,7 @@ app.use('/api/usenet', createUsenetProviderRoutes({
     configData.healthChecks = { providers: [], ...configData.healthChecks, verifyTlsCertificates: on };
     saveConfigFile(configData);
   },
-  altmount: reactorState,
+  reactorState,
 }));
 
 app.use('/api/setup', createSetupRoutes({
@@ -259,6 +249,7 @@ app.use('/api/version', createVersionRoutes({
   running: CODENAME_KAIJU_VERSION,
   before: () => readHelperFile(HELPER_FILE).before,
   updating,
+  looking: new LookNow(path.dirname(CONFIG_FILE)),
   playing: videoPlaying,
   newest: () => readNewestVersion(NEWEST_VERSION_FILE, CODENAME_KAIJU_VERSION),
   notNow: () => configData.notNowVersion,
@@ -317,27 +308,25 @@ mountPlayerLinks(app, {
     manifest: (req) => ({ ...addonManifest, logo: `${requestContext.getStore()?.baseUrl || resolveBaseUrl(req)}/icon-512.png` }),
     streams: streamsFor,
   },
-  playRoutes: createPlayStreamRoutes({ config, handleStream }),
+  playRoutes: createPlayStreamRoutes({ handleStream }),
   validateManifestKey,
   rememberPlayerAddressOf,
   contextMiddleware,
 });
 
 // SPA fallback — serve index.html for all non-API, non-asset routes
-app.get('*', (req, res) => {
+app.get('*', (_req, res, next) => {
   pageHeaders(res);
+  next();
+}, refuseUnknownPage(addresses, uiIndexFile), (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  res.sendFile(path.join(__dirname, '..', 'ui', 'dist', 'index.html'));
+  res.sendFile(uiIndexFile);
 });
 
 // Last: any route's failure, an async one's too, is answered in words instead of ending Codename: Kaiju.
 answerRouteErrors(app);
 
 // Start server
-// Clean up orphaned segment cache file from previous versions
-import fs from 'fs';
-try { fs.unlinkSync(path.join(__dirname, '..', 'config', 'segment-cache.json')); } catch {}
-
 // Graceful shutdown — persist caches and pending user updates, and stop the Backend
 installShutdownHandlers(async () => { await getActiveBackend().stop?.(); });
 
@@ -352,8 +341,6 @@ installShutdownHandlers(async () => { await getActiveBackend().stop?.(); });
     version: CODENAME_KAIJU_VERSION,
     settingsLost: () => unreadableFile()?.error ?? (settingsEmptied(hasAnyUsers())
       ? 'config/config.json holds no settings, though there is a login: no indexer, Usenet provider or TMDB or TVDB key.' : null),
-    // The file's word for a Backend that is ready stays `altmount: 'reached'`: an 0.8.0 helper reads it before it keeps an update.
-    reactorServes: true,
     reactor: () => checkYamataReactorReadiness(async () => await getActiveBackend().reactorHealth?.() ?? null),
     providerLogin: () => {
       const p = appProvider(getProviders());
@@ -373,15 +360,6 @@ installShutdownHandlers(async () => { await getActiveBackend().stop?.(); });
     startDailyRefresh();
   } catch (err) {
     console.error('⚠️  Anime database initialization failed (addon will still work for IMDB IDs):', (err as Error).message);
-  }
-
-  // It saves what it did in config.json: not with one that can't be read.
-  if (!configUnreadable()) {
-    // One-time best-effort migration. Fire-and-forget so it never blocks
-    // listening; gated internally by a config version flag.
-    runStaleIndexerStatsCleanup().catch(err =>
-      console.error('Stale indexer stats cleanup error:', err)
-    );
   }
 
   // Each saved indexer whose entry does not say whether it is a local one is settled from its address and saved, once.

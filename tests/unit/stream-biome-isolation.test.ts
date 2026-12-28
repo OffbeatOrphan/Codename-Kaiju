@@ -126,7 +126,7 @@ async function makeIndexer(name: string, offered: Offered[], options: { onNzb?: 
 }
 
 const app = express();
-app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ config, handleStream }));
+app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ handleStream }));
 const base = await listen(app);
 
 const saved = { ...configData }, playDefaults = { ...config.play! };

@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { createUsenetProviderRoutes } from '../../src/routes/usenetProvider.ts';
 import type { UsenetProvider } from '../../src/types.ts';
-import type { UsenetLogin } from '../../src/health/usenetLoginTest.ts';
+import type { UsenetLogin } from '../../src/setup/loginResult.ts';
 
 let providers: UsenetProvider[] = [];
 let loginsTested: UsenetLogin[] = [];
@@ -37,7 +37,7 @@ app.use('/api/usenet', createUsenetProviderRoutes({
   },
   getVerifyTlsCertificates: () => verifyTls,
   setVerifyTlsCertificates: (on) => { verifyTls = on; },
-  altmount: () => { throw new Error('unused'); },
+  reactorState: () => { throw new Error('unused'); },
 }));
 
 const server = app.listen(0, '127.0.0.1');

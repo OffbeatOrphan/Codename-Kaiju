@@ -62,6 +62,16 @@ function capsOf(v: unknown): IndexerCaps | null {
   };
 }
 
+const textOf = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+
+/** Validate an optional website field: omitted/empty is fine, otherwise it must be an http/https web address. */
+function optionalWebsiteOf(value: unknown): { website?: string; error?: string } {
+  if (value == null || value === '') return {};
+  const trimmed = textOf(value);
+  if (!webAddressOf(trimmed)) return { error: 'The website must be a web address starting with http or https.' };
+  return { website: trimmed };
+}
+
 /**
  * The indexer a POST /api/indexers body asks to save, or why it is refused, in words. Name, address and key are text;
  * the website is a web address; paging is a yes/no and a whole number of pages from 1 to MOST_PAGES; the caps have
@@ -70,16 +80,14 @@ function capsOf(v: unknown): IndexerCaps | null {
  */
 function seedOf(body: unknown): Omit<UsenetIndexer, 'enabled'> | string {
   const given = (body && typeof body === 'object' && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
-  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  const name = text(given.name), rawUrl = text(given.url), apiKey = text(given.apiKey);
+  const name = textOf(given.name), rawUrl = textOf(given.url), apiKey = textOf(given.apiKey);
   if (!name || !rawUrl || !apiKey) return 'Name, URL, and API key are required';
   if (!webAddressOf(rawUrl)) return 'The URL must be a web address starting with http or https';
   const { website, pagination, maxPages, caps } = given;
   const seed: Omit<UsenetIndexer, 'enabled'> = { name, url: normalizeNewznabUrl(rawUrl), apiKey };
-  if (website != null && website !== '') {
-    if (!webAddressOf(text(website))) return 'The website must be a web address starting with http or https';
-    seed.website = text(website);
-  }
+  const site = optionalWebsiteOf(website);
+  if (site.error) return site.error;
+  if (site.website) seed.website = site.website;
   if (pagination != null) {
     if (typeof pagination !== 'boolean') return 'pagination must be true or false';
     seed.pagination = pagination;
@@ -109,7 +117,7 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
   const router = Router();
   const { getIndexers, addIndexer, fetchIndexerCaps, fetchFromIndexer } = deps;
 
-  router.get('/', (req, res) => {
+  router.get('/', (_req, res) => {
     res.json(getIndexers().map(view));
   });
 
@@ -128,17 +136,19 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
   // A test search with the key runs first; only an indexer that passes it is saved. The result is said in words.
   router.post('/add', async (req, res) => {
     const body = req.body ?? {};
-    const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-    const name = text(body.name), apiKey = text(body.apiKey), website = text(body.website) || undefined;
+    const name = textOf(body.name), apiKey = textOf(body.apiKey);
     const refuse = (status: number, message: string) => res.status(status).json({ ok: false, message });
     if (!name) return refuse(400, 'Give the indexer a name.');
     let url: string;
     try {
-      url = normalizeNewznabUrl(requireWebAddress(text(body.url)).href);
+      url = normalizeNewznabUrl(requireWebAddress(textOf(body.url)).href);
     } catch {
       return refuse(400, 'Enter the API address as a full web address, like https://indexer.example/api.');
     }
     if (!apiKey) return refuse(400, 'Paste your API key from the indexer.');
+    const site = optionalWebsiteOf(body.website);
+    if (site.error) return refuse(400, site.error);
+    const website = site.website;
     // A saved entry whose name is no text (written by hand) is no indexer of that name.
     if (getIndexers().some(i => typeof i.name === 'string' && i.name.toLowerCase() === name.toLowerCase())) {
       return refuse(409, `You already have an indexer called ${name}.`);

@@ -110,7 +110,7 @@ const app = express();
 /** Play requests that came in: a request joins a prepare under way in the same turn it comes in. */
 let playsAsked = 0;
 app.use('/stremio/:manifestKey/play', (_req, _res, next) => { playsAsked++; next(); });
-app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ config, handleStream }));
+app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ handleStream }));
 const base = await listen(app);
 
 const saved = { ...configData }, playDefaults = { ...config.play! };

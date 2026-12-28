@@ -49,14 +49,6 @@ export interface ConfigData {
   /** Field Notes (Status page), off by default: the log names titles, releases and usernames (src/utils/appLog.ts). */
   detailedLog?: boolean;
   indexers: UsenetIndexer[];
-  altmountUrl?: string;
-  altmountApiKey?: string;
-  altmountCategory?: string;
-  /**
-   * The login an older Version made for its built-in AltMount, and what it wrote there. Nothing uses it; an upgraded
-   * config can still hold it, so it is never sent to the UI and never said in a message (savedSecrets.ts).
-   */
-  altmountBuiltIn?: { username: string; password: string; providerId?: string; providerSig?: string; settingsSig?: string };
   /** The Yamata Reactor's numbers. */
   distributor?: { settings?: DistributorSettings };
   /**
@@ -86,19 +78,11 @@ export interface ConfigData {
     providers: UsenetProvider[];
     verifyTlsCertificates?: boolean;
   };
-  // The per-indexer opt-out of the Play entry's walk was deleted; an old config loses it at startup.
   play?: {
     whenToResolve?: 'on-results' | 'on-tile-selection';
     /** When odd names are looked up: before the list goes out (the default) or when a Source is about to play. */
     oddNamesLookedUp?: 'before-list' | 'at-play';
   };
-
-  // One-time stats hygiene migration: purges the synthetic "WebDAV Library"
-  // row and merges case-variant indexer rows. Bumps once on update; never
-  // runs again.
-  staleIndexerStatsCleanupVersion?: number;
-  /** The one-time move to the Ambush's whenToResolve has run (headStartMigration.ts). */
-  headStartMigrated?: boolean;
 }
 
 /** A config.json that is there but can't be read is no new copy, as users.json isn't (src/auth/auth.ts): nothing is written
@@ -108,6 +92,13 @@ let unreadable: string | null = null;
 /** Why the settings are closed, in words for the page, or null when config.json was read. */
 export const configUnreadable = (): string | null => unreadable;
 
+/** Normalize a saved indexer entry's name to text so every reader receives a string. */
+function indexerNameOf(name: unknown): string {
+  if (typeof name === 'string') return name;
+  if (typeof name === 'number' || typeof name === 'boolean') return String(name);
+  return '(unknown)';
+}
+
 /** The file's settings, or why they are none. */
 function parseConfig(bytes: Buffer): ConfigData | string {
   const json = wholeJson(bytes);
@@ -116,7 +107,10 @@ function parseConfig(bytes: Buffer): ConfigData | string {
   if (!read || typeof read !== 'object' || Array.isArray(read)) return 'it is not a settings file';
   const { indexers } = read as Partial<ConfigData>;
   if (indexers !== undefined && indexers !== null && !Array.isArray(indexers)) return 'its indexers are not a list';
-  return { ...read, indexers: indexers ?? [] };
+  const normalized = (indexers ?? [])
+    .filter((entry): entry is UsenetIndexer => Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry))
+    .map(entry => (typeof entry.name === 'string' ? entry : { ...entry, name: indexerNameOf(entry.name) }));
+  return { ...read, indexers: normalized };
 }
 
 /** Keeps a copy of the damaged file beside it, named by what it holds, so a restart makes no second one. Its name, or null. */

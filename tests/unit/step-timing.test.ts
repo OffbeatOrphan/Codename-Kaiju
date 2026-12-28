@@ -22,7 +22,7 @@ test('a step line carries tag, step, source, ms, ok and an end time, and parses 
 
 test('a title with quotes, newlines and unicode stays on one parseable line', async () => {
   const title = 'Odd "title"\nwith\ttabs é';
-  const logs = await captureLogs(async () => { logStep({ step: 'upload', source: 'x', ms: 1, title }); });
+  const logs = await captureLogs(async () => { logStep({ step: 'nzb_fetch', source: 'x', ms: 1, title }); });
   assert.equal(stepLines(logs).length, 1);
   assert.equal(parseStepLine(stepLines(logs)[0])!.title, title);
 });
@@ -56,7 +56,7 @@ test('lines never carry an API key or a URL query', async () => {
 
 test('parseStepLine ignores other log lines, and the step names are the fixed ones', () => {
   assert.equal(parseStepLine('Searching x'), null);
-  assert.deepEqual([...STEP_NAMES], ['indexer_page', 'play_check', 'nzb_fetch', 'unscramble', 'upload', 'import_wait', 'first_byte', 'played', 'play_failed',
+  assert.deepEqual([...STEP_NAMES], ['indexer_page', 'play_check', 'nzb_fetch', 'import_wait', 'first_byte', 'played', 'play_failed',
     'list', 'list_filter', 'list_sort', 'list_build', 'regeneration_group', 'head_start', 'title_lookup', 'title_request', 'search', 'stream_reconnect', 'stream_wait', 'stream_end', 'gate_send', 'gate_open', 'check_ahead_hole']);
 });
 

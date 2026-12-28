@@ -13,6 +13,7 @@ import { isSourceFailure } from '../../src/backends/types.ts';
 import { UsenetSearcher } from '../../src/parsers/usenetSearcher.ts';
 import { fetchIndexerCaps } from '../../src/parsers/newznabClient.ts';
 import { runTestSearch } from '../../src/parsers/indexerTestSearch.ts';
+import { bindDetailedLog, cleanLog } from '../../src/utils/appLog.ts';
 import { captureLogs } from './capture-logs.ts';
 import { savedAsLocal } from './local-indexers.ts';
 
@@ -51,6 +52,7 @@ const indexer = http.createServer((req, res) => {
     res.writeHead(302, { Location: left > 1 ? `/hops/${left - 1}/${rest}` : `/${rest}` }); res.end(); return;
   }
   if (parts[0] === 'to') { res.writeHead(302, { Location: decodeURIComponent(parts[1]) }); res.end(); return; }
+  if (parts[0] === 'redirected') { res.writeHead(200, { 'Content-Type': 'application/xml' }); res.end(bodyOf('rss', 1000)); return; }
   if (parts[0] === 'hang') return; // never answers
   // /<kind>/<bytes>/<sending>
   const [kind, bytes, sending] = parts;
@@ -298,4 +300,22 @@ test('an already-stopped request rejects with the stop\'s reason and never reach
 
 test('a request that times out rejects as a TimeoutError', async () => {
   await assert.rejects(() => fetchFromIndexer(`${base}/hang`, { signal: AbortSignal.timeout(100), local: true }), { name: 'TimeoutError' });
+});
+
+test('a redirect logs only the origin, leaving out its path even when Field Notes is on', async () => {
+  const secretPath = '/redirected/UNSAVED-KEY-987654321/step2';
+  const to = `${base}/to/${encodeURIComponent(secretPath)}`;
+  let result: Awaited<ReturnType<typeof runTestSearch>> | undefined;
+  const logs = await captureLogs(async () => {
+    result = await runTestSearch(fetchFromIndexer, to, 'UNSAVED-KEY-987654321', 'ua', true);
+  });
+  assert.equal(result?.ok, true, result?.message);
+  assert.match(logs, new RegExp(`Redirect 302 → ${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.doesNotMatch(logs, /UNSAVED-KEY-987654321/);
+  bindDetailedLog(() => true);
+  try {
+    assert.doesNotMatch(cleanLog(logs), /UNSAVED-KEY-987654321/);
+  } finally {
+    bindDetailedLog(() => false);
+  }
 });

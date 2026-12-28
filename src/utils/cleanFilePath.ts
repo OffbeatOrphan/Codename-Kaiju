@@ -1,5 +1,5 @@
 /**
- * A file path made plain before it goes on to AltMount: backslashes become slashes, doubled slashes and "." steps
+ * A file path made plain before it goes on to the Yamata Reactor: backslashes become slashes, doubled slashes and "." steps
  * go. Null for one that is empty, climbs up with "..", or holds a control character.
  */
 export function cleanFilePath(raw: string): string | null {

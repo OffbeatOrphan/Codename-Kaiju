@@ -1,9 +1,9 @@
 // Codename: Kaiju's start-up check file: each time Codename: Kaiju starts it checks that its Yamata Reactor answers and
 // that the Usenet provider logs in, with the checks the Usenet page runs, and writes the result with its own Version into
 // `config/startup-check.json`, for the helper to read after an update. A Reactor that answers is written as
-// `altmount: 'reached'`: the word an older helper reads before it keeps an update. The provider's login is
-// "logged in", "failed" or "not set up" (a pass). A file from an earlier start never stands for this one. It never
-// searches an indexer or plays a title, and nothing new listens on the network: the helper only reads the file.
+// `reactor: 'reached'`. The provider's login is "logged in", "failed" or "not set up" (a pass). A file from an earlier
+// start never stands for this one. It never searches an indexer or plays a title, and nothing new listens on the
+// network: the helper only reads the file.
 // The real server process (dist/server.js) starts the fake Yamata Reactor as its own program, with the fake news server;
 // its config folder is kept from one start to the next.
 import assert from 'node:assert/strict';
@@ -81,14 +81,14 @@ try {
   fs.mkdirSync(root + '/config', { recursive: true });
   writeConfig([news.provider('Synthetic News')]);
   // What an earlier start left: a passing file of another Version. It must never stand for this start.
-  fs.writeFileSync(checkFile, JSON.stringify({ version: '0.0.9', altmount: 'reached', provider: 'logged in' }));
+  fs.writeFileSync(checkFile, JSON.stringify({ version: '0.0.9', reactor: 'reached', provider: 'logged in' }));
 
   await step('a good start: the file says this Version, the Reactor reached, the provider logged in', async () => {
     const preListening = listening();
     await startServer();
     const atListen = startupCheck();
     assert.ok(atListen === null || atListen.version === VERSION, `an earlier start's file is gone by the time Codename: Kaiju listens: ${JSON.stringify(atListen)}`);
-    await until('the file to say the Reactor was reached', () => startupCheck()?.altmount === 'reached' && startupCheck().provider === 'logged in');
+    await until('the file to say the Reactor was reached', () => startupCheck()?.reactor === 'reached' && startupCheck().provider === 'logged in');
     const file = startupCheck();
     assert.equal(file.version, VERSION, 'its own Version');
     assert.equal((await (await fetch(kaiju + '/health')).json()).version, file.version, 'the number Codename: Kaiju answers with');
@@ -115,8 +115,8 @@ try {
     await until('this start\'s file', () => startupCheck()?.provider);
     const file = startupCheck();
     assert.equal(file.version, VERSION);
-    assert.equal(file.altmount, 'not reached', JSON.stringify(file));
-    assert.match(file.altmountDetail, /could not reach the Yamata Reactor/, JSON.stringify(file));
+    assert.equal(file.reactor, 'not reached', JSON.stringify(file));
+    assert.match(file.reactorDetail, /could not reach the Yamata Reactor/, JSON.stringify(file));
     assert.equal(file.provider, 'failed', JSON.stringify(file));
     assert.match(file.providerDetail, /couldn't test the login/, JSON.stringify(file));
   });
@@ -129,7 +129,7 @@ try {
     await startServer();
     await until('the file to say the provider logged in', () => startupCheck()?.provider === 'logged in', 35_000);
     assert.equal(news.state.logins - before, 5, 'the fifth login was the good one');
-    assert.equal(startupCheck().altmount, 'reached', JSON.stringify(startupCheck()));
+    assert.equal(startupCheck().reactor, 'reached', JSON.stringify(startupCheck()));
     await new Promise(r => setTimeout(r, 5000));
     assert.equal(news.state.logins - before, 5, 'once logged in, it is not tried again');
   });
@@ -140,7 +140,7 @@ try {
     news.refuseLogins(true);
     news.answerLogins('481 Too many failed logins'); // trying again could lock the account
     await startServer();
-    await until('the file to say the Reactor was reached', () => startupCheck()?.altmount === 'reached');
+    await until('the file to say the Reactor was reached', () => startupCheck()?.reactor === 'reached');
     const file = startupCheck();
     assert.equal(file.provider, 'failed', JSON.stringify(file));
     assert.match(file.providerDetail, /Login failed/, JSON.stringify(file));
@@ -154,7 +154,7 @@ try {
     writeConfig([]);
     const logins = news.state.logins;
     await startServer();
-    await until('the file to say the Reactor was reached', () => startupCheck()?.altmount === 'reached');
+    await until('the file to say the Reactor was reached', () => startupCheck()?.reactor === 'reached');
     const file = startupCheck();
     assert.equal(file.provider, 'not set up', JSON.stringify(file));
     assert.equal(news.state.logins, logins, 'no login was tried');

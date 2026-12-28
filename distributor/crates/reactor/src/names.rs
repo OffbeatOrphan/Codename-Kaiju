@@ -306,7 +306,7 @@ pub fn is_archive(name: &str) -> bool {
             .any(|p| p.is_match(&name)))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Naming {
     PartRar,
     Rar,

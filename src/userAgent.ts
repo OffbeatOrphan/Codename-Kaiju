@@ -1,6 +1,6 @@
 /**
  * The one User-Agent Codename: Kaiju sends: its own name and Version (src/version.ts) on every request it makes (indexers, NZB grabs,
- * AltMount, the rest). The env var CODENAME_KAIJU_USER_AGENT replaces it. There is no setting.
+ * title lookups, the rest). The env var CODENAME_KAIJU_USER_AGENT replaces it. There is no setting.
  */
 import { CODENAME_KAIJU_VERSION } from './version.js';
 

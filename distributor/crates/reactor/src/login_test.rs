@@ -12,6 +12,8 @@ use crate::types::{ApiError, LoginTest, MAX_BODY_BYTES, ProviderLogin, read_json
 
 /// How long a login test waits for a place in its account's plan: as long as the pool's own test waits for one.
 const PLACE_WAIT: Duration = Duration::from_secs(5);
+/// How long connecting and asking may take altogether, so a held place returns well within a waiting stream's wait.
+const TEST_WAIT: Duration = Duration::from_secs(15);
 /// How long it waits before it tries again, each time the provider says the account has no free connection.
 const AGAIN: [Duration; 3] = [
     Duration::from_millis(250),
@@ -66,10 +68,15 @@ pub async fn post_login_test(
         None => None,
     };
     let tried = match endpoint(&login) {
-        Ok(endpoint) => match connect(&endpoint, place.is_some()).await {
-            Ok(connection) => ask_once(connection, login.username.is_empty()).await,
-            Err(error) => Err(error),
-        },
+        Ok(endpoint) => {
+            let nameless = login.username.is_empty();
+            match tokio::time::timeout(TEST_WAIT, try_login(&endpoint, place.is_some(), nameless))
+                .await
+            {
+                Ok(tried) => tried,
+                Err(_) => Err(Error::Timeout),
+            }
+        }
         Err(error) => Err(error),
     };
     drop(place);
@@ -90,6 +97,12 @@ pub async fn post_login_test(
 /// The same server and the same name, however the rest differs. A server's name is the same in capitals.
 fn same_account(saved: &ProviderLogin, login: &ProviderLogin) -> bool {
     saved.host.trim().eq_ignore_ascii_case(login.host.trim()) && saved.username == login.username
+}
+
+/// Connects and, when there is no username, asks once before closing.
+async fn try_login(endpoint: &Endpoint, in_place: bool, nameless: bool) -> Result<(), Error> {
+    let connection = connect(endpoint, in_place).await?;
+    ask_once(connection, nameless).await
 }
 
 /// A new connection. `in_place`: it is made in the place of one of the account's that has just closed, which the

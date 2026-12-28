@@ -8,9 +8,8 @@
 import type { BiomePicks } from '../biome/picks.js';
 import type { SearchConfig } from '../types.js';
 import { changeConfig, configData, saveConfigFile } from './schema.js';
-import { dropDeletedSettings } from './deletedSettingsMigration.js';
 import { defaultResultsSettings, withPicks } from './resultsSettings.js';
-import { foldEntryStyle, validateEntryStyle, type EntryStyle } from './entryStyle.js';
+import { validateEntryStyle } from './entryStyle.js';
 
 function applySettings(settings: {
   detailedLog?: boolean;
@@ -18,18 +17,14 @@ function applySettings(settings: {
   /** The default Biome's answers, checked by the caller (deviceProfiles.ts), kept beside its three old settings. */
   picks?: BiomePicks;
   entryStyle?: unknown;
-  /** An old page's drag-to-build layout: saved as its nearest entry style. */
-  streamDisplayConfig?: unknown;
   play?: {
     whenToResolve?: 'on-results' | 'on-tile-selection';
     oddNamesLookedUp?: 'before-list' | 'at-play';
   };
 }): void {
-  // The entry style: an old page's layout is saved as its nearest style; a style Codename: Kaiju doesn't have is refused.
-  const display: Record<string, unknown> = { entryStyle: settings.entryStyle, streamDisplayConfig: settings.streamDisplayConfig };
-  if (settings.streamDisplayConfig === undefined) delete display.streamDisplayConfig;
-  foldEntryStyle(display);
-  if (display.entryStyle !== undefined) validateEntryStyle(display.entryStyle);
+  // Before anything is changed: a style Codename: Kaiju doesn't have is refused.
+  const { entryStyle } = settings;
+  if (entryStyle !== undefined) validateEntryStyle(entryStyle);
   if (settings.detailedLog !== undefined) configData.detailedLog = settings.detailedLog;
   if (settings.searchConfig !== undefined) {
     // A changed TVDB key or PIN: the kept token belongs to the old one, so it is dropped and a new one fetched at once
@@ -43,19 +38,12 @@ function applySettings(settings: {
     configData.searchConfig = settings.searchConfig;
   }
   if (settings.picks) configData.filters = withPicks(configData.filters ?? defaultResultsSettings(), settings.picks);
-  if (display.entryStyle !== undefined) {
-    configData.entryStyle = display.entryStyle as EntryStyle;
+  if (entryStyle !== undefined) {
+    configData.entryStyle = entryStyle;
   }
   if (settings.play !== undefined) {
     configData.play = { ...configData.play, ...settings.play };
   }
-
-  // A page loaded before a setting was deleted may still send it (play.healthCheckIndexers,
-  // healthChecks.maxTotalConnections, per-indexer timeouts): it is not saved.
-  dropDeletedSettings({
-    healthChecks: configData.healthChecks, play: configData.play, indexers: configData.indexers,
-  });
-
 
   saveConfigFile(configData);
 }

@@ -43,9 +43,11 @@ What differs from upstream, all of it:
   with another password, port or TLS setting makes its own connection, and that connection counts in the account's plan.
   All of the change:
   - `src/pool.rs`: `Pool::place` gives one place of the plan, as a `Place`. On a full plan it first lets go of a connection
-    without work, as `Pool::log_in` does, and never of one that has work. The pool counts the place as a connection that
-    is closing until the `Place` is dropped, and then begins the grace it gives after any closed connection
-    (`begin_recovery`).
+    without work, as `Pool::log_in` does, and never of one that has work. The pool counts the place in its own role
+    (`Role::Place`, `State::places`) until the `Place` is dropped, and then begins the grace it gives after any closed
+    connection (`begin_recovery`). `Pool::place` and `Pool::log_in` count `state.serving() + state.places` against
+    `state.slots` so a held place does not block letting go of a free idle worker for another login test, `Pool::log_in`
+    waits rather than asking when no pool worker is open, and `Pool::quiescent` checks `state.places == 0`.
   - `src/client.rs`: `Client::place`, by a provider's settings id. `src/lib.rs`: `Place` is public.
 - `vendor/simd-yenc/`: its `Cargo.lock`, `fuzz/`, `CHANGELOG.md` and `rust-toolchain.toml` are left out.
 - The workspace's own `Cargo.toml` is ours. Its `Cargo.lock` began as upstream's, so shared packages have the versions upstream tests.

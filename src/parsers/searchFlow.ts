@@ -108,50 +108,76 @@ const TVDB_NUMBER = /^\d{5,}$/;
 const VIDEO_TAG = /^(?:\d{3,4}p|4k)$/; // a resolution between a film's name and its year
 const isDigits = (s: string | undefined) => s !== undefined && /^\d+$/.test(s);
 
-/** The episodes ([season, episode]) and seasons a release name names: S01E02, S01E01E02, S01E01-E03, S01.E02 and
- *  1x02; a season pack's S01, S01-S03 or "Season 1". One written with no E (S0407 is S04E07, S01071 is S01E71) counts
- *  only in a name that holds none of these, as in the Yamata Reactor (`numbered_episodes`, names.rs). */
-function markers(tokens: string[]): { episodes: [number, number][]; seasons: Set<number> } {
-  const episodes = new Map<string, [number, number]>();
-  const seasons = new Set<number>();
-  const add = (s: number, e: number) => episodes.set(`${s}:${e}`, [s, e]);
+/** The episode spans ([season, lo, hi]) and season spans ([lo, hi]) a release name names: S01E02, S01E01E02,
+ *  S01E01-E03, S01.E02 and 1x02; a season pack's S01, S01-S03 or "Season 1". One written with no E (S0407 is S04E07,
+ *  S01071 is S01E71) counts only in a name that holds none of these, as in the Yamata Reactor
+ *  (`numbered_episodes`, names.rs). Ranges are stored by their two ends rather than expanded into individual numbers. */
+function markers(tokens: string[]): { episodes: [number, number, number][]; seasons: [number, number][] } {
+  const episodes: [number, number, number][] = [];
+  const seasons: [number, number][] = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     const m = full(EPISODES, t) ?? (full(EPISODE, tokens[i + 1]) ? full(SEASON_THEN, t) : null);
     if (m) { // S01E02, S01E01E02, or S01.E02 (the season and the episode as two words)
+      const season = Number(m[1]);
       let nums = [...m[2].matchAll(/e(\d+)/g)].map(x => Number(x[1]));
       let j = i + 1;
       if (nums.length === 0) { nums = [Number(tokens[i + 1].slice(1))]; j = i + 2; } // S01.E02: the episode is the next word
-      for (const n of nums) add(Number(m[1]), n); // a chain names only its own: S01E01E03 is not S01E02
       const chain = nums.length;
       while (j < tokens.length && full(EPISODE, tokens[j])) { nums.push(Number(tokens[j].slice(1))); j++; } // S01E01-E03
-      if (nums.length > chain) for (let n = Math.min(...nums); n <= Math.max(...nums); n++) add(Number(m[1]), n);
+      if (nums.length > chain) {
+        let lo = nums[0], hi = nums[0];
+        for (const n of nums) { if (n < lo) lo = n; if (n > hi) hi = n; }
+        episodes.push([season, lo, hi]);
+      } else {
+        for (const n of nums) episodes.push([season, n, n]); // a chain names only its own: S01E01E03 is not S01E02
+      }
+      i = j - 1;
       continue;
     }
     const x = full(CROSS, t);
-    if (x) { add(Number(x[1]), Number(x[2])); continue; }
+    if (x) { const e = Number(x[2]); episodes.push([Number(x[1]), e, e]); continue; }
     const s = full(SEASON, t);
     if (s) {
-      const end = full(SEASON, tokens[i + 1]); // S01-S03
-      for (let n = Number(s[1]); n <= (end ? Number(end[1]) : Number(s[1])); n++) seasons.add(n);
+      const start = Number(s[1]);
+      const endMatch = full(SEASON, tokens[i + 1]); // S01-S03
+      const end = endMatch ? Number(endMatch[1]) : start;
+      if (end >= start) seasons.push([start, end]);
     } else if (t === 'season' && isDigits(tokens[i + 1])) {
-      seasons.add(Number(tokens[i + 1]));
+      const n = Number(tokens[i + 1]);
+      seasons.push([n, n]);
     }
   }
-  if (episodes.size === 0 && seasons.size === 0) for (const t of tokens) {
+  if (episodes.length === 0 && seasons.length === 0) for (const t of tokens) {
     const m = full(NO_E, t);
-    if (m) add(Number(m[1]), Number(m[2]));
+    if (m) { const e = Number(m[2]); episodes.push([Number(m[1]), e, e]); }
   }
-  return { episodes: [...episodes.values()], seasons };
+  return { episodes, seasons };
 }
+
+/** Whether any episode span covers `season` and `episode`. */
+const hasEpisode = (episodes: [number, number, number][], season: number, episode: number): boolean =>
+  episodes.some(([s, lo, hi]) => s === season && episode >= lo && episode <= hi);
 
 /** How many episodes of the season a release names, when they are several and the asked one is among them: 3 for
  *  `S04E28E29E30` and `S04E28-E30` as S04E29; undefined for any other. The Play-time check still refuses a video file
- *  named `S04E28-E30` for S04E29 (`whyReleaseLacksEpisode`: AltMount reads only a range's two ends), but the file in the
+ *  named `S04E28-E30` for S04E29 (the Yamata Reactor's episode picker reads only a range's two ends), but the file in the
  *  NZB may be named another way. */
 export function episodesInRun(release: string, season: number, episode: number): number | undefined {
-  const run = markers(words(release)).episodes.filter(([s]) => s === season);
-  return run.length > 1 && run.some(([, e]) => e === episode) ? run.length : undefined;
+  const spans = markers(words(release)).episodes
+    .filter(([s]) => s === season)
+    .map(([, lo, hi]): [number, number] => [lo, hi])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!spans.some(([lo, hi]) => episode >= lo && episode <= hi)) return undefined;
+  let count = 0;
+  let [curLo, curHi] = spans[0];
+  for (let i = 1; i < spans.length; i++) {
+    const [lo, hi] = spans[i];
+    if (lo > curHi + 1) { count += curHi - curLo + 1; curLo = lo; curHi = hi; }
+    else if (hi > curHi) curHi = hi;
+  }
+  count += curHi - curLo + 1;
+  return count > 1 ? count : undefined;
 }
 
 // The words a release may put between an episode's show name and its marker, and between a film's name and its year:
@@ -264,13 +290,17 @@ function strictCheck(release: string, title: FlowTitle, allowLeftovers: boolean)
   if (!spots.some(j => episodeStart(rel, j))) return { ok: false, why: `the name "${name}" is not followed by a season or episode` };
   if (aired && /^\d{4}-\d\d-\d\d$/.test(aired) && holds(rel, [aired.slice(0, 4), aired.slice(5, 7), aired.slice(8, 10)])) return { ok: true, why: '', fits: 'the name and air date fit' };
   const { episodes, seasons } = markers(rel);
-  if (episodes.some(([s, e]) => s === season && e === episode)) return { ok: true, why: '', fits: 'the name and episode fit' };
+  if (hasEpisode(episodes, season, episode)) return { ok: true, why: '', fits: 'the name and episode fit' };
   if (episodes.length > 0) {
-    const [s, e] = [...episodes].sort((a, b) => a[0] - b[0] || a[1] - b[1])[0];
+    let [s, e] = episodes[0];
+    for (const [es, elo] of episodes) if (es < s || (es === s && elo < e)) { s = es; e = elo; }
     return { ok: false, why: `it is S${two(s)}E${two(e)}, not S${two(season)}E${two(episode)}`, against: true };
   }
-  if (seasons.has(season)) return { ok: true, why: '', fits: 'the name and season fit (a season pack)' };
-  if (seasons.size > 0) return { ok: false, why: `it is a pack of season ${Math.min(...seasons)}, not season ${season}`, against: true };
+  if (seasons.some(([lo, hi]) => season >= lo && season <= hi)) return { ok: true, why: '', fits: 'the name and season fit (a season pack)' };
+  if (seasons.length > 0) {
+    const first = seasons.reduce((m, [lo]) => (lo < m ? lo : m), seasons[0][0]);
+    return { ok: false, why: `it is a pack of season ${first}, not season ${season}`, against: true };
+  }
   return { ok: false, why: `it names no season or episode (S${two(season)}E${two(episode)} wanted)` };
 }
 
@@ -560,7 +590,7 @@ function saysAnother(release: string, title: FlowTitle): boolean {
   if (strictMatch(release, named).against) return true;
   if (title.type !== 'series' || title.season === undefined || title.episode === undefined) return false;
   const { episodes } = markers(words(release));
-  return episodes.length > 0 && !episodes.some(([s, e]) => s === title.season && e === title.episode);
+  return episodes.length > 0 && !hasEpisode(episodes, title.season, title.episode);
 }
 
 /**

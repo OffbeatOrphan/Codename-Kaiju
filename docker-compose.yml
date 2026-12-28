@@ -18,10 +18,14 @@ services:
     image: codename-kaiju:dev
     # Codename: Kaiju's files belong to the folder's user too: an installed folder's .env sets them, 1000 without one.
     # It listens on 1337 (above 1023), keeps its settings in ./config and runs the Yamata Reactor as its own child, so it
-    # needs no power of root at all: every one is dropped, and nothing it starts can gain one.
+    # needs no power of root at all: every one is dropped, and nothing it starts can gain one. Its root filesystem is
+    # read-only, with only ./config and /tmp (the Yamata Reactor's control socket) writable, and a limit of 2048 processes.
     user: "${CODENAME_KAIJU_UID:-1000}:${CODENAME_KAIJU_GID:-1000}"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    pids_limit: 2048
     ports: ["${CODENAME_KAIJU_PORT:-1337}:1337"]
     volumes: ["./config:/app/config"]
     environment:
@@ -53,6 +57,8 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: ["no-new-privileges:true"]
+    read_only: true
+    pids_limit: 2048
     volumes: ["./config:/app/config"]
     restart: "no"
     logging: *logging

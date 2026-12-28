@@ -20,6 +20,7 @@ import {
 import { sortResults } from '../../src/addon/sort.ts';
 import { applyQualityFilters, applyRemakeFilter } from '../../src/addon/filters.ts';
 import { isGemini } from '../../src/play/gemini.ts';
+import { nameKeeps } from '../../src/parsers/searchFlow.ts';
 import { captureLogs } from './capture-logs.ts';
 
 /** Build a release name of exact character length ending with `suffix`. */
@@ -205,4 +206,42 @@ test('custom metadata detections (VVC/H.266, VC-1, DCP, bare resolution, HDR10+,
   assert.equal(parseSource('Kelp.Town.S01E01.1080p.BluRay.REMUX.H264-RMXGRP'), 'BluRay REMUX');
   assert.equal(parseReleaseGroup('Kelp.Town.S01E01.1080p.BluRay.REMUX.H264-RMXGRP'), 'RMXGRP');
   assert.equal(parseReleaseGroup('Film.2024.1080p.BluRay.x264-REMUX'), 'Unknown');
+});
+
+test('wide numeric ranges in release names parse in bounded time while real packs keep working', () => {
+  // Huge ranges through every parser entry point and through nameKeeps (called on every search item).
+  const wideNames = [
+    'Other.S01-50000000.1080p',
+    'Other.S01-50000000.2024.1080p',
+    'Other.Ep.1.-.50000000.1080p',
+    'Other.1.-.50000000TV',
+    'Other.1ª a 50000000ª temporadas.1080p',
+    'Some.Show.S01.0001-9999.1080p',
+    'Some.Show.S01.Ep.1.-.5000.1080p',
+  ];
+  assertQuickly('wide numeric ranges across parser entry points and nameKeeps', () => {
+    for (const title of wideNames) {
+      assert.equal(nameKeeps('Some Show', title), title.startsWith('Some.Show'));
+      const meta = parseMetadata(title);
+      assert.ok(meta.cleanTitle.length < 200, `${title}: cleanTitle length ${meta.cleanTitle.length}`);
+      parseSeasonPack(title);
+    }
+  });
+  assert.equal(parseYear('Other.S01-50000000.2024.1080p'), '2024');
+  assert.equal(parseMetadata('Other.S01-50000000.2024.1080p').cleanTitle, 'Other S01');
+
+  // Real multi-season packs, multi-episode titles, and long-running packs (0001-1100) keep parsing as before.
+  assert.equal(parseSeasonPack('Breaking.Bad.S01-S05.1080p.BluRay.x264-GRP'), true);
+  assert.equal(parseMetadata('Breaking.Bad.S01-S05.1080p.BluRay.x264-GRP').cleanTitle, 'Breaking Bad S01');
+  assert.equal(parseMetadata('Some.Show.S01E01-E03.1080p.WEB-DL-GRP').cleanTitle, 'Some Show S01E01E02E03');
+  const onePiece = parseMetadata('One.Piece.S01E0001-E1100.1080p.WEB-DL.x264-GRP');
+  assert.equal(onePiece.resolution, '1080p');
+  assert.equal(onePiece.source, 'WEB-DL');
+  assert.equal(parseSeasonPack('One.Piece.S01E0001-E1100.1080p.WEB-DL.x264-GRP'), false);
+  const onePieceRange = parseMetadata('One.Piece.0001-1100.1080p.WEB-DL.x264-GRP');
+  assert.equal(onePieceRange.resolution, '1080p');
+  assert.equal(onePieceRange.source, 'WEB-DL');
+  const epPack = parseMetadata('Some.Show.Season 1 0001-1100.1080p.WEB-DL-GRP');
+  assert.equal(epPack.cleanTitle, 'Some Show S01E01-E1100');
+  assert.equal(parseSeasonPack('Some.Show.Season 1 0001-1100.1080p.WEB-DL-GRP'), false);
 });

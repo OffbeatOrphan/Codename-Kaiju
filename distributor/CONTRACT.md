@@ -10,7 +10,7 @@ HTTP/1.1 and JSON on a Unix socket only Codename: Kaiju can open. The Rust types
 - `sourceOnly`: this indexer's Source alone;
 - `episodeOnly`: the asked episode alone, in a post with a file or an archive set for each (`ApiError::for_this_episode_only`).
 
- Always possible: 400 `bad_request`, 404 `not_found`, 405 `method_not_allowed`, 413 `too_large` (bodies over 32 MB; prepare 128 MB), 501 `not_implemented`.
+ Always possible: 400 `bad_request`, 404 `not_found`, 405 `method_not_allowed`, 413 `too_large` (bodies over 32 MB; prepare 128 MB).
 
 ## Live now
 

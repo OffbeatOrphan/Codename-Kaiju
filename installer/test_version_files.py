@@ -98,10 +98,10 @@ class Kept(test_install.DockerWorld):
     def test_they_are_there_before_the_helper_starts(self):
         run, seen = self.laptop.run, []
 
-        def watched(argv, cwd=None):
+        def watched(argv, cwd=None, **more):
             if argv == ['systemctl', 'restart', 'codename-kaiju-helper.service']:
                 seen.append(sorted(os.listdir(self.laptop.root + self.NOW)))
-            return run(argv, cwd)
+            return run(argv, cwd, **more)
         self.laptop.run = watched
         self.assertEqual(self.install()[0], 0)
         self.assertEqual(seen, [['codename-kaiju-version.json', 'codename_kaiju.py', 'docker-compose.yml', 'rescue.py']])

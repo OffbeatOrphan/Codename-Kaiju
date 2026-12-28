@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createKaijuBackend, setKaijuBackendForTests } from '../../src/backends/index.js';
-import { testUsenetLogin, type LoginResult } from '../../src/health/usenetLoginTest.js';
+import { testProviderLogin, type LoginResult } from '../../src/setup/providerLogin.js';
 import { startStartupCheck } from '../../src/setup/startupCheck.js';
 import { captureLogs } from './capture-logs.ts';
 
@@ -19,7 +19,7 @@ async function answered(line: string): Promise<LoginResult> {
     loginTest: async () => (code === '281' ? { ok: true, message } : { ok: false, code: Number(code), message }),
   });
   try {
-    return await testUsenetLogin({ host: 'news.example', port: 563, useTLS: true, username: 'made-up', password: 'made-up' });
+    return await testProviderLogin({ host: 'news.example', port: 563, useTLS: true, username: 'made-up', password: 'made-up' });
   } finally {
     setKaijuBackendForTests(null);
   }
@@ -36,7 +36,7 @@ async function start(t: { mock: typeof import('node:test').mock }, ...lines: str
     // Its log lines stay off stdout, or Node's test runner can fail to read this file's results.
     await captureLogs(async () => {
       void startStartupCheck({
-        configDir, version: '0.1.2', settingsLost: () => null, altmount: async () => ({ ok: true, message: '' }),
+        configDir, version: '0.1.2', settingsLost: () => null, reactor: async () => ({ ok: true, message: '' }),
         providerLogin: () => ({ host: 'news.example', port: 563, useTLS: true, username: 'made-up', password: 'made-up' }),
         testLogin: async () => { sent.push(Date.now() / 1000); return answers[Math.min(sent.length, answers.length) - 1]; },
       }).then(() => { over = true; });

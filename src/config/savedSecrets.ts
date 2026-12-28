@@ -37,8 +37,6 @@ function savedSecrets(): string[] {
   const all = [
     ...configData.indexers.flatMap((i) => [i.apiKey, ...secretsIn(i.url)]),
     ...(configData.healthChecks?.providers ?? []).map((p) => p.password),
-    // AltMount's, which an upgraded config.json can still hold.
-    config.altmountApiKey, configData.altmountApiKey, ...secretsIn(config.altmountUrl), configData.altmountBuiltIn?.password,
     tmdbApiKey, tvdbApiKey, tvdbPin,
   ];
   return [...new Set(all.filter((s): s is string => typeof s === 'string' && s.length >= 3))];
@@ -57,6 +55,47 @@ function hideSaved(text: string, secrets: string[], open: string[]): string {
   const patterns = [...[...forms].map((s) => [s, alone(s)]), ...[...whole].map((a) => [a, `(?<![\\p{L}\\p{N}.-])${quoted(a)}(?![\\p{L}\\p{N}-])`])];
   const any = new RegExp(patterns.sort((a, b) => b[0].length - a[0].length).map(([, p]) => p).join('|'), 'gu');
   return text.replace(any, (found) => (whole.has(found) ? found : '•••'));
+}
+
+/** Maximum raw prefix scanned when cleaning and bounding a stored message. */
+const MAX_SCRUB_SCAN_CHARS = 64 * 1024;
+
+/** `text` with every saved key and password replaced by `•••` (approved addresses kept whole).
+ *  When `maxChars` is given, cleans enough of the start to fill `maxChars` without cutting a secret at the scan edge,
+ *  and caps the cleaned text to `maxChars` (ending in `…` when truncated). */
+export function withoutSavedSecrets(text: string, maxChars?: number): string {
+  const secrets = savedSecrets(), open = approvedAddresses();
+  if (maxChars === undefined) return hideSaved(text, secrets, open);
+  const forms = new Set(secrets.flatMap(formsOf));
+  if (!forms.size) return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+  let maxFormLen = 0;
+  for (const f of forms) if (f.length > maxFormLen) maxFormLen = f.length;
+  // Each replacement emits 3 chars (`•••`), so this prefix plus one overlap width guarantees at least `maxChars`
+  // cleaned chars before the overlap whenever secrets fit inside MAX_SCRUB_SCAN_CHARS.
+  const needed = Math.ceil(maxChars / 3) * maxFormLen + maxChars;
+  const scanLimit = Math.min(text.length, Math.max(needed + maxFormLen, maxChars + maxFormLen), MAX_SCRUB_SCAN_CHARS);
+  const truncated = scanLimit < text.length;
+  const slice = truncated ? text.slice(0, scanLimit) : text;
+  const safeEnd = truncated ? Math.max(0, scanLimit - maxFormLen) : slice.length;
+  const whole = new Set(open.filter((a) => !forms.has(a)));
+  const patterns = [...[...forms].map((s) => [s, alone(s)]), ...[...whole].map((a) => [a, `(?<![\\p{L}\\p{N}.-])${quoted(a)}(?![\\p{L}\\p{N}-])`])];
+  const any = new RegExp(patterns.sort((a, b) => b[0].length - a[0].length).map(([, p]) => p).join('|'), 'gu');
+  let out = '';
+  let lastIndex = 0;
+  let cut = false;
+  for (const m of slice.matchAll(any)) {
+    if (m.index >= safeEnd) { cut = true; break; }
+    out += slice.slice(lastIndex, m.index);
+    if (out.length >= maxChars) return `${out.slice(0, maxChars - 1)}…`;
+    out += whole.has(m[0]) ? m[0] : '•••';
+    lastIndex = m.index + m[0].length;
+    if (out.length >= maxChars) {
+      return lastIndex < text.length || out.length > maxChars ? `${out.slice(0, maxChars - 1)}…` : out;
+    }
+  }
+  if (!cut && lastIndex < safeEnd) out += slice.slice(lastIndex, safeEnd);
+  if (out.length > maxChars) return `${out.slice(0, maxChars - 1)}…`;
+  return truncated ? `${out.slice(0, maxChars - 1)}…` : out;
 }
 
 /** The fields an answer says something in words in. The others are a page's own values: a username that is also a

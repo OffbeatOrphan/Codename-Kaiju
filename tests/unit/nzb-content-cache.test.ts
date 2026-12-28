@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { cacheNzbContent, getCachedNzbContent } from '../../src/health/nzbContentCache.ts';
+import { limits } from '../../src/limits.ts';
 import { grabNzb, walkGrab } from '../../src/backends/nzbGrab.ts';
 import { captureLogs } from './capture-logs.ts';
 import { savedAsLocal } from './local-indexers.ts';
@@ -19,8 +20,9 @@ const NZB = '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nz
 const grabs: string[] = []; // each NZB asked of the indexer
 const indexer = http.createServer((req, res) => {
   grabs.push(req.url ?? '');
+  const pad = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('pad') ?? 0);
   res.writeHead(200, { 'Content-Type': 'application/x-nzb', Connection: 'close' });
-  res.end(NZB);
+  res.end(pad > 0 ? `<?xml version="1.0"?><nzb><!--${'x'.repeat(pad)}--></nzb>` : NZB);
 });
 await new Promise<void>(r => indexer.listen(0, '127.0.0.1', () => r()));
 const base = `http://127.0.0.1:${(indexer.address() as AddressInfo).port}`;
@@ -195,6 +197,45 @@ test('a grab reuses the NZB through its 10 minutes and asks the indexer again on
     assert.equal(await grab(), NZB);
     assert.equal(grabs.length, 2, 'asked again after');
   });
+});
+
+test('total cached NZB bytes stay within limits.nzbCacheBytes, evicting oldest entries and skipping oversized ones', async () => {
+  const prevCap = limits.nzbCacheBytes;
+  limits.nzbCacheBytes = 1000;
+  try {
+    const [a, b, c, huge] = urls(4);
+    const body400 = 'a'.repeat(400);
+    const body500 = 'b'.repeat(500);
+    cacheNzbContent(a, body400);
+    cacheNzbContent(b, body400);
+    assert.deepEqual([inMemory(a), inMemory(b)], [true, true], '800 bytes fit within 1000');
+    // Storing 500 bytes pushes total to 1300 > 1000, so oldest (a) is evicted leaving b + c = 900.
+    cacheNzbContent(c, body500);
+    assert.deepEqual([inMemory(a), inMemory(b), inMemory(c)], [false, true, true], 'oldest evicted for byte cap');
+    // Re-storing b with the same size does not double-count or evict c.
+    cacheNzbContent(b, body400);
+    assert.deepEqual([inMemory(b), inMemory(c)], [true, true], 're-storing accounts for replaced bytes');
+    // An entry larger than the entire cache budget is not cached and keeps existing entries.
+    cacheNzbContent(huge, 'x'.repeat(1001));
+    assert.deepEqual([inMemory(b), inMemory(c), inMemory(huge)], [true, true, false]);
+
+    // Through real walkGrab + grabNzb callers: a second large NZB evicts the first when over the byte budget.
+    grabs.length = 0;
+    const first = `${base}/first.nzb?pad=600`;
+    const second = `${base}/second.nzb?pad=600`;
+    await captureLogs(async () => {
+      await walkGrab(first, 'First', '', 'FakeIndexer');
+      await walkGrab(second, 'Second', '', 'FakeIndexer');
+      assert.equal(grabs.length, 2);
+      // second is still cached; first was evicted by byte budget and must be fetched again.
+      await grabNzb(second, 'Second', undefined, '', 'FakeIndexer');
+      assert.equal(grabs.length, 2, 'second reused from cache');
+      await grabNzb(first, 'First', undefined, '', 'FakeIndexer');
+      assert.equal(grabs.length, 3, 'first evicted by byte cap and fetched again');
+    });
+  } finally {
+    limits.nzbCacheBytes = prevCap;
+  }
 });
 
 test('node ends by itself with an NZB still in memory', () => {

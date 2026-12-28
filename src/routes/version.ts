@@ -6,10 +6,13 @@
  *     Also how an update goes (src/setup/updating.ts): `update`, under way or ended and not closed yet, for every
  *     page; `last`, how the last one went, for the Account page; `running`, the Version that answers; `before`, the one that can be gone back to. The page of the
  *     Version before reads this answer too, as an update ends under it: only ever add to it.
+ *     `look` (src/setup/lookNow.ts): when the helper last looked and what came of Check now; null without a helper.
  *   POST /api/version/update { version, anyway } — leave the request to update to the Version that is out. While a video
  *     plays it answers 409 { playing: true } and leaves nothing, unless `anyway`.
  *     `anyway` is also the answer to the second try's question (`update.phase` "asks").
  *   POST /api/version/go-back { version, anyway } — leave the request to go back to `before`; asks as the update does.
+ *   POST /api/version/look — Check now: leave the request to look for a newer Version at once, and answer as the GET
+ *     does, where the outcome is told once the helper answered. While an update is under way none is left.
  *   POST /api/version/close — how the update ended has been read; "Not now" to the second try's question.
  *   POST /api/version/not-now { version } — hide the line until a higher number is out; answers as the GET does. Only
  *     for a number that is out, so it never hides a later Version: there is no "never".
@@ -17,6 +20,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { isNewer, isVersion, type NewestVersion } from '../setup/newestVersion.js';
+import type { LookNow } from '../setup/lookNow.js';
 import type { Updating } from '../setup/updating.js';
 
 interface VersionDeps {
@@ -24,6 +28,7 @@ interface VersionDeps {
   /** The Version the helper says can be gone back to. */
   before: () => string | undefined;
   updating: Pick<Updating, 'updateTo' | 'goBackTo' | 'goOn' | 'view' | 'last' | 'close'>;
+  looking: Pick<LookNow, 'ask' | 'view'>;
   /** Whether a video is playing. */
   playing: () => boolean;
   /** The Version above this one in the helper's file, read fresh. */
@@ -44,7 +49,7 @@ export function createVersionRoutes(deps: VersionDeps): Router {
     const newest = deps.newest();
     const notNow = deps.notNow();
     return { newest: newest && { ...newest, line: !isVersion(notNow) || isNewer(newest.version, notNow) },
-      running: deps.running, before: before() ?? null, update, last: deps.updating.last() };
+      running: deps.running, before: before() ?? null, update, last: deps.updating.last(), look: deps.looking.view() };
   };
   /** Leaves the request, unless a video plays and the user was not asked yet. */
   const begin = (req: Request, res: Response, leave: () => void) => {
@@ -89,6 +94,16 @@ export function createVersionRoutes(deps: VersionDeps): Router {
       return;
     }
     begin(req, res, () => deps.updating.goBackTo(version));
+  });
+  router.post('/look', (_req, res) => {
+    const phase = deps.updating.view()?.phase;
+    try {
+      if (phase !== 'working' && phase !== 'asks') deps.looking.ask();
+    } catch {
+      res.status(500).json({ message: "Not started: Codename: Kaiju couldn't write in its settings folder. Check that the computer's disk is not full, then try again." });
+      return;
+    }
+    res.json(answer());
   });
   router.post('/close', (_req, res) => {
     try {

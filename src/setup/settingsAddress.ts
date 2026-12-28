@@ -18,6 +18,7 @@
 
 import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { isLoopback } from './installAddress.js';
 import { OLD_UI_PATH, UI_PAGE_PATH } from '../uiPages.js';
@@ -184,14 +185,35 @@ function refusalPage(address: string, deps: AddressDeps, indexFile: string): str
 `;
 }
 
-/** In front of the settings app's pages: at an unknown address, the page that says how to approve it. */
-export function settingsPageOnly(deps: AddressDeps, indexFile: string): RequestHandler {
+/** Decode percent-encoding and normalize slashes/dot segments as static-file serving resolves a path. */
+function normalizePagePath(reqPath: string): string {
+  let decoded = reqPath;
+  try { decoded = decodeURIComponent(reqPath); } catch {}
+  return path.posix.normalize(decoded.replace(/\\/g, '/'));
+}
+
+/** Whether a request path resolves to one of the settings app's pages (including static `index.html` spellings). */
+export function isSettingsPage(reqPath: string): boolean {
+  const normalized = normalizePagePath(reqPath);
+  return /^\/(?:stremio(?:\/|$))?(?:index\.html)?$/i.test(normalized) || UI_PAGE_PATH.test(normalized) || OLD_UI_PATH.test(normalized);
+}
+
+/** At an unknown address, answer with the refusal page instead of serving the settings app. */
+export function refuseUnknownPage(deps: AddressDeps, indexFile: string): RequestHandler {
   return (req, res, next) => {
-    if (!/^\/(?:stremio\/?)?(?:index\.html)?$/.test(req.path) && !UI_PAGE_PATH.test(req.path) && !OLD_UI_PATH.test(req.path)) return next();
     const unknown = unknownAddress(req, deps.known());
     if (unknown === null) return next();
     res.setHeader('Cache-Control', 'no-store');
     res.status(403).type('html').send(refusalPage(unknown, deps, indexFile));
+  };
+}
+
+/** In front of the settings app's pages: at an unknown address, the page that says how to approve it. */
+export function settingsPageOnly(deps: AddressDeps, indexFile: string): RequestHandler {
+  const refuse = refuseUnknownPage(deps, indexFile);
+  return (req, res, next) => {
+    if (!isSettingsPage(req.path)) return next();
+    refuse(req, res, next);
   };
 }
 

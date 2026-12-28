@@ -13,7 +13,7 @@ async function says(lost: string | null) {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-startup-settings-'));
   try {
     await captureLogs(() => startStartupCheck({
-      configDir, version: '0.1.2', settingsLost: () => lost, altmount: async () => ({ ok: true, message: '' }),
+      configDir, version: '0.1.2', settingsLost: () => lost, reactor: async () => ({ ok: true, message: '' }),
       providerLogin: () => null, testLogin: async () => { throw new Error('no login is sent'); },
     }));
     return JSON.parse(fs.readFileSync(path.join(configDir, 'startup-check.json'), 'utf8'));

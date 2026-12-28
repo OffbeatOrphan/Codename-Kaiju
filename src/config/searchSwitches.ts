@@ -1,6 +1,5 @@
 // The search switches: fixed at the defaults they had when they were settings, with no setting, no
-// env override and no page. An old config loses them (deletedSettingsMigration.ts). The dead anime title switch
-// (skipAnimeTitleResolve) went with them.
+// env override and no page.
 
 export const SEARCH_SWITCHES = Object.freeze({
   /** An episode's search also asks for its season pack ("Title S02"), with one more page of results. */

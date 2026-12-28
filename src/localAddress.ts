@@ -72,6 +72,15 @@ export function isLocalIp(ip: string): boolean {
 /** The host of a web address as a lookup or isIP takes it: an IPv6 address without its brackets. */
 const hostOf = (address: URL): string => address.hostname.replace(/^\[|\]$/g, '');
 
+/** Thrown when a local indexer's first connection resolves only to internet addresses. */
+export class InternetAddressError extends Error {
+  readonly code = 'ERR_INTERNET_ADDRESS';
+  constructor(host: string) {
+    super(`${host} answered with an internet address instead of a local one; try again`);
+    this.name = 'InternetAddressError';
+  }
+}
+
 /** Throws LocalAddressError when the address's host is written as a local IP address. A name is left to the lookup. */
 export function requirePublicHost(address: URL): void {
   const host = hostOf(address);
@@ -109,6 +118,24 @@ const publicLookup: net.LookupFunction = (hostname, options, callback) => {
 /** How Node's own agents keep connections open between requests, which every other request of the app goes by. */
 const KEPT_OPEN = { keepAlive: true, scheduling: 'lifo', timeout: 5000 } as const;
 
+/** A name lookup that keeps only local addresses, refusing a name whose current addresses are all on the internet. */
+const localLookup: net.LookupFunction = (hostname, options, callback) => {
+  indexerDns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) {
+      callback(err, '' as never, 4);
+      return;
+    }
+    const found = Array.isArray(addresses) ? addresses : [];
+    const local = found.filter(a => isLocalIp(String(a.address)));
+    if (local.length === 0) {
+      callback(new InternetAddressError(hostname), '' as never, 4);
+      return;
+    }
+    if (options.all) (callback as (e: NodeJS.ErrnoException | null, a: dns.LookupAddress[]) => void)(null, local);
+    else callback(null, local[0].address, local[0].family);
+  });
+};
+
 /**
  * The connections of every request for an indexer on the internet, as axios options: their own two agents, whose
  * lookup is `publicLookup`. They share no kept-open connection with a request to a local indexer, so a connection is
@@ -117,4 +144,13 @@ const KEPT_OPEN = { keepAlive: true, scheduling: 'lifo', timeout: 5000 } as cons
 export const publicOnly = {
   httpAgent: new http.Agent({ ...KEPT_OPEN, lookup: publicLookup }),
   httpsAgent: new https.Agent({ ...KEPT_OPEN, lookup: publicLookup }),
+};
+
+/**
+ * First-hop connections for a test search checked as local: resolves only to local addresses and never reuses a
+ * kept-open socket, so a name that switches to an internet address cannot be saved as local.
+ */
+export const localOnly = {
+  httpAgent: new http.Agent({ keepAlive: false, lookup: localLookup }),
+  httpsAgent: new https.Agent({ keepAlive: false, lookup: localLookup }),
 };

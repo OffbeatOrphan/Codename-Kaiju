@@ -1,10 +1,6 @@
-// The entry style with an old config. The drag-to-build stream display is gone; an old
-// custom layout loads as the nearest of the ready-made entry styles:
-//  - one that showed the release's own name (its "clean titles" off) becomes Release name;
-//  - any other becomes Detailed or Compact, whichever shows more nearly the same details.
-// Through the real server over HTTP (ui-world/world.mjs): an old config loads with its style and without the old
-// layout, on /api/config and on disk, and the stream list's entries read in that style; an old page's save of a
-// layout is saved as its style; a style Codename: Kaiju doesn't have is refused in words with nothing changed.
+// The entry style, one of three ready-made ones, through the real server over HTTP (ui-world/world.mjs): the stream list's
+// entries read in the saved style, a page's save changes it, and a style Codename: Kaiju doesn't have is refused in words
+// with nothing changed.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,7 +11,7 @@ const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
-const report = { id: 'INT-ENTRY-STYLE-OLD-CONFIG-001', boundaries: ['A Newznab indexer on loopback that finds one release', ...UI_WORLD_BOUNDARIES], results: [] };
+const report = { id: 'INT-ENTRY-STYLE-001', boundaries: ['A Newznab indexer on loopback that finds one release', ...UI_WORLD_BOUNDARIES], results: [] };
 
 const servers = [];
 const listen = async (handler) => {
@@ -29,37 +25,6 @@ const diskConfig = () => JSON.parse(fs.readFileSync(configFile, 'utf8'));
 const step = async (id, fn) => { await fn(); report.results.push({ id, status: 'pass' }); };
 
 const RELEASE = 'Neon.Horizon.2025.2160p.BluRay.REMUX.HEVC.HDR10+.TrueHD.Atmos-GALAXY';
-
-/** The old settings app's own default layout (ui/src/constants), with `change` applied. */
-const oldLayout = (change = {}) => {
-  const on = (id, prefix = '') => ({ id, label: id, enabled: true, prefix });
-  const layout = {
-    nameElements: ['healthBadge', 'resolution', 'quality'], seasonPackPrefix: '📦', regularPrefix: '🎬', cleanTitles: true,
-    elements: {
-      resolution: on('resolution'), quality: on('quality'), healthBadge: on('healthBadge'), cleanTitle: on('cleanTitle'),
-      size: on('size', '💾'), codec: on('codec', '⚙️'), visualTag: on('visualTag', '🎨'), audioTag: on('audioTag', '🔊'),
-      releaseGroup: on('releaseGroup', '🏴‍☠️'), indexer: on('indexer', '🗂️'), healthProviders: on('healthProviders', '📡'),
-      edition: on('edition', '🏷️'), language: on('language', '🗣️'), age: on('age', '📅'), bitrate: { ...on('bitrate', '📊'), enabled: false },
-    },
-    lineGroups: [
-      { id: 'title-line', elementIds: ['cleanTitle'], indent: false },
-      { id: 'size-line', elementIds: ['edition', 'language'], indent: true },
-      { id: 'tag-line', elementIds: ['codec', 'size'], indent: true },
-      { id: 'edition-line', elementIds: ['visualTag', 'audioTag'], indent: true },
-      { id: 'meta-line', elementIds: ['releaseGroup', 'indexer', 'age'], indent: true },
-      { id: 'health-line', elementIds: ['healthProviders'], indent: true },
-      { id: 'row-7', elementIds: ['bitrate'], indent: true },
-    ],
-  };
-  return { ...layout, ...change };
-};
-// The old default with the release's own name in place of the clean title.
-const OLD_RELEASE_NAME = oldLayout({ cleanTitles: false });
-// A short layout: resolution and source on the left, one line of size, HDR and audio.
-const OLD_SHORT = oldLayout({
-  nameElements: ['resolution', 'quality'],
-  lineGroups: [{ id: 'one', elementIds: ['size', 'visualTag', 'audioTag'], indent: false }],
-});
 
 try {
   const indexer = await listen((req, res) => {
@@ -75,7 +40,7 @@ try {
   const world = await createUiWorld({
     root,
     config: {
-      streamDisplayConfig: OLD_RELEASE_NAME,
+      entryStyle: 'releaseName',
       indexers: [{ name: 'Old indexer', url: indexer + '/api', apiKey: 'synthetic-indexer-key', enabled: true,
         caps: { version: 2, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q', 'imdbid'] } }],
     },
@@ -88,16 +53,6 @@ try {
     };
     const put = (body) => api('/api/settings', { method: 'PUT', body: JSON.stringify(body) });
 
-    await step('an old layout that showed the release\'s own name loads as Release name, without the old layout', async () => {
-      const c = (await api('/api/config')).json;
-      assert.equal(c.entryStyle, 'releaseName');
-      assert.equal('streamDisplayConfig' in c, false);
-      const d = diskConfig();
-      assert.equal(d.entryStyle, 'releaseName');
-      assert.equal('streamDisplayConfig' in d, false);
-      assert.match(world.log(), /Entry style: the old custom layout is now the Release name style/);
-    });
-
     await step('the stream list\'s entries read in that style', async () => {
       const r = await fetch(`${world.base}/${user.manifestKey}/stream/movie/tt9000001.json`, { signal: AbortSignal.timeout(60_000) });
       assert.equal(r.status, 200);
@@ -109,13 +64,12 @@ try {
       assert.equal(entry.title ?? entry.description, `${RELEASE}\n5 GB · Old indexer`);
     });
 
-    await step('an old page\'s save of a layout is saved as its nearest style', async () => {
-      for (const [layout, style] of [[oldLayout(), 'detailed'], [OLD_SHORT, 'compact'], [OLD_RELEASE_NAME, 'releaseName']]) {
-        const r = await put({ streamDisplayConfig: layout });
+    await step('a page\'s save of a style is saved', async () => {
+      for (const style of ['detailed', 'compact', 'releaseName']) {
+        const r = await put({ entryStyle: style });
         assert.equal(r.status, 200, JSON.stringify(r.json));
         assert.equal(r.json.entryStyle, style);
         assert.equal(diskConfig().entryStyle, style);
-        assert.equal('streamDisplayConfig' in diskConfig(), false);
       }
     });
 

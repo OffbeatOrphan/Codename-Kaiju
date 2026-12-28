@@ -6,8 +6,8 @@
  *                               Yamata Reactor and hands it over. The result is said in words.
  *                               `verifyTlsCertificates` (the Usenet page's Advanced), when sent, is tested and
  *                               saved with it; left out, the saved setting is used and kept.
- *   GET  /api/usenet/altmount — the Yamata Reactor's state in words for the Usenet page's rail, with its connections
- *                               (`reactor`). The path keeps its old name: a page already open still asks it.
+ *   GET  /api/usenet/reactor  — the Yamata Reactor's state in words for the Usenet page's rail, with its connections
+ *                               (`reactor`).
  * Codename: Kaiju's provider is `appProvider` (its first switched-on main provider with an address); a save changes
  * that one, or adds it when there is none.
  * A save with no password keeps the saved one, so the form never needs it back; another server, port, TLS setting or
@@ -31,7 +31,7 @@ interface UsenetProviderDeps {
   getVerifyTlsCertificates: () => boolean;
   setVerifyTlsCertificates: (on: boolean) => void;
   /** The Yamata Reactor's state: its own status (`ok`: it answers), and its health (null: none came). */
-  altmount: () => Promise<Partial<BackendStatus> & { backend: BackendId; ok: boolean; reactor?: BackendHealth | null }>;
+  reactorState: () => Promise<Partial<BackendStatus> & { backend: BackendId; ok: boolean; reactor?: BackendHealth | null }>;
 }
 
 /** What the form shows. */
@@ -95,10 +95,10 @@ export function createUsenetProviderRoutes(deps: UsenetProviderDeps): Router {
     });
   });
 
-  router.get('/altmount', async (_req, res) => {
-    const { backend, ok, reactor } = await deps.altmount();
+  router.get('/reactor', async (_req, res) => {
+    const { backend, ok, reactor } = await deps.reactorState();
     res.json({
-      ok, state: ok ? 'Running, built in' : 'Not answering', builtIn: true, backend, ...(reactor ? { reactor } : {}),
+      ok, state: ok ? 'Running, built in' : 'Not answering', backend, ...(reactor ? { reactor } : {}),
       ...(ok ? {} : { detail: 'The Yamata Reactor, which streams your videos, does not answer. If this stays, restart Codename: Kaiju, then check again.' }),
     });
   });

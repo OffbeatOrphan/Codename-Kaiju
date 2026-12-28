@@ -173,6 +173,28 @@ fn an_unpacked_nzb_over_128_mib_is_refused_before_parsing_all_of_it() {
 }
 
 #[test]
+fn an_nzb_listing_more_than_50000_files_is_refused_as_bad_nzb() {
+    let build = |count: usize| {
+        let mut out = String::with_capacity(count * 36 + 128);
+        out.push_str(
+            "<nzb><file subject='\"a.mkv\"'><segments><segment bytes='10' number='1'>a@x</segment></segments></file>",
+        );
+        for _ in 1..count {
+            out.push_str("<file subject='\"b.txt\"'></file>");
+        }
+        out.push_str("</nzb>");
+        out
+    };
+    let ok = parse(build(50_000).as_bytes()).expect("at the file limit");
+    assert_eq!(ok.files.len(), 50_000);
+    let why = parse(build(50_001).as_bytes()).expect_err("over the file limit");
+    assert_eq!(
+        (why.reason, why.is_bad_source, why.error.as_str()),
+        ("bad_nzb", true, "the NZB lists too many files")
+    );
+}
+
+#[test]
 fn a_packs_hole_is_the_asked_episodes_alone() {
     let pack: &[(&str, &[u32])] = &[("S.S01E01.mkv", &[1, 3]), ("S.S01E02.mkv", &[1, 2])];
     let nzb = nzb(pack);

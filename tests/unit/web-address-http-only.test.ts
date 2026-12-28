@@ -8,7 +8,6 @@ import http from 'node:http';
 import net from 'node:net';
 import express from 'express';
 import { fetchFromIndexer } from '../../src/indexerFetch.ts';
-import { createSettingsRoutes } from '../../src/routes/settings.ts';
 import { createIndexerRoutes } from '../../src/routes/indexers.ts';
 import { createIndexerTableRoutes } from '../../src/routes/indexerTable.ts';
 import { typedAddress } from '../../src/setup/installAddress.ts';
@@ -41,24 +40,6 @@ test('an honest redirect to a web address is still followed', async () => {
   let r!: Awaited<ReturnType<typeof fetchFromIndexer>>;
   await captureLogs(async () => { r = await fetchFromIndexer(`http://127.0.0.1:${port}/${encodeURIComponent(`http://127.0.0.1:${port}/plain`)}`, { local: true }); });
   assert.equal(await r.text(), 'plain answer');
-});
-
-test('the settings route never saves an altmountUrl', async () => {
-  let saved: Record<string, unknown> = {};
-  const settings = createSettingsRoutes({ config: {} as any, updateSettings: s => { saved = s; } });
-  const app = express(); app.use(express.json()); app.use('/api', settings);
-  const server = app.listen(0, '127.0.0.1');
-  await new Promise(r => server.once('listening', r));
-  try {
-    for (const address of NOT_WEB) {
-      saved = {};
-      const res = await fetch(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}/api/settings`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ altmountUrl: address }),
-      });
-      assert.equal(res.status, 200);
-      assert.equal('altmountUrl' in saved, false, address);
-    }
-  } finally { server.close(); }
 });
 
 async function asked(router: express.Router, path: string, body: unknown): Promise<{ status: number; body: any }> {

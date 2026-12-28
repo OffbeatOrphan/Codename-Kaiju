@@ -20,7 +20,7 @@ const { getSessionPromise, playEntryFromCandidates } = await import('../../src/p
 const { makePlayContext } = await import('../../src/play/playContext.ts');
 const { recall, forgetDeadSources } = await import('../../src/play/sourceMemory.ts');
 const { getOrCreateStream, setPrepareFn } = await import('../../src/play/streamCache.ts');
-const { testUsenetLogin } = await import('../../src/health/usenetLoginTest.ts');
+const { testProviderLogin } = await import('../../src/setup/providerLogin.ts');
 const { hasBigHole, videoSending } = await import('../../src/play/playingFile.ts');
 const { parseStepLine } = await import('../../src/utils/stepTiming.ts');
 
@@ -207,7 +207,7 @@ test('Save and test logs in through the Reactor, and says what its answer means'
   const form = { host: 'news.example', port: 563, useTLS: true, username: 'someone', password: 'typed-word', verifyTlsCertificates: false };
   const said = async (answer: Record<string, unknown>) => {
     reactor.login.answer = { ok: false, ...answer };
-    const { ok, rejected, unclear, message } = await testUsenetLogin(form);
+    const { ok, rejected, unclear, message } = await testProviderLogin(form);
     return [ok, rejected, unclear, message.replace(/[:(.].*/, '')];
   };
   assert.deepEqual(await said({ ok: true }), [true, undefined, undefined, 'Connected']);

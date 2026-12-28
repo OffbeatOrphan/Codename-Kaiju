@@ -729,3 +729,31 @@ test('the Reactor\'s connection dropping is a failure in its own words, never a 
     await captureLogs(() => assert.rejects(b.prepare(source), saysReactor));
   }
 });
+
+test('POST /v1/prepare sends release.indexer only when indexerName is text', async () => {
+  const { configData } = await import('../../src/config/index.ts');
+  const prev = configData.indexers;
+  configData.indexers = [...prev, { name: 123 as unknown as string, url: nzbServer.url('odd-idx'), apiKey: 'k', enabled: true, local: true }];
+  standIn.setHandler('POST /v1/prepare', (_req, res, body) => {
+    const parsed = JSON.parse(body);
+    if (parsed.release?.indexer !== undefined && typeof parsed.release.indexer !== 'string') {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid type: expected a string', reason: 'bad_request' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ fileId: 'fid-odd', name: 'Odd.Indexer.2026.mkv', size: 1000, mime: 'video/x-matroska', cached: false, offered: ['Odd.Indexer.2026.mkv'] }));
+  });
+  try {
+    const b = makeBackend();
+    const source = { nzbUrl: nzbServer.url('odd-idx'), title: 'Odd.Indexer.2026', indexerName: 123 as unknown as string };
+    let prepared: Awaited<ReturnType<typeof b.prepare>> | undefined;
+    await captureLogs(async () => { prepared = await b.prepare(source); });
+    assert.equal(prepared?.videoPath, 'fid-odd');
+    const call = standIn.calls.find(c => c.method === 'POST' && c.url === '/v1/prepare');
+    assert.ok(call, 'POST /v1/prepare was sent');
+    assert.equal('indexer' in call.json.release, false, JSON.stringify(call.json.release));
+  } finally {
+    configData.indexers = prev;
+  }
+});

@@ -9,8 +9,7 @@
  *   read, `src/config/capsMigration.ts`: an empty list saved before then meant unknown, so it is still asked by IMDb).
  * - **By name**: the title's name and its other names (the searchers' name queries, packs and fallbacks).
  *
- * There is no setting: the per-indexer search methods were removed (an old config loses them,
- * `src/config/deletedSettingsMigration.ts`). No limit handling is added for asking twice.
+ * There is no setting. No limit handling is added for asking twice.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';

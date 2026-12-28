@@ -98,7 +98,7 @@ export function listRuleForTitle(asked: AskedTitle, facts: TitleFacts, { names =
 }
 
 /** The list's rule for a title's facts and a play context (whose dead marks count), filtered and sorted by the asking
- *  Device profile's Results settings (`settings`, read at each use, so a save counts at once). */
+ *  Device profile's Biome answers, or its three old settings when unanswered (`settings`, read at each use, so a save counts at once). */
 function listRule(facts: ListFacts, play: PlayContext, imdbId: string, names: NameLookup, settings: () => FilterConfig): ListRule {
   // The name lookup's answers for this list's odd names, by release name.
   const answers = new Map<string, NameAnswer>();

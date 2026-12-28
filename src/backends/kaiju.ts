@@ -279,8 +279,8 @@ function parsePrepared(body: string): ReactorPrepared | null {
   return obj as unknown as ReactorPrepared;
 }
 
-/** What the Reactor answered of a prepare, for its step line: the program writes none of its own. A library hit's
- *  numbers are all 0, so they are left out. */
+/** What the Reactor answered of a prepare, for its prepare step line (the program writes gate step lines of its own,
+ *  not this one). A library hit's numbers are all 0, so they are left out. */
 function stepNumbers(p: ReactorPrepared | null): Record<string, unknown> {
   if (!p) return { ok: false };
   const t = p.libraryHit ? undefined : p.timings;
@@ -852,7 +852,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
       nzb: Buffer.from(nzb, 'utf8').toString('base64'),
       release: {
         title: source.title,
-        ...(source.indexerName ? { indexer: source.indexerName } : {}),
+        ...(typeof source.indexerName === 'string' && source.indexerName ? { indexer: source.indexerName } : {}),
         ...(source.guid ? { guid: source.guid } : {}),
         ...(source.sizeBytes !== undefined ? { sizeBytes: source.sizeBytes } : {}),
       },

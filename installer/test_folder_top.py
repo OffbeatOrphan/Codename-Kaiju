@@ -28,14 +28,12 @@ class FolderTop(Update):
         self.elsewhere = os.path.join(self.home, 'elsewhere')
         for name, text in (('config/config.json', GOOD), ('config/users.json', '{"users": []}'),
                            (f'copies/{NAME}/config/config.json', '{"indexers": [], "from": "elsewhere"}'),
-                           (f'copies/{NAME}/altmount/altmount.db', 'from elsewhere'),
                            (f'copies/.{NAME}.part/half', 'from elsewhere')):
             path = os.path.join(self.elsewhere, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, 'w') as f:
                 f.write(text)
         self.mine(f'copies/{NAME}/config/config.json', '{"indexers": [], "from": "the copy"}')
-        self.mine(f'copies/{NAME}/altmount/altmount.db', 'of the copy')
         self.moved = self.folder + '-moved'
 
     def link_in_its_place(self):
@@ -97,7 +95,7 @@ class ALinkAtTheFolder(FolderTop):
         with mock.patch.object(codename_kaiju, 'users_folder', then_a_link):
             self.quietly(lambda: update.put_settings_back(NAME))
         back = test_install.snapshot(self.moved)
-        self.assertEqual((back['config/config.json'], back['altmount/altmount.db']), ('{"indexers": [], "from": "the copy"}', 'of the copy'))
+        self.assertEqual(back['config/config.json'], '{"indexers": [], "from": "the copy"}')
         self.assertEqual(test_install.snapshot(self.elsewhere), elsewhere)
 
     def test_one_left_once_an_install_copied_the_settings_stops_it_and_its_way_back_is_not_read_there(self):
@@ -135,7 +133,7 @@ class AHomeFolderReachedThroughALink(FolderTop):
         self.laptop.user = lambda name: (1234, 1235, self.linked_home)
         self.quietly(lambda: update.put_settings_back(NAME))
         back = test_install.snapshot(self.folder)
-        self.assertEqual((back['config/config.json'], back['altmount/altmount.db']), ('{"indexers": [], "from": "the copy"}', 'of the copy'))
+        self.assertEqual(back['config/config.json'], '{"indexers": [], "from": "the copy"}')
 
     def test_an_install_over_kept_settings_copies_them_and_says_the_way_back(self):
         owner = codename_kaiju.Owner('me', 1234, 1235, self.linked_home)

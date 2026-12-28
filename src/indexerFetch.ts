@@ -13,7 +13,7 @@
 import type { Readable } from 'node:stream';
 import axios from 'axios';
 import { BodyTooLargeError, limits } from './limits.js';
-import { LocalAddressError, publicOnly, requirePublicHost } from './localAddress.js';
+import { InternetAddressError, LocalAddressError, localOnly, publicOnly, requirePublicHost } from './localAddress.js';
 import { requireWebAddress } from './webAddress.js';
 
 /** Redirects followed; the next one is not. */
@@ -29,6 +29,8 @@ export type IndexerFetchOptions = {
   maxBytes?: number;
   /** The indexer is one the owner added at a local address: it may be followed to local addresses. */
   local?: boolean;
+  /** When `local` is true, require the first hop itself to connect to a local address (used by the test search). */
+  firstHopLocal?: boolean;
 };
 
 export type IndexerAnswer = {
@@ -73,7 +75,7 @@ async function readTextUpTo(body: Readable, headers: Map<string, string>, packed
 function failureOf(err: unknown, signal?: AbortSignal): unknown {
   if (signal?.aborted) return signal.reason;
   const cause = (err as { cause?: unknown })?.cause ?? err;
-  if (cause instanceof LocalAddressError) return cause;
+  if (cause instanceof LocalAddressError || cause instanceof InternetAddressError) return cause;
   return new TypeError('fetch failed', { cause });
 }
 
@@ -84,9 +86,10 @@ function failureOf(err: unknown, signal?: AbortSignal): unknown {
  * an empty body too); a caller that does not want it says so (`discard`), which closes the connection.
  */
 export async function fetchFromIndexer(url: string, options: IndexerFetchOptions = {}): Promise<IndexerAnswer> {
-  const { maxBytes, headers, method, signal, local = false } = options;
+  const { maxBytes, headers, method, signal, local = false, firstHopLocal = false } = options;
   let current = requireWebAddress(url);
   for (let redirects = 0; ; redirects++) {
+    const enforceLocalHop = local && firstHopLocal && redirects === 0;
     if (!local) requirePublicHost(current);
     const res = await axios.request<Readable>({
       url: current.href,
@@ -98,7 +101,7 @@ export async function fetchFromIndexer(url: string, options: IndexerFetchOptions
       maxContentLength: -1,
       validateStatus: () => true,
       proxy: false,
-      ...(local ? {} : publicOnly),
+      ...(local ? (enforceLocalHop ? localOnly : {}) : publicOnly),
     }).catch((err: unknown) => { throw failureOf(err, signal); });
     const headersMap = new Map<string, string>();
     for (const [k, v] of Object.entries(res.headers)) headersMap.set(k.toLowerCase(), Array.isArray(v) ? v.join(', ') : String(v));
@@ -110,7 +113,7 @@ export async function fetchFromIndexer(url: string, options: IndexerFetchOptions
         return { ok, status: res.status, statusText: res.statusText, text: async () => '', json: async () => ({}), headers: headersMap, discard: () => {} };
       }
       current = requireWebAddress(new URL(location, current).toString());
-      console.log(`  ↪️  Redirect ${res.status} → ${current}`);
+      console.log(`  ↪️  Redirect ${res.status} → ${current.origin}`);
       continue;
     }
     // axios takes the Content-Encoding out of the headers it hands on once it unpacks; the answer's own lines still say it.

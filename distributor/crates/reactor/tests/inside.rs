@@ -7,8 +7,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use infinidysk_nntp::{ArticleFuture, Body, RepairKey};
 use provider::{BYTES, Rules};
 use reactor::repair_hook::{NoopRepair, RepairLookup};
@@ -17,7 +18,8 @@ use reactor::state::{AppState, Dirs};
 use reactor::types::{ApiError, Lane, MAX_BODY_BYTES, Notice, NoticeKind, NzbHole, PrepareRequest};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::{TcpListener, UnixListener, UnixStream};
+use tokio::sync::Notify;
 
 struct Inside {
     app: AppState,
@@ -546,6 +548,69 @@ async fn a_changed_login_is_tried_again_while_the_provider_still_counts_the_clos
     assert_eq!(tested(&inside, &login).await, (true.into(), Value::Null));
 }
 
+/// On a plan of two connections, a held place does not stop a second login test from taking an idle connection's place.
+#[tokio::test]
+async fn a_second_login_test_uses_a_free_connection_on_a_plan_of_two_while_the_first_holds_a_place()
+{
+    let provider = provider::start(Rules {
+        plan: 2,
+        late: Duration::from_millis(120),
+        ..Rules::default()
+    });
+    let second_port = provider.another_port(Rules::default());
+    let inside = Inside::start(Arc::new(NoopRepair));
+    let one = spec("one", provider.port, 2);
+    inside.configure(&json!({"providers": [one]})).await;
+    // Open both connections of the plan and let both become idle.
+    let (a, b) = tokio::join!(
+        inside.app.usenet.stat(Lane::Blocking, "a@x"),
+        inside.app.usenet.stat(Lane::Blocking, "b@x"),
+    );
+    a.unwrap();
+    b.unwrap();
+    until(|| provider.seen.open.load(SeqCst) == 2).await;
+
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent_port = silent.local_addr().unwrap().port();
+    let accepted = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (accepted_task, release_task) = (Arc::clone(&accepted), Arc::clone(&release));
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = silent.accept().await {
+            accepted_task.notify_one();
+            release_task.notified().await;
+            drop(stream);
+        }
+    });
+
+    let mut held_login = one.clone();
+    held_login["port"] = silent_port.into();
+    let mut second_login = one.clone();
+    second_login["port"] = second_port.into();
+
+    let (first, ()) = tokio::join!(tested(&inside, &held_login), async {
+        accepted.notified().await;
+        until(|| provider.seen.open.load(SeqCst) == 1).await;
+        // A second changed-login test evicts the free idle worker instead of timing out on the held place.
+        let second = tokio::time::timeout(Duration::from_secs(2), tested(&inside, &second_login))
+            .await
+            .expect("second changed-login test does not wait on the held place");
+        assert_eq!(second, (true.into(), Value::Null));
+        // Re-open the second worker, then run a saved-login test while the first still holds its place.
+        inside.app.usenet.stat(Lane::Blocking, "c@x").await.unwrap();
+        until(|| provider.seen.open.load(SeqCst) == 1).await;
+        let saved = tokio::time::timeout(Duration::from_secs(2), tested(&inside, &one))
+            .await
+            .expect("saved-login test does not wait on the held place");
+        assert_eq!(saved, (true.into(), Value::Null));
+        release.notify_one();
+    });
+    assert_eq!(first, (false.into(), Value::Null));
+    let (peak, refused) = (&provider.seen.peak, &provider.seen.refused);
+    assert!(peak.load(SeqCst) <= 2, "peak {}", peak.load(SeqCst));
+    assert_eq!(refused.load(SeqCst), 0);
+}
+
 /// Another name at the same server, and the same name at another server: neither is the saved account.
 #[tokio::test]
 async fn another_account_is_tested_on_its_own_plan() {
@@ -574,6 +639,130 @@ async fn another_account_is_tested_on_its_own_plan() {
         assert_eq!((seen.0.load(SeqCst), seen.1.load(SeqCst)), (1, 1));
     }
     assert_eq!(theirs.seen.peak.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_prepare_refuses_an_nzb_listing_too_many_files() {
+    let provider = provider::start(Rules::default());
+    let inside = Inside::start(Arc::new(NoopRepair));
+    inside
+        .configure(&json!({"providers": [spec("one", provider.port, 1)]}))
+        .await;
+    let mut xml = String::with_capacity(50_001 * 36 + 128);
+    xml.push_str(
+        "<nzb><file subject='\"a.mkv\"'><segments><segment bytes='10' number='1'>a@x</segment></segments></file>",
+    );
+    for _ in 1..50_001 {
+        xml.push_str("<file subject='\"b.txt\"'></file>");
+    }
+    xml.push_str("</nzb>");
+    let body = json!({
+        "jobId": "many-files",
+        "key": "many-files",
+        "lane": "blocking",
+        "release": {"title": "Film.2024"},
+        "nzb": base64::engine::general_purpose::STANDARD.encode(xml),
+    });
+    let (status, said) = inside
+        .ask("POST", "/v1/prepare", body.to_string().as_bytes())
+        .await;
+    assert_eq!(status, 422, "{said}");
+    assert_eq!(
+        (&said["reason"], &said["isBadSource"]),
+        (&"bad_nzb".into(), &true.into()),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_prepare_checks_archive_holes_linearly_over_many_files() {
+    let provider = provider::start(Rules::default());
+    let inside = Inside::start(Arc::new(NoopRepair));
+    inside
+        .configure(&json!({"providers": [spec("one", provider.port, 1)]}))
+        .await;
+    let build = |files: &[String]| {
+        let mut xml = String::with_capacity(files.len() * 96 + 32);
+        xml.push_str("<nzb>");
+        for (i, name) in files.iter().enumerate() {
+            xml.push_str("<file subject=\"&quot;");
+            xml.push_str(name);
+            xml.push_str("&quot;\"><segments><segment bytes=\"700\" number=\"1\">");
+            xml.push_str("id-");
+            xml.push_str(&i.to_string());
+            xml.push_str("@x");
+            xml.push_str("</segment></segments></file>");
+        }
+        xml.push_str("</nzb>");
+        xml
+    };
+    let payload = |job: &str, xml: &str| {
+        json!({
+            "jobId": job,
+            "key": job,
+            "lane": "blocking",
+            "release": {"title": "Film.2024"},
+            "nzb": base64::engine::general_purpose::STANDARD.encode(xml),
+        })
+        .to_string()
+    };
+
+    let mut many: Vec<String> = (1..=5_000)
+        .map(|i| format!("film.part{i:04}.rar"))
+        .collect();
+    for i in 0..15_000 {
+        many.push(format!("note{i:05}.txt"));
+    }
+    let many_xml = build(&many);
+
+    let mut split: Vec<String> = Vec::with_capacity(1_000);
+    for i in 0..500 {
+        split.push(format!("s{i:03}.part01.rar"));
+        split.push(format!("s{i:03}.part03.rar"));
+    }
+    let split_xml = build(&split);
+
+    let mut elsewhere = split;
+    elsewhere.push("extra.part01.rar".into());
+    elsewhere.push("extra.part02.rar".into());
+    let elsewhere_xml = build(&elsewhere);
+
+    let started = Instant::now();
+    let (s_split, r_split) = inside
+        .ask(
+            "POST",
+            "/v1/prepare",
+            payload("hole-split", &split_xml).as_bytes(),
+        )
+        .await;
+    assert_eq!(s_split, 422, "{r_split}");
+    assert_eq!(r_split["reason"], "nzb_hole", "{r_split}");
+
+    let (s_many, r_many) = inside
+        .ask(
+            "POST",
+            "/v1/prepare",
+            payload("hole-many", &many_xml).as_bytes(),
+        )
+        .await;
+    assert_eq!(s_many, 422, "{r_many}");
+    assert_ne!(r_many["reason"], "nzb_hole", "{r_many}");
+
+    let (s_else, r_else) = inside
+        .ask(
+            "POST",
+            "/v1/prepare",
+            payload("hole-elsewhere", &elsewhere_xml).as_bytes(),
+        )
+        .await;
+    assert_eq!(s_else, 422, "{r_else}");
+    assert_ne!(r_else["reason"], "nzb_hole", "{r_else}");
+
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "POST /v1/prepare over large archive NZBs took {elapsed:?}"
+    );
 }
 
 #[tokio::test]

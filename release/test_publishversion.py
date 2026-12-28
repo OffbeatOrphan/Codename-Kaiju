@@ -27,7 +27,6 @@ REPO = 'OffbeatOrphan/Codename-Kaiju'
 IMAGE = 'ghcr.io/offbeatorphan/codename-kaiju'
 DIGEST = 'sha256:' + 'a' * 64
 OTHER_DIGEST = 'sha256:' + 'b' * 64
-AM = 'ghcr.io/kipsilabs/altmount@sha256:' + 'e' * 64  # as the Version files up to 0.8.0 name AltMount's image
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALLER = os.path.normpath(os.path.join(HERE, '..', 'installer'))  # the Installer's program and its tests
 sys.path.insert(0, INSTALLER)
@@ -454,6 +453,11 @@ class DraftTest(PublishCase):
         self.assertNotRegex(compose, r'# dev:|dev-block|config-owner|tests?/|\.test\.|#\d{3}')
         self.assertNotRegex(compose, r'(?m)^\s+user: "?0')  # no installed container runs as root by this file
         self.assertEqual(compose.count('cap_drop: [ALL]'), len(images))  # each keeps only the powers it lists
+        self.assertEqual(compose.count('read_only: true'), len(images))
+        self.assertIn('tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]', compose)
+        self.assertIn('pids_limit: 2048', compose)
+        self.assertIn('volumes: ["./config:/app/config"]', compose)
+        self.assertNotRegex(compose, r'(?m)^\s+(?:mem_limit|memory):')
         self.assertIn("# Codename: Kaiju's files belong to the folder's user too", compose)  # the user's comments stay
 
     def test_the_notes_are_the_written_text_and_nothing_of_the_commits(self):
@@ -641,12 +645,6 @@ class PublishTest(PublishCase):
             self.assertEqual(code, 0, said)
             self.assertEqual(github.registry['0.1.0'], DIGEST)
 
-    def test_a_version_file_of_0_8_0_with_its_altmount_is_still_accepted(self):
-        """Versions up to 0.8.0 name AltMount's image too, and are read for as long as they can be gone back to."""
-        github = self.published('v0.1.0', {**self.version_file('0.1.0'), 'altmount': AM}, {'0.1.0-candidate': DIGEST})
-        code, said, _ = self.run_step('publish', 'v0.1.0', github, event='release')
-        self.assertEqual((code, github.registry.get('0.1.0')), (0, DIGEST), said)
-
     def test_a_release_without_a_usable_version_file_tags_nothing(self):
         for assets, words in (({}, 'holds no codename-kaiju-version.json'),
                               ({'codename-kaiju-version.json': json.dumps(self.version_file('0.1.0-test.1'))},
@@ -658,10 +656,6 @@ class PublishTest(PublishCase):
                                'its commit is not a commit id'),
                               ({'codename-kaiju-version.json': json.dumps({**self.version_file('0.1.0'), 'rescue': 'x'})},
                                'its rescue is not a fingerprint'),
-                              ({'codename-kaiju-version.json': json.dumps({**self.version_file('0.1.0'), 'altmount': 'altmount:v1'})},
-                               'its altmount does not name an image by its fingerprint'),
-                              ({'codename-kaiju-version.json': json.dumps({**self.version_file('0.1.0'), 'altmount': None})},
-                               'its altmount does not name an image by its fingerprint'),
                               ({'codename-kaiju-version.json': json.dumps({**self.version_file('0.1.0'),
                                                                       'codename_kaiju': 'ghcr.io/someone/codename-kaiju@' + DIGEST})},
                                "is not Codename: Kaiju's image in " + IMAGE)):

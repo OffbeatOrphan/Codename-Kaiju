@@ -114,6 +114,7 @@ try {
    * `answer` what /api/version says besides. Each stays until the next one, as a page with an update under way keeps asking.
    */
   const PASTE = `python3 -I -c "import urllib.request; urllib.request.urlretrieve('https://github.com/OffbeatOrphan/Codename-Kaiju/releases/download/v0.2.1/codename_kaiju.py', 'codename_kaiju.py')" && sudo python3 -I codename_kaiju.py repair v0.2.1`;
+  const LOOKED = '2026-12-06T20:40:00Z';
   const newer = { version: '0.1.2', notes: 'Made-up notes.', line: true };
   const updateSays = (running, answer, then = async () => {}) => async (page) => {
     await page.unrouteAll();
@@ -165,6 +166,13 @@ try {
     'go-back-working': updateSays('0.1.2', { before: '0.1.1', ...working('Going back to 0.1.1: Codename: Kaiju will be back in about a minute.') }),
     'go-back-worked': updateSays('0.1.1', { newest: { ...newer, line: false }, ...ended(true, 'Codename: Kaiju went back to 0.1.1, with the settings from before the update to 0.1.2.') }),
     'go-back-failed': updateSays('0.1.2', { before: '0.1.1', ...ended(false, "Going back to 0.1.1 didn't work. Codename: Kaiju still runs 0.1.2, with your settings.", 'Codename: Kaiju 0.1.1 did not answer. Codename: Kaiju 0.1.2 works again.', { what: 'go-back', to: '0.1.1' }) }),
+    // Check now, in the states src/setup/lookNow.ts gives.
+    'check-now': updateSays('0.1.1', { look: { lookedAt: LOOKED } }),
+    'check-now-looking': updateSays('0.1.1', { look: { lookedAt: LOOKED, state: 'looking' } }),
+    'check-now-newer': updateSays('0.1.1', { newest: newer, look: { lookedAt: LOOKED, state: 'newer', version: '0.1.2' } }),
+    'check-now-none': updateSays('0.1.1', { before: '0.1.0', look: { lookedAt: LOOKED, state: 'none' } }),
+    'check-now-failed': updateSays('0.1.1', { look: { lookedAt: LOOKED, state: 'failed' } }),
+    'check-now-no-answer': updateSays('0.1.1', { look: { lookedAt: LOOKED, state: 'no answer' } }),
     'go-back-repair-first': updateSays('0.1.2', { before: '0.1.1', helperLine: PASTE }),
   };
   // Two Device profiles' links, the second's player still at an old address.

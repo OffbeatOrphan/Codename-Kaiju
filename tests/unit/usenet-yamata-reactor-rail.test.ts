@@ -67,13 +67,12 @@ test('validateYamataTuningDraft validates bounds, cross-field egress rule, and e
 
 test('deriveYamataReactorRailView handles active Yamata Reactor states and metrics', () => {
   assert.equal(isYamataReactorBackend({ ok: true, state: 'Running, built in', backend: 'kaiju' }), true);
-  assert.equal(isYamataReactorBackend({ ok: true, state: 'Connected, built in', builtIn: true }), false);
+  assert.equal(isYamataReactorBackend({ ok: true, state: 'Connected, built in' }), false);
 
   const ready = deriveYamataReactorRailView({
     engine: {
       ok: true,
       state: 'Running, built in',
-      builtIn: true,
       backend: 'kaiju',
       reactor: { configured: true, open: 8, busy: 2, plan: 20, playing: 1, copies: 1 },
     },
@@ -124,7 +123,7 @@ test('deriveYamataReactorRailView says it is checking until the engine answers, 
   assert.equal(failed.summary, 'Could not reach the Yamata Reactor');
 
   // An answer that does not say what streams the videos is a failed look too, even one that says ok.
-  const nameless = deriveYamataReactorRailView({ engine: { ok: true, state: 'Connected, built in', builtIn: true } });
+  const nameless = deriveYamataReactorRailView({ engine: { ok: true, state: 'Connected, built in' } });
   assert.deepEqual([nameless.tone, nameless.state, nameless.canRetry], ['danger', 'Status unavailable', true]);
   assert.match(nameless.summary, /did not say what streams the videos/);
 });
@@ -156,13 +155,13 @@ test('Yamata Reactor user-facing text never exposes Distributor, AltMount, or NN
 
 // ── The page's calls against the real routes ─────────────────────────
 
-type Altmount = Awaited<ReturnType<Parameters<typeof createUsenetProviderRoutes>[0]['altmount']>>;
-async function withRoutes(altmount: Altmount, run: (call: (method: string, path: string, body?: unknown) => Promise<any>, saved: () => Record<string, unknown>) => Promise<void>, stored: Record<string, unknown> = {}) {
+type ReactorState = Awaited<ReturnType<Parameters<typeof createUsenetProviderRoutes>[0]['reactorState']>>;
+async function withRoutes(state: ReactorState, run: (call: (method: string, path: string, body?: unknown) => Promise<any>, saved: () => Record<string, unknown>) => Promise<void>, stored: Record<string, unknown> = {}) {
   let overrides = stored;
   const app = express();
   app.use(express.json());
-  app.use('/api/usenet', createUsenetProviderRoutes({ altmount: async () => altmount } as unknown as Parameters<typeof createUsenetProviderRoutes>[0]));
-  app.use('/api/distributor-settings', createDistributorSettingsRoutes({ getOverrides: () => overrides, saveOverrides: s => { overrides = s as Record<string, unknown>; }, configure: async () => '', inUse: () => true }));
+  app.use('/api/usenet', createUsenetProviderRoutes({ reactorState: async () => state } as unknown as Parameters<typeof createUsenetProviderRoutes>[0]));
+  app.use('/api/distributor-settings', createDistributorSettingsRoutes({ getOverrides: () => overrides, saveOverrides: s => { overrides = s as Record<string, unknown>; }, configure: async () => '' }));
   const server = http.createServer(app);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -173,18 +172,18 @@ async function withRoutes(altmount: Altmount, run: (call: (method: string, path:
     server.close();
   }
 }
-const REACTOR = { builtIn: false, setupError: '', httpStatus: 200, backend: 'kaiju', reactorServes: true } as const;
+const REACTOR = { httpStatus: 200, backend: 'kaiju' } as const;
 
-test('GET /api/usenet/altmount names the Reactor and its health, and the rail turns on with them', async () => {
+test('GET /api/usenet/reactor names the Reactor and its health, and the rail turns on with them', async () => {
   await withRoutes({ ...REACTOR, ok: true, message: 'ready', reactor: { configured: true, open: 8, busy: 2, plan: 20, playing: 1, loginError: '' } }, async call => {
-    const engine = await call('GET', '/api/usenet/altmount');
+    const engine = await call('GET', '/api/usenet/reactor');
     assert.equal(isYamataReactorBackend(engine), true);
     const rail = deriveYamataReactorRailView({ engine });
     assert.deepEqual([rail.tone, rail.state], ['ok', 'Running, built in']);
     assert.deepEqual(rail.metrics, [{ label: 'Connections', value: '8 / 20 (2 busy)' }, { label: 'Playing', value: '1' }]);
   });
   await withRoutes({ ...REACTOR, ok: false, httpStatus: 503, message: 'Yamata Reactor is not answering', reactor: null }, async call => {
-    const rail = deriveYamataReactorRailView({ engine: await call('GET', '/api/usenet/altmount') });
+    const rail = deriveYamataReactorRailView({ engine: await call('GET', '/api/usenet/reactor') });
     assert.deepEqual([rail.tone, rail.state, rail.canRetry], ['danger', 'Not answering', true]);
     assert.match(rail.summary, /restart Codename: Kaiju/i, 'it says what to do');
   });

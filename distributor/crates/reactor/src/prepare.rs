@@ -274,6 +274,14 @@ struct Target<'a> {
     of_pack: bool,
 }
 
+/// Indices into [`Nzb::files`] for one [`Target`], so choosing can finish inside [`blocking`].
+struct ChosenTarget {
+    files: Vec<usize>,
+    random: bool,
+    told: Told,
+    of_pack: bool,
+}
+
 fn posted(files: &[&NzbFile]) -> u64 {
     files
         .iter()
@@ -304,8 +312,15 @@ fn choose_set<'a>(
     let names =
         |s: &names::ArchiveSet<'_>, is: &dyn Fn(&str) -> bool| s.files.iter().any(|f| is(&f.name));
     let unnamed_is = |s: &names::ArchiveSet<'_>| {
-        let mine = |other: &NzbFile| s.files.iter().any(|f| std::ptr::eq(*f, other));
-        if others.iter().any(|other| !mine(other)) {
+        if others.is_empty() {
+            return Told::Nothing;
+        }
+        let mine: HashSet<*const NzbFile> =
+            s.files.iter().map(|f| std::ptr::from_ref(*f)).collect();
+        if others
+            .iter()
+            .any(|other| !mine.contains(&std::ptr::from_ref(*other)))
+        {
             Told::Doubted
         } else {
             Told::Nothing
@@ -349,19 +364,29 @@ fn choose_set<'a>(
     Ok(targets)
 }
 
+#[cfg(test)]
+static LAST_CHOOSE_THREAD: std::sync::Mutex<Option<std::thread::ThreadId>> =
+    std::sync::Mutex::new(None);
+
 /// Where the video can be, by the NZB alone: never none, and mostly one.
 fn choose<'a>(
     nzb: &'a Nzb,
     asked: &PrepareRequest,
     episode: Option<&Episode>,
 ) -> Result<Vec<Target<'a>>, ApiError> {
+    #[cfg(test)]
+    {
+        *LAST_CHOOSE_THREAD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::thread::current().id());
+    }
     let every: Vec<&str> = nzb.files.iter().map(|f| f.name.as_str()).collect();
     let disc: Vec<&NzbFile> = (nzb.files.iter().zip(names::of_disc(&every)))
         .filter_map(|(f, is)| is.then_some(f))
         .collect();
-    let of_disc = |f: &NzbFile| disc.iter().any(|d| std::ptr::eq(*d, f));
+    let disc_ptrs: HashSet<*const NzbFile> = disc.iter().map(|d| std::ptr::from_ref(*d)).collect();
     let mut videos = names::videos_of(&nzb.files, &asked.release.title);
-    videos.retain(|f| !of_disc(f));
+    videos.retain(|f| !disc_ptrs.contains(&std::ptr::from_ref(*f)));
     let archives: Vec<&NzbFile> = nzb
         .files
         .iter()
@@ -1449,14 +1474,43 @@ async fn prepare(
     started: Instant,
 ) -> Result<Prepared, ApiError> {
     let since = Instant::now();
-    let (asked, nzb) = blocking(move || {
-        let nzb = read_nzb(&mut asked);
-        (asked, nzb)
+    let (asked, nzb, episode, chosen) = blocking(move || -> Result<_, ApiError> {
+        let nzb = read_nzb(&mut asked)?;
+        let episode = asked.episode.as_ref().map(Episode::new);
+        let chosen = {
+            let targets = choose(&nzb, &asked, episode.as_ref())?;
+            let index: HashMap<*const NzbFile, usize> = nzb
+                .files
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (std::ptr::from_ref(f), i))
+                .collect();
+            targets
+                .into_iter()
+                .map(|t| ChosenTarget {
+                    files: t
+                        .files
+                        .into_iter()
+                        .map(|f| index[&std::ptr::from_ref(f)])
+                        .collect(),
+                    random: t.random,
+                    told: t.told,
+                    of_pack: t.of_pack,
+                })
+                .collect::<Vec<_>>()
+        };
+        Ok((asked, nzb, episode, chosen))
     })
-    .await?;
-    let nzb = nzb?;
-    let episode = asked.episode.as_ref().map(Episode::new);
-    let targets = choose(&nzb, &asked, episode.as_ref())?;
+    .await??;
+    let targets: Vec<Target<'_>> = chosen
+        .into_iter()
+        .map(|t| Target {
+            files: t.files.into_iter().map(|i| &nzb.files[i]).collect(),
+            random: t.random,
+            told: t.told,
+            of_pack: t.of_pack,
+        })
+        .collect();
     let parse_ms = ms(since);
     let since = Instant::now();
     let keys = Keys {
@@ -1677,5 +1731,59 @@ mod tests {
             "https://idx.test/nzb?id=9&APIKEY=***&PASSWORD=***#top"
         );
         assert_eq!(without_secrets("Plain.Film.2024"), "Plain.Film.2024");
+    }
+
+    #[tokio::test]
+    async fn choose_runs_off_the_shared_async_threads() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let dirs = crate::state::Dirs {
+            data: folder.path().join("data"),
+            cache: folder.path().join("cache"),
+        };
+        let app = AppState::with(dirs, None, Arc::new(crate::repair_hook::NoopRepair));
+        let cfg: Config = serde_json::from_value(json!({
+            "providers": [{
+                "id": "one",
+                "host": "127.0.0.1",
+                "port": 119,
+                "tls": false,
+                "username": "",
+                "password": "",
+                "connections": 1,
+                "priority": 0
+            }]
+        }))
+        .expect("config");
+        app.set_config(cfg);
+        let nzb = "<nzb><file subject='\"Film.iso\"'><segments><segment bytes='100' number='1'>a@x</segment></segments></file></nzb>";
+        let body = json!({
+            "jobId": "job-1",
+            "key": "key-1",
+            "lane": "blocking",
+            "release": {"title": "Film.2024"},
+            "nzb": base64::engine::general_purpose::STANDARD.encode(nzb),
+        })
+        .to_string();
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/prepare")
+            .body(axum::body::Body::from(body))
+            .expect("request");
+        *LAST_CHOOSE_THREAD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        let runtime_thread = std::thread::current().id();
+        let result = post_prepare(State(app), req).await;
+        let why = result.expect_err("disc image is refused in choose");
+        assert_eq!(why.reason, "unsupported_archive");
+        let ran_on = *LAST_CHOOSE_THREAD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(ran_on.is_some(), "choose must have run");
+        assert_ne!(
+            ran_on,
+            Some(runtime_thread),
+            "choose must run off the async runtime thread"
+        );
     }
 }

@@ -172,3 +172,23 @@ test('settings count as emptied only when a set-up copy holds nothing of the vie
   assert.equal(emptied({ indexers: [], healthChecks: { providers: [{ id: 'a', name: 'News', host: 'news.example', port: 563, useTLS: true, username: 'u', password: 'p', enabled: true, type: 'pool' }] } }), false, 'a provider');
   assert.equal(emptied({ indexers: [], setupFinished: false }), false, 'a new copy whose setup is under way');
 });
+
+test('a saved indexer entry whose name is not text is normalized to text on load', () => {
+  write(JSON.stringify({
+    ...GOOD,
+    indexers: [
+      { ...INDEXER, name: 123 },
+      { ...INDEXER, name: true },
+      { ...INDEXER, name: null },
+      { ...INDEXER, name: { label: 'odd' } },
+      'not-an-entry',
+    ],
+  }));
+  const s = start();
+  assert.equal(s.refused, null);
+  assert.deepEqual(
+    s.indexers.map(i => i.name),
+    ['123', 'true', '(unknown)', '(unknown)'],
+  );
+  assert.ok(s.indexers.every(i => typeof i.name === 'string'));
+});

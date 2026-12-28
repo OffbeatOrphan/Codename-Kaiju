@@ -264,7 +264,7 @@ try {
     assert.equal(await line().count(), 0);
     await part().getByText('Codename: Kaiju runs 0.1.1', { exact: true }).waitFor({ timeout: 5000 });
     await part().getByText('Codename: Kaiju 0.1.3 is out', { exact: true }).waitFor();
-    assert.deepEqual(await part().getByRole('button').allTextContents(), ['What changed', 'Update now']);
+    assert.deepEqual(await part().getByRole('button').allTextContents(), ['What changed', 'Update now', 'Check now']);
     assert.equal(await colour(part()), strong, 'without the line, the Account page\'s is the strong one');
     await part().getByRole('button', { name: 'What changed' }).click();
     await page.getByRole('dialog', { name: 'What changed in Codename: Kaiju 0.1.3' }).getByText('A second thing').waitFor();

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { AxeBuilder } from '@axe-core/playwright';
 import {
-  ASKED, at, biomes, button, focused, main, press, world,
+  ASKED, at, focused, main, world,
 } from './biome-questions-page.ts';
 
 // What the code that runs in the page reads there; the tests are type-checked without a browser's names.

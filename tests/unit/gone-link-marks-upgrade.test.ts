@@ -101,7 +101,7 @@ const interceptor = axios.interceptors.request.use((cfg: InternalAxiosRequestCon
   return cfg;
 });
 const app = express();
-app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ config, handleStream }));
+app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ handleStream }));
 const base = await listen(app);
 after(() => {
   axios.interceptors.request.eject(interceptor);

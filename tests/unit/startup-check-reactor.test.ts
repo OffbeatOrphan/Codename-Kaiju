@@ -1,6 +1,4 @@
-// Start-up check compatibility when the Yamata Reactor runs with no AltMount container:
-// startup-check.json still writes `altmount: "reached"` when the Yamata Reactor is ready so the
-// helper's update check passes, while keeping AltMount mode unchanged.
+// What startup-check.json says of the Yamata Reactor, for the helper to read after an update.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,26 +7,12 @@ import { test } from 'node:test';
 import {
   checkYamataReactorReadiness,
   startStartupCheck,
-  startupBackendFields,
 } from '../../src/setup/startupCheck.ts';
 import { captureLogs } from './capture-logs.ts';
 
 function readStartupCheck(configDir: string) {
   return JSON.parse(fs.readFileSync(path.join(configDir, 'startup-check.json'), 'utf8'));
 }
-
-test('startupBackendFields preserves altmount: "reached" for installer compatibility', () => {
-  assert.deepEqual(startupBackendFields({ ok: true, message: 'Yamata Reactor is ready.' }), {
-    altmount: 'reached',
-  });
-  assert.deepEqual(
-    startupBackendFields({ ok: false, message: 'Codename: Kaiju could not reach the Yamata Reactor.' }),
-    {
-      altmount: 'not reached',
-      altmountDetail: 'Codename: Kaiju could not reach the Yamata Reactor.',
-    },
-  );
-});
 
 test('checkYamataReactorReadiness treats a responding Yamata Reactor as ready with or without a provider', async () => {
   const readyConfigured = await checkYamataReactorReadiness(async () => ({ configured: true, open: 4 }));
@@ -50,20 +34,14 @@ test('checkYamataReactorReadiness treats a responding Yamata Reactor as ready wi
   assert.match(threw.message, /socket closed/);
 });
 
-test('kaiju mode writes altmount: "reached" when Yamata Reactor is ready without calling altmount', async () => {
+test('a Yamata Reactor that is ready is written as reached', async () => {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-startup-kaiju-'));
-  let altmountCalled = false;
   try {
     await captureLogs(() =>
       startStartupCheck({
         configDir,
         version: '0.9.0',
-        reactorServes: true,
         settingsLost: () => null,
-        altmount: async () => {
-          altmountCalled = true;
-          return { ok: false, message: 'no AltMount container' };
-        },
         reactor: () => checkYamataReactorReadiness(async () => ({ configured: false, open: 0 })),
         providerLogin: () => null,
         testLogin: async () => {
@@ -72,17 +50,17 @@ test('kaiju mode writes altmount: "reached" when Yamata Reactor is ready without
       }),
     );
     const file = readStartupCheck(configDir);
-    assert.equal(altmountCalled, false, 'AltMount probe is never called when kaiju reactor check is used');
     assert.equal(file.version, '0.9.0');
-    assert.equal(file.altmount, 'reached');
-    assert.ok(!('altmountDetail' in file));
+    assert.equal(file.reactor, 'reached');
+    assert.ok(!('reactorDetail' in file));
     assert.equal(file.provider, 'not set up');
+    assert.deepEqual(Object.keys(file), ['version', 'startedAt', 'checkedAt', 'reactor', 'provider']);
   } finally {
     fs.rmSync(configDir, { recursive: true, force: true });
   }
 });
 
-test('kaiju mode retries until Yamata Reactor becomes ready and updates startup-check.json to reached', async (t) => {
+test('the Yamata Reactor is asked again until it is ready, and the file then says reached', async (t) => {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-startup-kaiju-retry-'));
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   try {
@@ -92,7 +70,6 @@ test('kaiju mode retries until Yamata Reactor becomes ready and updates startup-
       void startStartupCheck({
         configDir,
         version: '0.9.0',
-        reactorServes: true,
         settingsLost: () => null,
         reactor: () =>
           checkYamataReactorReadiness(async () => {
@@ -113,8 +90,8 @@ test('kaiju mode retries until Yamata Reactor becomes ready and updates startup-
 
       for (let i = 0; i < 20; i++) await Promise.resolve();
       const first = readStartupCheck(configDir);
-      assert.equal(first.altmount, 'not reached');
-      assert.match(first.altmountDetail, /Yamata Reactor/);
+      assert.equal(first.reactor, 'not reached');
+      assert.match(first.reactorDetail, /Yamata Reactor/);
 
       for (let s = 0; s < 30 && !done; s++) {
         for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -124,41 +101,11 @@ test('kaiju mode retries until Yamata Reactor becomes ready and updates startup-
     assert.equal(done, true);
     assert.equal(attempts, 3);
     const finalFile = readStartupCheck(configDir);
-    assert.equal(finalFile.altmount, 'reached');
-    assert.ok(!('altmountDetail' in finalFile));
+    assert.equal(finalFile.reactor, 'reached');
+    assert.ok(!('reactorDetail' in finalFile));
     assert.equal(finalFile.provider, 'logged in');
   } finally {
     t.mock.timers.reset();
-    fs.rmSync(configDir, { recursive: true, force: true });
-  }
-});
-
-test('altmount mode keeps existing AltMount reachability behavior intact', async () => {
-  const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-startup-altmount-'));
-  let reactorCalled = false;
-  try {
-    await captureLogs(() =>
-      startStartupCheck({
-        configDir,
-        version: '0.8.0',
-        reactorServes: false,
-        settingsLost: () => null,
-        altmount: async () => ({ ok: true, message: 'Connected' }),
-        reactor: async () => {
-          reactorCalled = true;
-          return { ok: false, message: 'unused' };
-        },
-        providerLogin: () => null,
-        testLogin: async () => {
-          throw new Error('no login is sent');
-        },
-      }),
-    );
-    const file = readStartupCheck(configDir);
-    assert.equal(reactorCalled, false, 'altmount mode ignores reactor probe');
-    assert.equal(file.altmount, 'reached');
-    assert.equal(file.provider, 'not set up');
-  } finally {
     fs.rmSync(configDir, { recursive: true, force: true });
   }
 });

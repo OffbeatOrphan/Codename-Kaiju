@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { createKaijuBackend, setKaijuBackendForTests } from '../../src/backends/index.ts';
-import { testUsenetLogin } from '../../src/health/usenetLoginTest.ts';
+import { testProviderLogin } from '../../src/setup/providerLogin.ts';
 import { createUsenetProviderRoutes } from '../../src/routes/usenetProvider.ts';
 import { standInReactor } from './stand-in-reactor.ts';
 
@@ -25,11 +25,11 @@ app.use('/api/usenet', createUsenetProviderRoutes({
   getProviders: () => [],
   addProvider: p => { saved.push(p.host); return { ...p, id: 'added' }; },
   updateProvider: () => { throw new Error('unused'); },
-  testLogin: testUsenetLogin,
+  testLogin: testProviderLogin,
   onProviderSaved: async () => '',
   getVerifyTlsCertificates: () => verify,
   setVerifyTlsCertificates: () => { throw new Error('unused'); },
-  altmount: () => { throw new Error('unused'); },
+  reactorState: () => { throw new Error('unused'); },
 }));
 const web = app.listen(0, '127.0.0.1');
 await new Promise(resolve => web.once('listening', resolve));
@@ -74,7 +74,7 @@ test('a Backend that has no login test says so instead of passing the login', as
   try {
     const { status, body } = await saveAndTest();
     assert.equal(status, 422);
-    assert.match(body.message, /couldn't test the login: Yamata Reactor has no login test/);
+    assert.match(body.message, /couldn't test the login: the Yamata Reactor has no login test/);
     assert.deepEqual(saved, []);
   } finally {
     setKaijuBackendForTests(backend);

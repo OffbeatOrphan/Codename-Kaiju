@@ -165,7 +165,7 @@ try {
 // answers, so no NNTP server or real account is contacted.
 try {
   const {createUsenetProviderRoutes}=await src('routes/usenetProvider.js');
-  const {testUsenetLogin}=await src('health/usenetLoginTest.js');
+  const {testProviderLogin}=await src('setup/providerLogin.js');
   const asked=[];
   const fake=await reactorOnSocket(async(req,res)=>{
     const chunks=[];for await(const c of req)chunks.push(c);
@@ -179,7 +179,7 @@ try {
   const saved=[];
   app.use('/api/usenet',createUsenetProviderRoutes({
     getProviders:()=>[],addProvider:x=>{saved.push(x.host);return x;},updateProvider:(_,x)=>x,
-    testLogin:testUsenetLogin,onProviderSaved:async()=>'',
+    testLogin:testProviderLogin,onProviderSaved:async()=>'',
     getVerifyTlsCertificates:()=>true,setVerifyTlsCertificates:()=>{}
   }));
   const s=await serve(app);

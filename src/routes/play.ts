@@ -6,7 +6,6 @@
 
 import { Router } from 'express';
 import http from 'http';
-import type { Config } from '../types.js';
 import { getActiveBackend, type MediaRequest } from '../backends/index.js';
 import { jsonObject } from '../distributor/ipc.js';
 import { evictReadyByVideoPath, markVideoPathBroken } from '../play/streamCache.js';
@@ -19,7 +18,6 @@ import { cleanFilePath } from '../utils/cleanFilePath.js';
 import { PLAY_PATHS } from '../addon/playerPaths.js';
 
 interface PlayDeps {
-  config: Config;
   handleStream: (req: any, res: any) => Promise<void>;
 }
 
@@ -41,7 +39,7 @@ class ReactorStreamError extends Error {
  */
 export function createPlayStreamRoutes(deps: PlayDeps): Router {
   const router = Router({ mergeParams: true });
-  const { config, handleStream } = deps;
+  const { handleStream } = deps;
 
   // Throttle the /stream entry log to the first hit per entry (its address and `t` payload) per 15 s:
   // Range probes and seek bursts otherwise spam the log during active playback. The payload is part of

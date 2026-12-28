@@ -2,8 +2,8 @@
  * Setup's Poke the Beast: a showing with no Player, as a press of Pulse Hunt would be. Codename: Kaiju
  * searches a well-known title by itself, as a Player's list would (the list's own rule), and hunts down that list
  * with Pulse Hunt's own hunt (`playEntryFromCandidates`, the same code, not a copy): a few Sources at a time, sure first,
- * the same 30 grabs and refusing-indexer skip; the first healthy Source is handed to AltMount and Poke the Beast waits for its
- * video's first bytes, hunting on when AltMount refuses one. Its dead and ready marks are kept as any showing's, the
+ * the same 30 grabs and refusing-indexer skip; the first healthy Source is handed to the Yamata Reactor and Poke the Beast waits for its
+ * video's first bytes, hunting on when the Yamata Reactor refuses one. Its dead and ready marks are kept as any showing's, the
  * Status page shows it and Search memory learns from it; its step lines are a showing's, marked `by: "try-it"`.
  *
  * Its words say only what it proved: the video arrived, in how many seconds, from which Source, and how many were
@@ -44,7 +44,7 @@ export interface TryResult {
   /** The Source whose video arrived: its release name, indexer, and place in the list the Player gets (1 = the top); no
    *  place for a backup indexer's Source, asked once every sure Source failed, which that list does not hold. */
   played?: { title: string; indexer?: string; place?: number };
-  /** Sources above it the hunt skipped: their grab failed, their Health check did not pass, AltMount refused them, or
+  /** Sources above it the hunt skipped: their grab failed, their Health check did not pass, the Yamata Reactor refused them, or
    *  the hunt passed them by (their indexer refused a grab, or it put them last as clearly too short). A maybe it
    *  played after is not skipped. */
   skipped?: number;

@@ -172,7 +172,7 @@ fn a_login_is_tried_for_real() {
 }
 
 #[test]
-fn what_is_not_built_yet_says_so_and_the_rest_is_json_too() {
+fn unknown_routes_and_wrong_methods_are_refused_in_json() {
     let p = Program::start();
     assert_eq!(p.ask("GET", "/v1/nothing", "").1["error"], "not found");
     assert_eq!(p.ask("PUT", "/v1/health", "").0, 405);

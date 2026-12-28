@@ -15,6 +15,8 @@ use crate::types::{ApiError, NzbHole};
 
 /// The most an NZB may be once unpacked: a small gzip can hold a very big text.
 const MAX_XML: u64 = 128 << 20;
+/// The most files an NZB may list.
+const MAX_FILES: usize = 50_000;
 /// The most articles an NZB may list across its files.
 const MAX_SEGMENTS: usize = 1_000_000;
 
@@ -106,7 +108,7 @@ pub fn parse(raw: &[u8]) -> Result<Nzb, ApiError> {
     let mut nzb = Nzb::default();
     let mut file: Option<(NzbFile, HashSet<u32>)> = None;
     let (mut inside, mut words, mut root) = (In::Nothing, String::new(), false);
-    let (mut segments, mut total_bytes) = (0_usize, 0_u64);
+    let (mut files, mut segments, mut total_bytes) = (0_usize, 0_usize, 0_u64);
     let mut passwords = HashSet::new();
     loop {
         let event = reader
@@ -119,6 +121,10 @@ pub fn parse(raw: &[u8]) -> Result<Nzb, ApiError> {
                 match name {
                     b"nzb" => root = true,
                     b"file" => {
+                        if files >= MAX_FILES {
+                            return Err(bad("the NZB lists too many files"));
+                        }
+                        files += 1;
                         let subject = attribute(&tag, b"subject").unwrap_or_default();
                         let made = NzbFile {
                             name: file_name(&subject),
@@ -342,24 +348,68 @@ fn places_in(set: &ArchiveSet<'_>) -> Option<Vec<Part>> {
     .then_some(parts)
 }
 
-fn is_one_set(set: &ArchiveSet<'_>) -> bool {
+fn is_one_set(set: &ArchiveSet<'_>, places: Option<&[Part]>) -> bool {
     if let [lone] = set.files.as_slice()
         && !set.random
         && lone.name.to_lowercase().ends_with(".7z")
     {
         return true;
     }
-    places_in(set).is_some_and(|p| p[0].naming != Naming::Rar || p.iter().any(|p| p.order == 0))
+    places.is_some_and(|p| p[0].naming != Naming::Rar || p.iter().any(|p| p.order == 0))
 }
 
 fn volume_size(set: &ArchiveSet<'_>) -> u64 {
     set.files.iter().map(|f| f.posted()).max().unwrap_or(0)
 }
 
-/// The lowest volume left out of a RAR set, by the names of those it lists. `others`: the sets the video can be in too,
+/// Volumes across candidate archive sets, keyed by `(naming, order)` and sorted by size.
+struct VolumeIndex<'a>(HashMap<(Naming, u32), Vec<(u64, *const ArchiveSet<'a>)>>);
+
+impl<'a> VolumeIndex<'a> {
+    fn build(wanted: &[(&ArchiveSet<'a>, Option<&[Part]>)]) -> Self {
+        let mut by_part: HashMap<(Naming, u32), Vec<(u64, *const ArchiveSet<'a>)>> = HashMap::new();
+        for &(other, parts) in wanted {
+            let Some(parts) = parts else {
+                continue;
+            };
+            let ptr = std::ptr::from_ref(other);
+            for (p, f) in parts.iter().zip(&other.files) {
+                by_part
+                    .entry((p.naming, p.order))
+                    .or_default()
+                    .push((f.posted(), ptr));
+            }
+        }
+        for list in by_part.values_mut() {
+            list.sort_unstable_by_key(|(size, _)| *size);
+        }
+        Self(by_part)
+    }
+
+    fn has_other(&self, set: &ArchiveSet<'a>, naming: Naming, want: u32, largest: u64) -> bool {
+        let Some(list) = self.0.get(&(naming, want)) else {
+            return false;
+        };
+        let me = std::ptr::from_ref(set);
+        let start = list.partition_point(|(size, _)| u128::from(*size) * 2 < u128::from(largest));
+        // Each set has distinct part orders (checked by `places_in`), so `me` appears at most once.
+        list[start..]
+            .iter()
+            .take_while(|(size, _)| u128::from(*size) <= u128::from(largest) * 2)
+            .take(2)
+            .any(|(_, ptr)| *ptr != me)
+    }
+}
+
+/// The lowest volume left out of a RAR set, by the names of those it lists. `wanted`: the sets the video can be in too,
 /// where a volume posted under another name can be.
-fn missing_volume(set: &ArchiveSet<'_>, others: &[&ArchiveSet<'_>]) -> Option<String> {
-    let places = places_in(set)?;
+fn missing_volume<'a>(
+    set: &ArchiveSet<'a>,
+    places: Option<&[Part]>,
+    wanted: &[(&ArchiveSet<'a>, Option<&[Part]>)],
+    index: &mut Option<VolumeIndex<'a>>,
+) -> Option<String> {
+    let places = places?;
     let naming = places[0].naming;
     if naming == Naming::SevenZip {
         return None;
@@ -384,17 +434,9 @@ fn missing_volume(set: &ArchiveSet<'_>, others: &[&ArchiveSet<'_>]) -> Option<St
         .find(|(_, want, order)| want != order)
         .map(|(i, want, _)| (i as usize, want))?;
     let largest = volume_size(set);
-    let elsewhere = others.iter().any(|other| {
-        !std::ptr::eq(*other, set)
-            && places_in(other).is_some_and(|parts| {
-                parts.iter().zip(&other.files).any(|(p, f)| {
-                    let size = f.posted();
-                    (p.naming, p.order) == (naming, want)
-                        && u128::from(size) * 2 >= u128::from(largest)
-                        && u128::from(size) <= u128::from(largest) * 2
-                })
-            })
-    });
+    let elsewhere = index
+        .get_or_insert_with(|| VolumeIndex::build(wanted))
+        .has_other(set, naming, want, largest);
     if elsewhere {
         return None;
     }
@@ -408,34 +450,46 @@ pub fn hole_in_archive(
     files: &[NzbFile],
     episode: Option<&names::Episode>,
 ) -> Option<(NzbHole, bool)> {
-    let is_archive = |f: &NzbFile| archives.iter().any(|a| std::ptr::eq(*a, f));
+    let archive_ptrs: HashSet<*const NzbFile> =
+        archives.iter().map(|a| std::ptr::from_ref(*a)).collect();
     // A file that may be a volume under another name: any when its subject quotes none.
     let mut unknown = 0;
     for f in files {
         let quoted = quoted_name(&f.subject).is_some();
         if !quoted {
             unknown = u64::MAX;
-        } else if !is_archive(f) && !is_par2(&f.name) && !names::has_video_extension(&f.name) {
+        } else if !archive_ptrs.contains(&std::ptr::from_ref(f))
+            && !is_par2(&f.name)
+            && !names::has_video_extension(&f.name)
+        {
             unknown = unknown.max(f.posted());
         }
     }
+    let places: Vec<Option<Vec<Part>>> = sets.iter().map(places_in).collect();
     let mut choices: Vec<Choice<'_>> = sets
         .iter()
-        .map(|s| Choice {
+        .zip(&places)
+        .map(|(s, p)| Choice {
             files: s.files.clone(),
-            judged: is_one_set(s),
+            judged: is_one_set(s, p.as_deref()),
             missing_volume: None,
         })
         .collect();
-    let wanted: Vec<&ArchiveSet<'_>> = {
+    let wanted: Vec<(&ArchiveSet<'_>, Option<&[Part]>)> = {
         let of_episode = names::choices_for(&choices, episode);
-        let chosen = |c: &Choice<'_>| of_episode.iter().any(|o| std::ptr::eq(*o, c));
-        let both = sets.iter().zip(&choices);
-        both.filter(|(_, c)| chosen(c)).map(|(s, _)| s).collect()
+        let chosen: HashSet<*const Choice<'_>> =
+            of_episode.iter().map(|o| std::ptr::from_ref(*o)).collect();
+        sets.iter()
+            .zip(&places)
+            .zip(&choices)
+            .filter(|(_, c)| chosen.contains(&std::ptr::from_ref(*c)))
+            .map(|((s, p), _)| (s, p.as_deref()))
+            .collect()
     };
-    for (set, choice) in sets.iter().zip(&mut choices) {
+    let mut volume_index = None;
+    for ((set, p), choice) in sets.iter().zip(&places).zip(&mut choices) {
         if unknown.saturating_mul(2) < volume_size(set) {
-            choice.missing_volume = missing_volume(set, &wanted);
+            choice.missing_volume = missing_volume(set, p.as_deref(), &wanted, &mut volume_index);
         }
     }
     hole_in_every(&choices, files, episode)

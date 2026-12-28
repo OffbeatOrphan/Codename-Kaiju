@@ -39,7 +39,7 @@ function languagesOf(title: string, m: ParsedMetadata): string | undefined {
   return [...m.languages, ...(/(?<!WEB[ ._-]?)\bDL\b/i.test(title) ? ['original'] : [])].sort().join();
 }
 
-/** The picture and the sound as good by the Results settings' sort: a Biome without answers. */
+/** The picture and the sound as good by the three old settings' sort: a Biome without answers. */
 const asGoodAs = (r: ParsedMetadata, a: ParsedMetadata): boolean =>
   sameKnown(r.resolution, a.resolution) && sameKnown(r.source, a.source)
   && hdrAsGood(visualTagFilterKey(r.visualTag), visualTagFilterKey(a.visualTag)) && audioRank(r.audioTag) <= audioRank(a.audioTag);

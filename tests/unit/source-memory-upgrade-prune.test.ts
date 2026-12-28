@@ -1,6 +1,5 @@
-// The first start of 0.9.0 on an older config: a Source marked dead only because AltMount, or a check made for it, could
-// not play it gets another try with the Yamata Reactor. A link the indexer says is gone, a bad NZB, and every mark the
-// Reactor wrote stay. New marks say which Backend wrote them, and the Play entry's say why the check blocked.
+// What the dead marks say of who wrote them and why: a saved mark loads with its Backend when it has one, a new one says
+// which Backend wrote it, and the Play entry's say why the check blocked.
 // Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/source-memory-upgrade-prune.test.ts
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,21 +15,7 @@ const url = (id: string) => `https://indexer.example/getnzb/${id}.nzb`;
 const mark = (message: string, more: Record<string, unknown> = {}) =>
   ({ title: 'Saved.Film.2024', indexerName: 'x', error: { message, isBadSource: true, isTimeout: false, isEpisodeSpecific: false }, createdAt: 1, expiresAt: 0, ...more });
 
-const RETIRED: Record<string, unknown> = {
-  [url('blocked')]: mark('Health check: blocked'),
-  [url('rar4')]: mark('Play-time check: RAR4 archive'),
-  [url('encrypted')]: mark('Play-time check: Encrypted archive (password only in the NZB URL)'),
-  [url('pieces')]: mark('Play-time check: Video cut into plain pieces: AltMount refuses them'),
-  [`${url('pack')}::${E01}`]: mark('AltMount returned no ready file for this Source'),
-  [url('unscramble')]: mark("Unscramble found a part's first article missing (missing-article): not uploaded"),
-  [url('refused')]: mark('AltMount could not process the Source: {"error":{"message":"status 404"}}'),
-  [url('unservable')]: mark('Video file not servable (404): /mnt/altmount/film.mkv'),
-  [url('evicted')]: mark('Video file no longer available (404)'),
-  [url('gate')]: mark('Gate: 3 of 750 pieces missing'),
-  // The oldest layout: the release name in the key, none in the entry.
-  [`${url('oldest')}::Old.Film.2020`]: mark('Health check: blocked', { title: undefined }),
-};
-const KEPT: Record<string, unknown> = {
+const SAVED: Record<string, unknown> = {
   [url('gone404')]: mark('Failed to download NZB from NZBgeek: 404 Not Found', { linkOnly: true }),
   [url('gone300')]: mark('Indexer says the NZB is gone (code 300): No such item'),
   [url('invalid')]: mark('Invalid NZB content received (120 bytes)'),
@@ -45,10 +30,10 @@ const KEPT: Record<string, unknown> = {
 const { tmpDir, real } = redirectConfigDir('ck-upgrade-prune-');
 const deadFile = path.join(tmpDir, 'dead-nzbs.json');
 const saved = (): Record<string, { title: string; backend?: string; linkOnly?: boolean; error: { message: string } }> => JSON.parse(real.readFileSync(deadFile, 'utf8') as string);
-real.writeFileSync(deadFile, JSON.stringify({ ...RETIRED, ...KEPT }));
+real.writeFileSync(deadFile, JSON.stringify(SAVED));
 
 let memory!: typeof import('../../src/play/sourceMemory.ts');
-const startLog = await captureLogs(async () => { memory = await import('../../src/play/sourceMemory.ts'); });
+await captureLogs(async () => { memory = await import('../../src/play/sourceMemory.ts'); });
 const { recall, remember } = memory;
 const afterStart = saved();
 
@@ -71,18 +56,14 @@ configData.healthChecks = { providers: [{ id: 'p', name: 'P', host: '127.0.0.1',
 setKaijuBackendForTests(createKaijuBackend({ socketPath: reactor.socketPath, getProviders: () => [] }));
 after(() => { reactor.close(); indexer.close(); });
 
-test('the marks AltMount and the checks made for it left are dropped, on disk too; the others stay', () => {
-  assert.deepEqual(Object.keys(afterStart).sort(), Object.keys(KEPT).sort());
-  assert.match(startLog, new RegExp(`Dropped ${Object.keys(RETIRED).length} dead mark\\(s\\) from before 0\\.9\\.0`));
-  for (const id of ['blocked', 'rar4', 'encrypted', 'pieces', 'unscramble', 'refused', 'oldest']) {
-    assert.equal(recall({ nzbUrl: url(id), title: 'Saved.Film.2024' }).dead, undefined, id);
-  }
+test('saved marks load, whoever wrote them', () => {
+  assert.deepEqual(Object.keys(afterStart).sort(), Object.keys(SAVED).sort());
   for (const id of ['gone404', 'gone300', 'invalid', 'gone-at-check', 'kaiju-check', 'kaiju-blocked']) {
     assert.ok(recall({ nzbUrl: url(id), title: 'Saved.Film.2024' }).dead, id);
   }
 });
 
-test('a kept mark keeps what it was: its Backend when it has one, none made up when not', () => {
+test('a saved mark keeps what it was: its Backend when it has one, none made up when not', () => {
   assert.equal(afterStart[url('kaiju-check')].backend, 'kaiju');
   assert.equal(afterStart[url('gone404')].backend, undefined);
   assert.equal(afterStart[url('gone404')].linkOnly, true);

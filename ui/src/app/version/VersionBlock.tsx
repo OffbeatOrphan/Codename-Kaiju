@@ -1,7 +1,8 @@
 // The Account page's Version part: the Version Codename: Kaiju runs, and the newer one with its notes, also
-// after Not now; Go back to the Version before; and how the last update went.
+// after Not now; Check now; Go back to the Version before; and how the last update went.
 import { Block } from '@/components/layout';
 import { useVersion } from '@/shell/useVersion';
+import { CheckNow } from './CheckNow';
 import { useNewestVersion } from './newest';
 import { WhatChanged } from './Notes';
 import { GoBack, UpdateNow } from './VersionLine';
@@ -26,6 +27,7 @@ export function VersionBlock() {
             </div>
           </div>
         )}
+        <CheckNow when={when} />
         <GoBack running={running} />
         <p className="m-0 text-text-muted">
           A copy or backup of Codename: Kaiju's folder, the ones the updates make too, holds all the logins. Keep it as private as the folder itself.

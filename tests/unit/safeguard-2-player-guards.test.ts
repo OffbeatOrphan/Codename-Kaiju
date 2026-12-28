@@ -17,7 +17,6 @@ import { assertBytes } from '../integration/parity/bytes.mjs';
 
 const redirected = redirectConfigDir('ck-player-guards-');
 
-const { configData } = await import('../../src/config/index.ts');
 const { createKaijuBackend, setKaijuBackendForTests } = await import('../../src/backends/index.ts');
 const { createPlayStreamRoutes } = await import('../../src/routes/play.ts');
 const { mountPlayerLinks } = await import('../../src/addon/stremioRoutes.ts');
@@ -86,7 +85,7 @@ before(async () => {
   mountPlayerLinks(app, {
     meta: { manifest: { id: 'a', name: 'A' }, resolveBaseUrl: () => base, getContext: () => undefined, profileNameOf: () => undefined },
     addon: { manifest: () => ({ id: 'a' }), streams: async () => ({ streams: [] }) },
-    playRoutes: createPlayStreamRoutes({ config: configData as any, handleStream: async () => {} }),
+    playRoutes: createPlayStreamRoutes({ handleStream: async () => {} }),
     validateManifestKey: (_req, _res, next) => next(),
     rememberPlayerAddressOf: (_req, _res, next) => next(),
     contextMiddleware: () => (_req, _res, next) => next(),

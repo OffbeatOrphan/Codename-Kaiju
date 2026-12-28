@@ -46,7 +46,7 @@ async function indexer(key) {
 /** Every saved secret of this world, each a word found nowhere else. */
 const SECRET = {
   answering: 'marked-answering-indexer-key', refused: 'marked-refused-indexer-key', inAddress: 'marked-indexer-address-password',
-  inQuery: 'marked-indexer-address-key', proxy: 'marked-proxy-password', builtIn: 'marked-old-altmount-password',
+  inQuery: 'marked-indexer-address-key', builtIn: 'marked-old-altmount-password',
   distributor: 'marked-old-distributor-password', tmdb: TMDB_KEY, tvdb: TVDB_SUBSCRIBER.key, tvdbPin: TVDB_SUBSCRIBER.pin,
   usenet: USENET_LOGIN.password, added: 'marked-added-indexer-key', altmount: 'marked-old-altmount-key',
 };
@@ -68,11 +68,10 @@ try {
     { name: 'Login in its address', url: `http://viewer:${SECRET.inAddress}@${refusing.host}/api`, apiKey: SECRET.refused, enabled: true, caps: CAPS },
     { name: 'Key in its address', url: `${good.url}?key=${SECRET.inQuery}`, apiKey: SECRET.answering, enabled: true, caps: CAPS },
   ];
-  const PROXY = `http://viewer:${SECRET.proxy}@10.0.0.2:8888`;
   world = await createUiWorld({
     root, selfAliases: [HOME], env: { NODE_OPTIONS: `--import ${root}/ui-world/route-list.mjs`, KAIJU_TEST_ROUTE_LIST: ROUTES },
     config: {
-      indexers, proxyMode: 'http', proxyUrl: PROXY,
+      indexers,
       searchConfig: { tmdbApiKey: TMDB_KEY, tvdbApiKey: TVDB_SUBSCRIBER.key, tvdbPin: TVDB_SUBSCRIBER.pin },
       // What an older Version saved for AltMount.
       altmountUrl: 'http://10.0.0.3:8080', altmountApiKey: SECRET.altmount,
@@ -124,6 +123,7 @@ try {
     'POST /api/install/address': [[200, { address: HOME }], [400, { address: '' }]],
     'POST /api/version/update': [[400, {}]],
     'POST /api/version/go-back': [[400, {}]],
+    'POST /api/version/look': [[200, {}]],
     'POST /api/version/close': [[200, {}]],
     'POST /api/version/not-now': [[400, {}]],
     'POST /api/lookups/tmdb': [[422, { key: 'typed-now' }], [200, { key: TMDB_KEY }]],
@@ -189,7 +189,6 @@ try {
     const { json: table } = await ask('GET', '/api/indexers/table');
     assert.equal(table.indexers.find((i) => i.name === 'Login in its address').url, refusing.url, 'the address without its login');
     assert.equal(table.indexers.find((i) => i.name === 'Key in its address').url, good.url, 'the address without its key');
-    assert.equal(table.proxy, undefined, 'the indexer proxy is gone');
     assert.equal((await ask('GET', '/api/usenet/provider')).json.provider.hasPassword, true);
     assert.deepEqual((await ask('GET', '/api/lookups')).json, { tmdb: { saved: true }, tvdb: { saved: true, hasPin: true } });
   });
@@ -232,13 +231,10 @@ try {
     const c = onDisk();
     const saved = Object.fromEntries(c.indexers.map((i) => [i.name, [i.url, i.apiKey]]));
     assert.deepEqual(saved, { ...Object.fromEntries(indexers.map((i) => [i.name, [i.url, i.apiKey]])), Seeded: [added.url, SECRET.added], Added: [added.url, SECRET.added] });
-    assert.deepEqual([c.proxyMode, c.proxyUrl], [undefined, undefined], 'the indexer proxy, removed: its saved address went at startup');
-    assert.ok(!JSON.stringify(c).includes(SECRET.proxy), 'its password with it');
     assert.deepEqual(c.searchConfig, { tmdbApiKey: TMDB_KEY, tvdbApiKey: TVDB_SUBSCRIBER.key, tvdbPin: TVDB_SUBSCRIBER.pin });
     assert.equal(world.savedProviders()[0].password, USENET_LOGIN.password);
-    // What an older Version saved for AltMount: its key and login stay for that Version, the Distributor's login to it is gone.
-    assert.deepEqual([c.altmountApiKey, c.altmountBuiltIn.password], [SECRET.altmount, SECRET.builtIn]);
-    assert.ok(!JSON.stringify(c).includes(SECRET.distributor), 'the login the Distributor had for AltMount went at startup');
+    // What an older Version saved for AltMount: left in the file, where nothing reads it.
+    assert.deepEqual([c.altmountApiKey, c.altmountBuiltIn.password, c.distributor.altmountLogin.password], [SECRET.altmount, SECRET.builtIn, SECRET.distributor]);
   });
 
   await check('the Reactor is given the provider\'s login and no other saved word, and none on its command line', async () => {

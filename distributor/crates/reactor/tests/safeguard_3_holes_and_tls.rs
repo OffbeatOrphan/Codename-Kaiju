@@ -437,8 +437,10 @@ async fn saved_login_test_counts_in_one_connection_plan_and_preserves_refusal_co
                     } else if let Some(id) = line.strip_prefix("STAT ") {
                         let _ = out.write_all(format!("223 0 {id}\r\n").as_bytes());
                     } else if line.starts_with("QUIT") {
+                        // Counted as gone before the answer: the client may log in again the moment it reads it.
+                        open.fetch_sub(1, SeqCst);
                         let _ = out.write_all(b"205 bye\r\n");
-                        break;
+                        return;
                     } else {
                         let _ = out.write_all(b"500 what\r\n");
                     }

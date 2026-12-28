@@ -31,10 +31,10 @@ class LookingLaptop(FakeLaptop):
     def owner_of(self, fd):
         return 1234 if os.path.relpath(os.readlink(f'/proc/self/fd/{fd}'), self.root) in self.not_roots else 0
 
-    def run(self, argv, cwd=None):
+    def run(self, argv, cwd=None, limit=None, env=None):
         if argv[:3] == ['/usr/bin/python3', '-I', os.path.join(self.root, HELPERS, 'rescue.py')] and argv[3] == 'check':
             return codename_kaiju.Laptop.run(self, argv, cwd)
-        return super().run(argv, cwd)
+        return super().run(argv, cwd, limit, env)
 
 
 class Looking(unittest.TestCase):
@@ -118,17 +118,17 @@ class ANewerVersion(Looking):
         self.assertEqual(self.told(), {'version': None, 'notes': '', 'lookedAt': '2027-01-15T08:00:00Z', 'place': LIST})
         self.assertIsNone(self.offered())
 
-    def test_it_looks_again_every_6_hours(self):
-        self.laptop.at[HOUR] = lambda: self.releases(self.release('0.1.2'))
-        self.run_helper(hours=5.9)
+    def test_it_looks_again_every_hour(self):
+        self.laptop.at[600] = lambda: self.releases(self.release('0.1.2'))
+        self.run_helper(hours=0.9)
         self.assertIsNone(self.told()['version'])
         self.laptop.clock = 0.0
         self.laptop.asked.clear()
         self.releases()
-        self.laptop.at[HOUR] = lambda: self.releases(self.release('0.1.2'))
-        self.run_helper(hours=13)
+        self.laptop.at[600] = lambda: self.releases(self.release('0.1.2'))
+        self.run_helper(hours=2.5)
         self.assertEqual(self.told()['version'], '0.1.2')
-        self.assertEqual(self.told()['lookedAt'], '2027-01-15T20:00:00Z')
+        self.assertEqual(self.told()['lookedAt'], '2027-01-15T10:00:00Z')
         self.assertEqual(self.laptop.asked.count(LIST), 3)
 
     def test_until_the_list_has_answered_once_it_looks_again_every_5_minutes(self):
@@ -139,9 +139,9 @@ class ANewerVersion(Looking):
                 self.laptop.asked.clear()
                 self.laptop.downloads = {LIST: answer} if answer else {}
                 self.laptop.at[17 * 60] = lambda: self.releases(self.release('0.1.2'))
-                self.run_helper(hours=6.2)
+                self.run_helper(hours=1.2)
                 self.assertEqual((self.told()['version'], self.told()['lookedAt']), ('0.1.2', '2027-01-15T08:20:00Z'))
-                self.assertEqual(self.laptop.asked.count(LIST), 5)  # at 0, 5, 10, 15 and 20 minutes, then not for 6 hours
+                self.assertEqual(self.laptop.asked.count(LIST), 5)  # at 0, 5, 10, 15 and 20 minutes, then not for an hour
                 os.remove(self.file)
 
     def test_hours_the_laptop_slept_count(self):
@@ -244,15 +244,15 @@ class NoAnswer(Looking):
     """What Codename: Kaiju was told stays, and the helper's other jobs go on."""
 
     def stays(self, change):
-        """0.1.2 is told at the start; `change` comes before the next look, at 6 hours, and an address change after it."""
+        """0.1.2 is told at the start; `change` comes before the next look, at an hour, and an address change after it."""
         shutil.rmtree(os.path.dirname(self.file))
         os.makedirs(os.path.dirname(self.file))
         self.laptop.clock, self.laptop.cards = 0.0, {'enp3s0': (True, '192.168.1.20')}
         self.releases(self.release('0.1.2'))
         self.laptop.asked.clear()
-        self.laptop.at = {HOUR: change,
-                          6 * HOUR + 120: lambda: self.laptop.cards.update(enp3s0=(True, '192.168.1.77'))}
-        said = self.run_helper(hours=6.1)
+        self.laptop.at = {600: change,
+                          HOUR + 120: lambda: self.laptop.cards.update(enp3s0=(True, '192.168.1.77'))}
+        said = self.run_helper(hours=1.1)
         self.assertEqual(self.laptop.asked.count(LIST), 2)
         self.assertEqual((self.told()['version'], self.told()['lookedAt']), ('0.1.2', '2027-01-15T08:00:00Z'))
         with open(os.path.join(os.path.dirname(self.file), 'helper.json')) as f:
