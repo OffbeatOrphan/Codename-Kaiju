@@ -71,6 +71,7 @@ const OLD = { sortOrder: ['size', 'quality', 'videoTag', 'visualTag', 'audioTag'
 const OLD_TV = { sortOrder: ['quality', 'videoTag', 'size', 'visualTag', 'audioTag'], enabledPriorities: { resolution: { '4k': false } } };
 const NEW_OLD = { sortOrder: ['quality', 'size', 'videoTag', 'visualTag', 'audioTag'], enabledPriorities: { resolution: { '1080p': false } }, maxStreamsPerResolution: 7 };
 const PICKS = {
+  screenSharpness: '4k', screenColor: 'dv',
   languages: [['en'], ['nl', 'de']], foreign: 'original', dubs: false, sharpness: [['4k'], ['1080p']], source: [['remux', 'web']], service: [['nf']],
   color: [['dvHdr']], extras: [], maxGbPerHour: null, holdOn: 'best',
   lastResort: { cinema: false, threeD: false, burnedIn: true, aiUpscale: false, badlyMade: false },
@@ -182,3 +183,22 @@ test('saved answers that are damaged count as not set up, and stay in the file a
   assert.deepEqual((await api('GET', '/followed/default-key')).json, OLD, 'its list goes by the old three');
   assert.deepEqual(read(CONFIG).filters.picks, damaged);
 });
+
+test('a Biome saved by Version 0.9.2 without screen answers keeps its name and link, reads as not set up, and falls back to its old settings', async () => {
+  const { screenSharpness: _s, screenColor: _c, ...oldAnswers } = PICKS;
+  await stop();
+  write(CONFIG, { indexers: [], filters: { ...OLD, picks: oldAnswers } });
+  write(USERS, { jwtSecret: 'synthetic-jwt-secret', users: [{ id: 'viewer', username: 'viewer', passwordHash: 'synthetic', createdAt: '2026-11-01T00:00:00.000Z', manifests: [
+    { id: 'default-key', name: 'King of the Kaiju', createdAt: '2026-11-01T00:00:00.000Z' },
+    { id: 'tv-key', name: "Mom's TV", createdAt: '2026-11-02T00:00:00.000Z', filters: { ...OLD_TV, picks: oldAnswers } },
+  ] }] });
+  await start();
+  const all = await biomes();
+  assert.deepEqual(all.map((b) => [b.key, b.name, b.setUp, 'picks' in b]), [
+    ['default-key', 'King of the Kaiju', false, false],
+    ['tv-key', "Mom's TV", false, false],
+  ]);
+  assert.deepEqual((await api('GET', '/followed/default-key')).json, OLD);
+  assert.deepEqual((await api('GET', '/followed/tv-key')).json, OLD_TV);
+});
+

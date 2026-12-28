@@ -52,6 +52,9 @@ export interface RegenerationCandidate {
   indexerLanguages?: string[];
   /** Subtitle languages reported by the indexer(s) for this Release. Absent when none or in a group saved by an older Version. */
   indexerSubtitles?: string[];
+  /** When the Release was uploaded, in milliseconds since the Unix epoch (the oldest valid date across its indexers).
+   *  Absent when unknown, unreadable, or in a group saved by an older Version. */
+  postedAt?: number;
 }
 
 export interface RegenerationGroup {

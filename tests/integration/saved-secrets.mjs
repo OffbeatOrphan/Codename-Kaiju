@@ -51,7 +51,7 @@ const SECRET = {
   usenet: USENET_LOGIN.password, added: 'marked-added-indexer-key', altmount: 'marked-old-altmount-key',
 };
 /** A Biome's answers, all right ones. */
-const PICKS = { languages: [['en']], foreign: 'original', dubs: false, sharpness: [], source: [], service: [], color: [], extras: [], maxGbPerHour: null,
+const PICKS = { screenSharpness: '4k', screenColor: 'dv', languages: [['en']], foreign: 'original', dubs: false, sharpness: [], source: [], service: [], color: [], extras: [], maxGbPerHour: null,
   lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false }, holdOn: 'best' };
 /** This computer's address at home, where the server reaches itself. */
 const HOME = 'http://192.168.1.20:1337';

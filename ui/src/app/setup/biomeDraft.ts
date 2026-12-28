@@ -7,17 +7,31 @@ const KEY = 'setup_biome_draft';
 /** Full answers, to check one kept answer by itself: an answer is right when these are right with it in them. */
 const RIGHT: BiomePicks = {
   ...(notSetUp() as Pick<BiomePicks, 'dubs' | 'lastResort'>),
+  screenSharpness: 'notSure', screenColor: 'notSure',
   languages: [['en']], foreign: 'original', sharpness: [], source: [['web']], service: [], color: [], extras: [], maxGbPerHour: null, holdOn: 'best',
 };
 
-/** The kept answers, without any this Version doesn't know; null when there are none. */
+/** The kept answers, without any this Version doesn't know or that conflict with screen or source picks; null when there are none. */
 export function keptDraft(): BiomeDraft | null {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
     if (!kept || typeof kept !== 'object' || Array.isArray(kept)) return null;
     const right = Object.entries(kept).filter(([question, answer]) => !picksProblem({ ...RIGHT, [question]: answer }));
     if (right.length === 0) return null;
-    return { ...notSetUp(), ...Object.fromEntries(right) };
+    const draft: BiomeDraft = { ...notSetUp(), ...Object.fromEntries(right) };
+    if (draft.sharpness !== undefined && picksProblem({ ...RIGHT, screenSharpness: draft.screenSharpness ?? 'notSure', sharpness: draft.sharpness })) {
+      delete draft.sharpness;
+    }
+    if (draft.color !== undefined && picksProblem({ ...RIGHT, screenColor: draft.screenColor ?? 'notSure', color: draft.color })) {
+      delete draft.color;
+    }
+    if (draft.service !== undefined && draft.source !== undefined && picksProblem({ ...RIGHT, source: draft.source, service: draft.service })) {
+      delete draft.service;
+    }
+    if (draft.source !== undefined && draft.service === undefined) {
+      draft.service = [];
+    }
+    return draft;
   } catch {
     return null;
   }

@@ -3,9 +3,12 @@
 // before the service, and the service before color, source and sharpness.
 import {
   HELD, heldOrder, stepsAway, withClosest,
-  type AnySharpness, type BiomeDraft, type BiomePicks, type Color, type Extra, type Held, type HoldOn, type LastResort, type Levels, type Service, type Source,
+  type AnySharpness, type BiomeDraft, type BiomePicks, type Color, type Extra, type Held, type HoldOn,
+  type LastResort, type Levels, type ScreenColor, type ScreenSharpness, type Service, type Sharpness, type Source,
 } from '../biome.ts';
 
+export const SCREEN_SHARPNESS_NAMES: Record<ScreenSharpness, string> = { '4k': '4K', '1080p': '1080p', '720p': '720p', notSure: 'Not sure' };
+export const SCREEN_COLOR_NAMES: Record<ScreenColor, string> = { dv: 'Dolby Vision', hdr: 'HDR', sdr: 'Normal color', notSure: 'Not sure' };
 export const SHARPNESS_NAMES: Record<AnySharpness, string> = { '4k': '4K', '1440p': '1440p', '1080p': '1080p', '720p': '720p', lower: 'Below 720p' };
 export const SOURCE_NAMES: Record<Source, string> = { remux: 'Remux', bluray: 'Smaller Blu-ray', web: 'Streaming' };
 export const SERVICE_NAMES: Record<Service, string> = {
@@ -26,8 +29,9 @@ const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 export const languageName = (code: string) => (code === 'es-419' ? 'Latin American Spanish' : languageNames.of(code) ?? code);
 
 /** Inside a sentence a plain word loses its capital; a name (Remux, Hybrid, IMAX, HBO Max) keeps it. */
-const inside = (words: string) => (/^(Smaller|Streaming|Normal|Longer|Trusted|Any|Below|Burned|Upscaled|Badly|Dubs)/.test(words) ? words[0].toLowerCase() + words.slice(1) : words);
+const inside = (words: string) => (/^(Smaller|Streaming|Normal|Longer|Trusted|Any|Below|Burned|Upscaled|Badly|Dubs|Not sure)/.test(words) ? words[0].toLowerCase() + words.slice(1) : words);
 const listed = (words: string[], between = ', ') => words.map((w, i) => (i ? inside(w) : w)).join(between);
+const andList = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
 /** One level: "4K or 1080p". */
 const oneOf = <T extends string>(names: Record<T, string>, level: T[], word = 'or') => listed(level.map((v) => names[v]), ` ${word} `);
@@ -42,19 +46,52 @@ const gb = (n: number) => (n < 10 ? Number(n.toFixed(1)) : Math.round(n));
 /** A size limit as the size of a film of two hours and an episode of three quarters. */
 export const sizeWords = (gbPerHour: number) => `Films up to about ${gb(gbPerHour * 2)} GB, episodes up to about ${gb(gbPerHour * 0.75)} GB`;
 
-/** What never plays, in the order the questions have it. */
-function neverWords({ lastResort, foreign, dubs }: BiomeDraft, withDubs: boolean): string {
-  const off = (Object.keys(LAST_RESORT_NAMES) as LastResort[]).filter((k) => lastResort && !lastResort[k]).map((k) => LAST_RESORT_NAMES[k]);
-  return listed(withDubs && foreign === 'original' && !dubs ? [...off, 'Dubs'] : off);
+/** What the screen itself blocks, in plain words. */
+function screenNeverItems({ screenSharpness, screenColor }: BiomeDraft): string[] {
+  const items: string[] = [];
+  if (screenSharpness === '1080p') items.push('1440p', '4K');
+  else if (screenSharpness === '720p') items.push('1080p', '1440p', '4K');
+  if (screenColor === 'hdr') items.push('Dolby Vision without HDR');
+  else if (screenColor === 'sdr') items.push('Dolby Vision', 'HDR');
+  return items;
 }
 
-/** The questions, by the answer each is about; the service and the dubs belong to the question they are asked under. */
-export type Question = Exclude<keyof BiomePicks, 'foreign' | 'dubs' | 'service'>;
+/** What never plays, in the order the questions have it. */
+function neverItems({ lastResort, foreign, dubs }: BiomeDraft, withDubs: boolean): string[] {
+  const off = (Object.keys(LAST_RESORT_NAMES) as LastResort[]).filter((k) => lastResort && !lastResort[k]).map((k) => LAST_RESORT_NAMES[k]);
+  return withDubs && foreign === 'original' && !dubs ? [...off, 'Dubs'] : off;
+}
+const neverWords = (answers: BiomeDraft, withDubs: boolean): string => listed(neverItems(answers, withDubs));
+
+/** Plain words explaining picks removed from Sharpness or Color when the screen answer changed. */
+export function removedWords(removed: { sharpness: Sharpness[]; color: Color[] }, next: BiomeDraft): string {
+  const parts: string[] = [];
+  if (removed.sharpness.length) {
+    const names = andList(removed.sharpness.map((v) => SHARPNESS_NAMES[v]));
+    const them = removed.sharpness.length === 1 ? 'it' : 'them';
+    parts.push(`Removed ${names} from Sharpness because this screen can’t play ${them}.${next.sharpness?.length === 0 ? ' Sharpness is now Any.' : ''}`);
+  }
+  if (removed.color.length) {
+    const names = andList(removed.color.map((v, i) => (i ? inside(COLOR_NAMES[v]) : COLOR_NAMES[v])));
+    const them = removed.color.length === 1 ? 'it' : 'them';
+    parts.push(`Removed ${names} from Color because this screen can’t show ${them}.${next.color?.length === 0 ? ' Color is now Any.' : ''}`);
+  }
+  return parts.join(' ');
+}
+
+/** The questions, by the answer each is about; screen color, foreign/dubs, and service belong to the question they are asked under. */
+export type Question = Exclude<keyof BiomePicks, 'screenColor' | 'foreign' | 'dubs' | 'service'>;
 
 /** The one line a question shows when it is folded; empty when it is not answered. */
 export function foldedAnswer(question: Question, answers: BiomeDraft): string {
-  const { languages, foreign, dubs, sharpness, source, service, color, extras, maxGbPerHour, holdOn } = answers;
+  const { screenSharpness, screenColor, languages, foreign, dubs, sharpness, source, service, color, extras, maxGbPerHour, holdOn } = answers;
   switch (question) {
+    case 'screenSharpness': {
+      if (!screenSharpness || !screenColor) return '';
+      const sharp = screenSharpness === 'notSure' ? 'Sharpness: not sure' : `Up to ${SCREEN_SHARPNESS_NAMES[screenSharpness]}`;
+      const col = screenColor === 'notSure' ? 'color: not sure' : inside(SCREEN_COLOR_NAMES[screenColor]);
+      return `${sharp}, ${col}`;
+    }
     case 'languages':
       if (!languages?.length || !foreign) return '';
       return `${languageWords(languages)}. ${foreign === 'dubbed' ? 'Foreign ones dubbed' : `Foreign ones in the original language${dubs ? ', a dub if there’s nothing else' : ', never a dub'}`}`;
@@ -97,12 +134,12 @@ const hasStreaming = (sources: readonly string[] | undefined) => !!sources?.incl
 type Try = Partial<Record<Held, string[]>>;
 
 /** Each mix of sharpness, source and color, in the order the list takes them. What no question names (1440p, below
- *  720p) and Dolby Vision without HDR, when it was not picked, are left out: they are no step a person asked about. */
+ *  720p), anything the screen cannot play, and Dolby Vision without HDR, when it was not picked, are left out. */
 function triesOf(answers: BiomeDraft): Try[] {
   const unsaid = ['1440p', 'lower', ...(answers.color?.flat().includes('dv') ? [] : ['dv'])];
   let tries: { at: Try; away: number }[] = [{ at: {}, away: 0 }];
   for (const question of heldOrder(answers.holdOn)) {
-    const levels: Levels<string> = withClosest(question, answers[question] ?? []);
+    const levels: Levels<string> = withClosest(question, answers[question] ?? [], answers);
     const said = levels.map((level, i) => ({ level, away: stepsAway(levels, i) })).filter(({ level }) => !unsaid.includes(level[0]));
     if (said.length) tries = tries.flatMap((t) => said.map(({ level, away }) => ({ at: { ...t.at, [question]: level }, away: t.away + away })));
   }
@@ -121,7 +158,13 @@ const next = (parts: PlanPart[]): PlanStep => ({ kind: 'next', when: 'Not there?
 /** What Codename: Kaiju will do with these answers. */
 export function planOf(answers: BiomeDraft): Plan {
   const { languages, foreign, dubs, sharpness, source, color, extras } = answers;
-  if (!sharpness && !source && !color && !extras) return { intro: 'This fills in as you go.', steps: [] };
+  const screenBlocked = screenNeverItems(answers);
+  if (!sharpness && !source && !color && !extras) {
+    return {
+      intro: 'This fills in as you go.',
+      steps: screenBlocked.length ? [{ kind: 'never', when: 'Never', parts: [plain(listed(screenBlocked))] }] : [],
+    };
+  }
 
   const tries = triesOf(answers);
   const [must, ...nice] = extras ?? [];
@@ -147,7 +190,7 @@ export function planOf(answers: BiomeDraft): Plan {
   });
   if (tries.length > 4) steps.push({ kind: 'rest', when: 'And so on, down to', parts: [plain(listed(wordsOf(tries[tries.length - 1])))] });
   steps.push({ kind: 'rest', when: 'Still nothing?', parts: [plain('Anything else that plays')] });
-  const never = neverWords(answers, true);
+  const never = listed([...screenBlocked, ...neverItems(answers, true)]);
   if (never) steps.push({ kind: 'never', when: 'Never', parts: [plain(never)] });
 
   const main = languages?.length ? languageWords(languages) : '';

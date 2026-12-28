@@ -22,6 +22,7 @@ import { buildStreamDisplay } from './streamDisplay.js';
 import { NEVER_PLAYS_PATH } from './playerPaths.js';
 import { getSelfUrl } from '../utils/selfUrl.js';
 import { configuredBaseUrl } from '../utils/urlHelpers.js';
+import { releasePostedAt } from '../utils/uploadDate.js';
 
 // The Play entry: the Play-time check's way in.
 const PLAY_ENTRY_PATH = 'play-entry';
@@ -81,6 +82,7 @@ export function candidatesOf(allResults: any[]): RegenerationCandidate[] {
     .map(r => {
       // A Release's Sources on every indexer, for the Walk's NZB choice and its dead marks.
       const sources = releaseSourcesOf(r);
+      const postedAt = releasePostedAt(r);
       return {
         nzbUrl: r.link, title: r.title, indexerName: r.indexerName, size: r.size, isSeasonPack: r.isSeasonPack || false,
         ...(r.estimatedEpisodeSize ? { episodeSize: r.estimatedEpisodeSize } : {}),
@@ -91,6 +93,7 @@ export function candidatesOf(allResults: any[]): RegenerationCandidate[] {
         ...(r.foundBy?.length ? { foundBy: [...r.foundBy] } : {}),
         ...(r.indexerLanguages?.length ? { indexerLanguages: [...r.indexerLanguages] } : {}),
         ...(r.indexerSubtitles?.length ? { indexerSubtitles: [...r.indexerSubtitles] } : {}),
+        ...(postedAt !== undefined ? { postedAt } : {}),
       };
     });
 }

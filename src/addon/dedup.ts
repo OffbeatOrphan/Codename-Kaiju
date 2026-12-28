@@ -14,6 +14,7 @@ import { SEARCH_SWITCHES } from '../config/searchSwitches.js';
 import { isBareArchivePart, matchedJunkKind, safeLogTitle, JUNK_EMOJI } from './junkFilter.js';
 import { named } from '../utils/appLog.js';
 import { mergeSaidLanguages } from '../utils/languageCodes.js';
+import { oldestPubDate } from '../utils/uploadDate.js';
 
 /**
  * Baseline junk filter — strips bare archive parts and NZB containers that
@@ -99,7 +100,12 @@ export function deduplicateByUrl(allResults: any[]): any[] {
     }
     const existing = seen.get(r.link);
     if (existing) {
-      deduped[existing.idx] = { ...deduped[existing.idx], ...mergeSaidLanguages(deduped[existing.idx], r) };
+      const pubDate = oldestPubDate(deduped[existing.idx].pubDate, r.pubDate);
+      deduped[existing.idx] = {
+        ...deduped[existing.idx],
+        ...mergeSaidLanguages(deduped[existing.idx], r),
+        ...(pubDate !== undefined ? { pubDate } : {}),
+      };
       duplicates.push({ title: r.title, indexer: existing.indexer });
       continue;
     }

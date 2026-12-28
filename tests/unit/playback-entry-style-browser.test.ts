@@ -249,6 +249,23 @@ test('How the list looks on Playback: preview, draft/save/discard, search, old l
     await page.waitForFunction(() => (globalThis as any).document.activeElement?.matches('input[type=radio]') && (globalThis as any).location.pathname === '/playback');
     assert.match(await page.evaluate(() => (globalThis as any).document.activeElement.closest('label').textContent), /^Compact/);
 
+    // 4b. Settings search finds "Yamata Reactor" on Playback and focuses its first control on first ready commit.
+    await page.goto(`${base}/status`);
+    await page.locator('main h1').filter({ hasText: 'Status' }).waitFor();
+    await page.keyboard.press('/');
+    await page.keyboard.type('distributor');
+    const reactorOption = page.getByRole('listbox', { name: 'Search results' }).getByRole('option', { name: /Yamata Reactor/ });
+    await reactorOption.waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('main h1').filter({ hasText: 'Playback' }).waitFor();
+    await page.locator('[data-search-target="distributor-tuning"]').waitFor();
+    await page.waitForFunction(() => Boolean((globalThis as any).document.activeElement?.closest('[data-search-target="distributor-tuning"]')));
+    assert.equal(
+      await page.locator('[data-search-target="distributor-tuning"]').getByLabel('Requests per connection').evaluate(e => e === (globalThis as any).document.activeElement),
+      true,
+      'focus lands on Requests per connection',
+    );
+
     // 5. Old links redirect to Playback and focus the picked radio.
     for (const oldLink of ['/results/entry-style', '/results#results-entry-style', '/results#entry-style']) {
       await page.goto(`${base}${oldLink}`);

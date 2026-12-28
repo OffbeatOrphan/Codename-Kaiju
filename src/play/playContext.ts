@@ -11,6 +11,9 @@ import type { FlowTitle } from '../parsers/searchFlow.js';
 export interface PlayContext {
   /** The Play entry's session for this title: one per installation (manifest key), title and episode. Empty without an id. */
   sessionKey: string;
+  /** The installation (manifest key) this play was asked through. Carried explicitly alongside `sessionKey` so titles
+   *  without an IMDb id (empty `sessionKey`) and expired-group tiles stay bound to their own Biome. */
+  manifestKey?: string;
   type: string;
   /** The title's IMDb id (an episode's show's): the name lookup at play knows the title asked for by it. Absent
    *  in a group saved by an older Version and in a tile's envelope: no lookup at play then. */
@@ -56,6 +59,11 @@ export function manifestKeyOf(sessionKey: string): string {
   return sessionKey.split(':', 1)[0];
 }
 
+/** The manifest key a play belongs to: its explicit `manifestKey`, else the prefix of its `sessionKey`. */
+export function playManifestKey(play: PlayContext | undefined): string {
+  return play?.manifestKey || (play?.sessionKey ? manifestKeyOf(play.sessionKey) : '');
+}
+
 export function makePlayContext(title: {
   manifestKey: string;
   type: string;
@@ -73,6 +81,7 @@ export function makePlayContext(title: {
   const { manifestKey, type, imdbId, season, episode, aired, episodesInSeason, flow, show, length, runtime, originalLanguage } = title;
   return {
     sessionKey: sessionKeyOf(manifestKey, type, imdbId, season, episode),
+    ...(manifestKey ? { manifestKey } : {}),
     type,
     ...(imdbId ? { imdbId } : {}),
     ...(season !== undefined ? { season } : {}),
@@ -99,10 +108,17 @@ export function episodeForTile(play: PlayContext, pack = false): { season?: numb
   };
 }
 
-/** A list entry's play context read back from its tile envelope (episodeForTile), when its Regeneration group is gone. */
-export function playContextOfTile(tile: { sk?: string; ty?: string; season?: number; episode?: number; epcount?: number; aired?: string }): PlayContext {
+/** A list entry's play context read back from its tile envelope (episodeForTile), when its Regeneration group is gone.
+ *  When `manifestKey` is given (the route's authenticated Biome), stamps it onto the context and drops any `sk` that
+ *  belongs to a different profile. */
+export function playContextOfTile(
+  tile: { sk?: string; ty?: string; season?: number; episode?: number; epcount?: number; aired?: string },
+  manifestKey?: string,
+): PlayContext {
+  const sessionKey = tile.sk && (!manifestKey || sessionOfProfile(tile.sk, manifestKey)) ? tile.sk : '';
   return {
-    sessionKey: tile.sk ?? '',
+    sessionKey,
+    ...(manifestKey ? { manifestKey } : {}),
     type: tile.ty ?? '',
     ...(tile.season !== undefined ? { season: tile.season } : {}),
     ...(tile.episode !== undefined ? { episode: tile.episode } : {}),

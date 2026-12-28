@@ -139,7 +139,7 @@ function AddForm({ taken, onNamed, onCancel }: { taken: string[]; onNamed: (name
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const typed = name.trim();
-    // Said now, not by the server's refusal after eight questions.
+    // Said now, not by the server's refusal after nine questions.
     if (!typed) return setError('Give the Biome a name.');
     if (taken.some((t) => t.toLowerCase() === typed.toLowerCase())) return setError(`There is already a Biome named "${typed}".`);
     onNamed(typed);

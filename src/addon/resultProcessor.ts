@@ -22,12 +22,17 @@ import { neverPlays } from '../biome/order.js';
 import { sortResults } from './sort.js';
 import { applyStreamLimits } from './limits.js';
 import { named } from '../utils/appLog.js';
+import { releasePostedAt } from '../utils/uploadDate.js';
 
 /** A search's find as a Biome's order reads it. */
-const orderedRelease = (r: any): OrderedRelease => ({
-  title: r.title, size: r.size, episodeSize: r.estimatedEpisodeSize, isSeasonPack: r.isSeasonPack, listedLast: r._deprioritized,
-  indexerLanguages: r.indexerLanguages, indexerSubtitles: r.indexerSubtitles,
-});
+const orderedRelease = (r: any): OrderedRelease => {
+  const postedAt = releasePostedAt(r);
+  return {
+    title: r.title, size: r.size, episodeSize: r.estimatedEpisodeSize, isSeasonPack: r.isSeasonPack, listedLast: r._deprioritized,
+    ...(postedAt !== undefined ? { postedAt } : {}),
+    indexerLanguages: r.indexerLanguages, indexerSubtitles: r.indexerSubtitles,
+  };
+};
 
 /** How many of these the answers say never to play (a disc image never plays for anyone, so it is not one). */
 export const neverPlayed = (results: any[], { picks, title }: HuntedBiome): number =>

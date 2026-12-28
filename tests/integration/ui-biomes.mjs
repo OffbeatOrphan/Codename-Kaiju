@@ -124,7 +124,7 @@ try {
 
     await add('Attic & den');
     const main = page.locator('main'), next = main.getByRole('button', { name: 'Next', exact: true });
-    for (const picks of [['English', 'Original language'], ['4K'], ['Remux'], ['Any is fine'], ['Nothing else'], ['No limit'], [], ['Sharpness']]) {
+    for (const picks of [['4K', 'Dolby Vision'], ['English', 'Original language'], ['4K'], ['Remux'], ['Any is fine'], ['Nothing else'], ['No limit'], [], ['Sharpness']]) {
       for (const pick of picks) await main.getByRole('group').getByRole('button', { name: new RegExp(`^${pick}`) }).first().click();
       await next.click();
     }
@@ -145,12 +145,12 @@ try {
     assert.doesNotMatch(await card(page, 'Mom\'s TV').innerText(), /set up|answer/i);
     await card(page, 'Mom\'s TV').getByRole('link').click();
     const main = page.locator('main');
-    await main.getByText('0 of 8 answered', { exact: true }).waitFor();
+    await main.getByText('0 of 9 answered', { exact: true }).waitFor();
     assert.equal(await main.locator('[aria-pressed=true]').count(), 0);
-    await main.getByRole('group').getByRole('button', { name: /^English/ }).first().click();
-    await main.getByRole('group').getByRole('button', { name: /^Original language/ }).click();
+    await main.getByRole('group').getByRole('button', { name: /^4K/ }).first().click();
+    await main.getByRole('group').getByRole('button', { name: /^Dolby Vision/ }).first().click();
     await main.getByRole('button', { name: 'Next', exact: true }).click();
-    await main.getByText('1 of 8 answered', { exact: true }).waitFor();
+    await main.getByText('1 of 9 answered', { exact: true }).waitFor();
     await page.goto(base + '/biomes');
     await card(page, 'Mom\'s TV').waitFor();
     assert.deepEqual(await profiles(), before);
@@ -158,7 +158,7 @@ try {
   });
 
   await check('the search lands on a question of the default Biome', async () => {
-    const picks = { languages: [['en']], foreign: 'original', dubs: false, sharpness: [['4k']], source: [['remux']], service: [], color: [], extras: [], maxGbPerHour: null,
+    const picks = { screenSharpness: '4k', screenColor: 'dv', languages: [['en']], foreign: 'original', dubs: false, sharpness: [['4k']], source: [['remux']], service: [], color: [], extras: [], maxGbPerHour: null,
       lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false }, holdOn: 'best' };
     assert.equal((await api(`/api/profiles/${user.manifestKey}/picks`, { method: 'PUT', body: JSON.stringify({ picks }) })).status, 200);
     const { ctx, page } = await open();

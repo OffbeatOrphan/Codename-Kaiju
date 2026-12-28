@@ -6,8 +6,9 @@ import { box } from '@/components/layout';
 import { NeverSwitch, Tile } from '@/biome/parts';
 import { Picker } from '@/biome/Picker';
 import {
-  COLOR_CHOICES, EXTRA_CHOICES, firstLimit, HOLD_ON_CHOICES, LANGUAGE_CHOICES, LAST_RESORT_CHOICES, limitTooSmallForRemux,
-  SERVICE_CHOICES, SHARPNESS_CHOICES, SOURCE_CHOICES, wantsStreaming, type QuestionId,
+  colorChoicesFor, EXTRA_CHOICES, firstLimit, HOLD_ON_CHOICES, LANGUAGE_CHOICES, LAST_RESORT_CHOICES,
+  limitTooSmallForRemux, SCREEN_COLOR_CHOICES, SCREEN_SHARPNESS_CHOICES, SERVICE_CHOICES, sharpnessChoicesFor,
+  SOURCE_CHOICES, wantsStreaming, type QuestionId,
 } from '@/biome/questions';
 import { languageWords, sizeWords } from '@/biome/words';
 
@@ -23,6 +24,31 @@ const ANY = 'Any is fine';
 const Sub = ({ id, children }: { id?: string; children: ReactNode }) => (
   <h3 id={id} className="m-0 mt-1.5 text-[15px] leading-[22px] font-semibold">{children}</h3>
 );
+
+function Screen({ answers, change }: Props) {
+  const sharpId = useId();
+  const colorId = useId();
+  const noteId = useId();
+  return (
+    <>
+      <Sub id={sharpId}>Sharpest it can play</Sub>
+      <div role="group" aria-labelledby={sharpId} aria-describedby={noteId} className="grid grid-cols-2 gap-2 max-[620px]:grid-cols-1">
+        {SCREEN_SHARPNESS_CHOICES.map((c) => (
+          <Tile key={c.value} name={c.name} about={c.about} on={answers.screenSharpness === c.value} onPress={() => change({ screenSharpness: c.value })} />
+        ))}
+      </div>
+      <p id={noteId} className="m-0 text-[13px] leading-[18px] text-text-muted">
+        Go by what the screen can play, not by its own sharpness, since many 720p TVs play 1080p.
+      </p>
+      <Sub id={colorId}>Best color it can show</Sub>
+      <div role="group" aria-labelledby={colorId} className="grid grid-cols-2 gap-2 max-[620px]:grid-cols-1">
+        {SCREEN_COLOR_CHOICES.map((c) => (
+          <Tile key={c.value} name={c.name} about={c.about} on={answers.screenColor === c.value} onPress={() => change({ screenColor: c.value })} />
+        ))}
+      </div>
+    </>
+  );
+}
 
 /** The browser's language first, then a few big ones; the others are in the menu. */
 function usualLanguages(): Language[] {
@@ -75,13 +101,29 @@ function Languages({ answers, change }: Props) {
 }
 
 function SourceAndService({ answers, change }: Props) {
+  const serviceId = useId();
+  const anyService = Array.isArray(answers.service) && answers.service.length === 0;
   return (
     <>
       <Picker options={SOURCE_CHOICES} value={answers.source ?? null} onChange={(v) => change({ source: v ?? undefined })} any={ANY} hint={HAPPY} />
       {wantsStreaming(answers) && (
         <>
-          <Sub>Which streaming service?</Sub>
-          <Picker options={SERVICE_CHOICES} value={answers.service ?? null} onChange={(v) => change({ service: v ?? undefined })} any="Any service" look="words" />
+          <Sub id={serviceId}>Which streaming service?</Sub>
+          <div role="group" aria-labelledby={serviceId} className="flex flex-col gap-3">
+            <Tile
+              name="Any / best available"
+              about="Any streaming service — picks the best copy by upload age and size"
+              on={anyService}
+              onPress={() => change({ service: [] })}
+            />
+            <Picker
+              options={SERVICE_CHOICES}
+              value={answers.service?.length ? answers.service : null}
+              onChange={(v) => change({ service: v ?? [] })}
+              hint="Or pick specific services to prefer:"
+              look="words"
+            />
+          </div>
         </>
       )}
     </>
@@ -135,11 +177,13 @@ const NONE = Object.fromEntries(LAST_RESORTS.map((k) => [k, false])) as NonNulla
 
 export function QuestionBody({ id, answers, change }: Props & { id: QuestionId }) {
   switch (id) {
+    case 'screenSharpness': return <Screen answers={answers} change={change} />;
     case 'languages': return <Languages answers={answers} change={change} />;
     case 'sharpness':
-      return <Picker options={SHARPNESS_CHOICES} value={answers.sharpness ?? null} onChange={(v) => change({ sharpness: v ?? undefined })} any={ANY} hint={HAPPY} />;
+      return <Picker options={sharpnessChoicesFor(answers)} value={answers.sharpness ?? null} onChange={(v) => change({ sharpness: v ?? undefined })} any={ANY} hint={HAPPY} />;
     case 'source': return <SourceAndService answers={answers} change={change} />;
-    case 'color': return <Picker options={COLOR_CHOICES} value={answers.color ?? null} onChange={(v) => change({ color: v ?? undefined })} any={ANY} hint={HAPPY} />;
+    case 'color':
+      return <Picker options={colorChoicesFor(answers)} value={answers.color ?? null} onChange={(v) => change({ color: v ?? undefined })} any={ANY} hint={HAPPY} />;
     case 'extras':
       return <Picker options={EXTRA_CHOICES} value={answers.extras ?? null} onChange={(v) => change({ extras: v ?? undefined })} any="Nothing else" hint="Tap all you’d like. Nothing here is a must." together />;
     case 'maxGbPerHour': return <Size answers={answers} change={change} />;

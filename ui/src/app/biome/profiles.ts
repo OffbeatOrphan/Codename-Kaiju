@@ -10,7 +10,7 @@ export interface Profile {
   name: string;
   /** The default profile: first, today's link, never deleted. */
   default: boolean;
-  /** Whether its eight questions are answered; only then it has `picks`. */
+  /** Whether its nine questions are answered; only then it has `picks`. */
   setUp: boolean;
   picks?: BiomePicks;
   createdAt: string;
@@ -52,7 +52,7 @@ export async function changeProfile(key: string, sent: { name?: string; note?: s
   return r.body;
 }
 
-/** Save a profile's answers to the eight questions, all of them at once. */
+/** Save a profile's answers to the nine questions, all of them at once. */
 export async function savePicks(key: string, picks: BiomePicks): Promise<Profile> {
   const r = await api<Profile>(`/api/profiles/${encodeURIComponent(key)}/picks`, { method: 'PUT', body: { picks } });
   if (r.status !== 200) refused(r);

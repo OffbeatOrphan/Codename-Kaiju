@@ -1,4 +1,4 @@
-// Setup step 3, Set up your Biome: the eight questions for the default Biome, with nothing picked beforehand. Its answers
+// Setup step 3, Set up your Biome: the nine questions for the default Biome, with nothing picked beforehand. Its answers
 // are kept in this browser on the way (biomeDraft.ts) and saved together at the end, which opens Poke the Beast.
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';

@@ -63,7 +63,7 @@ const button = (name: string) => main().getByRole('button', { name, exact: true 
 const choose = (name: string) => main().getByRole('group').getByRole('button', { name: new RegExp(`^${name}`) }).first().click();
 const steps = (p: Page) => p.getByRole('list', { name: 'Setup steps' }).getByRole('listitem').allInnerTexts();
 /** What each question is answered with; the last resorts are left as they are. */
-const PICKS = [['English', 'Original language'], ['4K'], ['Remux'], ['Any is fine'], ['Nothing else'], ['No limit'], [], ['Sharpness']];
+const PICKS = [['4K', 'Dolby Vision'], ['English', 'Original language'], ['4K'], ['Remux'], ['Any is fine'], ['Nothing else'], ['No limit'], [], ['Sharpness']];
 async function answer(from: number, to: number) {
   for (let i = from; i < to; i++) {
     await main().locator('h2 button[aria-expanded=true]').filter({ hasText: `${i + 1}` }).waitFor();
@@ -122,18 +122,18 @@ test('the last step is locked in words by its address too, and leads back to the
 });
 
 test('half-way, a reload, a restart and a later visit go on at the open question', async () => {
-  await answer(0, 3);
-  const fourth = () => main().getByText('3 of 8 answered', { exact: true }).waitFor();
+  await answer(0, 4);
+  const fifth = () => main().getByText('4 of 9 answered', { exact: true }).waitFor();
   await page.reload();
-  await fourth();
+  await fifth();
   await world.restart();
   await page.goto(world.base + '/');
   await on(page, '/setup/biome', 'Set up your Biome');
-  await fourth();
+  await fifth();
   const later = await page.context().newPage(); // a new tab: no history of the first
   await later.goto(world.base + '/');
   await on(later, '/setup/biome', 'Set up your Biome');
-  await later.getByText('3 of 8 answered', { exact: true }).waitFor();
+  await later.getByText('4 of 9 answered', { exact: true }).waitFor();
   await later.close();
   assert.equal((await state()).passed.biome, false, 'half a Biome is not set up');
   await look('half-way');
@@ -143,15 +143,18 @@ test('a draft from a damaged or older browser store loses only what is wrong in 
   const p = await newPage();
   await p.evaluate(() => localStorage.setItem('setup_biome_draft', '{broken'));
   await p.goto(world.base + '/setup/biome');
-  await p.getByText('0 of 8 answered', { exact: true }).waitFor();
-  await p.evaluate(() => localStorage.setItem('setup_biome_draft', JSON.stringify({ languages: [['en']], foreign: 'dubbed', sharpness: [['8k']], nonsense: 1 })));
+  await p.getByText('0 of 9 answered', { exact: true }).waitFor();
+  await p.evaluate(() => localStorage.setItem('setup_biome_draft', JSON.stringify({ screenSharpness: '1080p', screenColor: 'hdr', languages: [['en']], foreign: 'dubbed', sharpness: [['8k']], nonsense: 1 })));
   await p.reload();
-  await p.getByText('1 of 8 answered', { exact: true }).waitFor();
+  await p.getByText('2 of 9 answered', { exact: true }).waitFor();
+  await p.evaluate(() => localStorage.setItem('setup_biome_draft', JSON.stringify({ screenSharpness: '1080p', screenColor: 'hdr', languages: [['en']], foreign: 'dubbed', sharpness: [['4k']], color: [['dv']], source: [['remux']], service: [['nf']] })));
+  await p.reload();
+  await p.getByText('2 of 9 answered', { exact: true }).waitFor();
   await p.context().close();
 });
 
 test('a save that fails is said, and the answers stay; then Next step opens Poke the Beast', async () => {
-  await answer(3, 8);
+  await answer(4, 9);
   await page.route('**/api/profiles/*/picks', (r) => r.fulfill({ status: 500, json: { error: 'The disk is full.' } }));
   await button('Next step').click();
   await main().getByText('Not saved: The disk is full.', { exact: true }).waitFor();
@@ -163,7 +166,8 @@ test('a save that fails is said, and the answers stay; then Next step opens Poke
   const s = await state();
   assert.deepEqual([s.passed.biome, s.needed, s.installUnlocked, s.finished, s.next], [true, [], true, false, '/setup/try']);
   const saved = (await call('/api/profiles')).json[0];
-  assert.deepEqual([saved.default, saved.setUp, saved.picks.sharpness, saved.picks.source, saved.picks.color], [true, true, [['4k']], [['remux']], []]);
+  assert.deepEqual([saved.default, saved.setUp, saved.picks.screenSharpness, saved.picks.screenColor, saved.picks.sharpness, saved.picks.source, saved.picks.color],
+    [true, true, '4k', 'dv', [['4k']], [['remux']], []]);
   assert.equal(await page.evaluate(() => localStorage.getItem('setup_biome_draft')), null, 'the draft is gone with the save');
 });
 
@@ -225,7 +229,7 @@ test('saving the default Biome on /biomes/default clears any stale setup_biome_d
   await p.evaluate(() => localStorage.setItem('setup_biome_draft', JSON.stringify({ languages: [['en']], foreign: 'original' })));
   await p.goto(world.base + '/biomes/default');
   await on(p, '/biomes/default', 'Set up King of the Kaiju');
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     await p.locator('main h2 button[aria-expanded=true]').filter({ hasText: `${i + 1}` }).waitFor();
     for (const name of PICKS[i]) await p.locator('main').getByRole('group').getByRole('button', { name: new RegExp(`^${name}`) }).first().click();
     await p.locator('main').getByRole('button', { name: 'Next', exact: true }).click();

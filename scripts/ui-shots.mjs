@@ -68,8 +68,17 @@ try {
   // A page's extra states, each shot after the page itself as `<page>-<state>-<theme>-<width>`.
   // Indexers: a second indexer that refuses its key (the world's key-checking indexer), added once.
   let refusing = false;
-  // Biomes: the ones its `added` state adds, once.
+  // Biomes: the ones its `added` state adds, once, and a temporary answered Biome deleted before each base shot.
   let biomesAdded = false;
+  let editBiomeKey = null;
+  const biomesBefore = async (page) => {
+    await signIn(page);
+    if (editBiomeKey) {
+      await fetch(world.base + '/api/profiles/' + editBiomeKey, { method: 'DELETE', headers: { Authorization: `Bearer ${login.token}` } });
+      editBiomeKey = null;
+    }
+  };
+  before['/biomes'] = biomesBefore;
   // A newer Version is out: the Kaiju Version Helper's file, there only while the page loads, so no other shot has it.
   const newVersion = async (page) => {
     const file = path.join(root, 'config/newest-version.json');
@@ -425,6 +434,64 @@ try {
       await page.getByRole('dialog').waitFor({ state: 'detached' });
       await page.getByRole('button', { name: "Delete Mom's TV" }).click();
       await page.getByRole('dialog').waitFor();
+    },
+    'add-questions': async (page) => {
+      await page.goto(world.base + '/biomes/new?name=Bedroom');
+      await page.locator('main h1').filter({ hasText: 'Set up Bedroom' }).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForLoadState('networkidle');
+    },
+    'add-sharpness-filtered': async (page) => {
+      const pick = (name) => page.locator('main').getByRole('group').getByRole('button', { name: new RegExp(`^${name}`) }).first().click();
+      await pick('1080p');
+      await pick('HDR');
+      await page.locator('main').getByRole('button', { name: 'Next', exact: true }).click();
+      await pick('English');
+      await pick('Original language');
+      await page.locator('main').getByRole('button', { name: 'Next', exact: true }).click();
+      await page.locator('main h2 button[aria-expanded=true]').filter({ hasText: 'How sharp should it be?' }).waitFor();
+    },
+    'add-color-filtered': async (page) => {
+      const pick = (name) => page.locator('main').getByRole('group').getByRole('button', { name: new RegExp(`^${name}`) }).first().click();
+      await pick('1080p');
+      await page.locator('main').getByRole('button', { name: 'Next', exact: true }).click();
+      await pick('Remux');
+      await page.locator('main').getByRole('button', { name: 'Next', exact: true }).click();
+      await page.locator('main h2 button[aria-expanded=true]').filter({ hasText: 'What kind of color?' }).waitFor();
+    },
+    'edit-questions': async (page) => {
+      const created = await call('/api/profiles', { name: 'Bedroom Edit' });
+      editBiomeKey = created.key;
+      await fetch(world.base + `/api/profiles/${editBiomeKey}/picks`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${login.token}` },
+        body: JSON.stringify({
+          picks: {
+            screenSharpness: '4k', screenColor: 'dv',
+            languages: [['en']], foreign: 'original', dubs: false,
+            sharpness: [['4k'], ['1080p']], source: [['remux']], service: [],
+            color: [['dvHdr'], ['hdr']], extras: [], maxGbPerHour: null,
+            lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false },
+            holdOn: 'sharpness',
+          },
+        }),
+      });
+      await page.goto(world.base + `/biomes/${editBiomeKey}`);
+      await page.locator('main h1').filter({ hasText: 'Bedroom Edit' }).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForLoadState('networkidle');
+    },
+    'edit-warning': async (page) => {
+      await page.locator('main h2 button').filter({ has: page.locator('.font-semibold').getByText('Your screen', { exact: true }) }).click();
+      const pick = (name) => page.locator('main').getByRole('group').getByRole('button', { name: new RegExp(`^${name}`) }).first().click();
+      await pick('720p');
+      await pick('Normal color');
+      await page.locator('main').getByText('Removed 4K and 1080p from Sharpness', { exact: false }).waitFor();
+    },
+    'edit-filtered': async (page) => {
+      await page.locator('main').getByRole('button', { name: 'Done', exact: true }).click();
+      await page.locator('main h2 button').filter({ has: page.locator('.font-semibold').getByText('Sharpness', { exact: true }) }).click();
+      await page.locator('main h2 button[aria-expanded=true]').filter({ hasText: 'How sharp should it be?' }).waitFor();
     } },
   };
   for (const p of PATHS) {

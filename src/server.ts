@@ -14,7 +14,7 @@ import { clearSearchCache, addonManifest, streamsFor } from './addon/index.js';
 import { mountPlayerLinks } from './addon/stremioRoutes.js';
 import { config, getIndexers, addIndexer, updateSettings, getProviders, addProvider, updateProvider } from './config/index.js';
 import { runStaleIndexerStatsCleanup } from './statsTracker.js';
-import { handleStream } from './play/index.js';
+import { handleStream, clearProfileStreamState } from './play/index.js';
 import { fetchFromIndexer } from './indexerFetch.js';
 import { fetchIndexerCaps } from './parsers/newznabClient.js';
 import { prefetchIndexerCaps } from './addon/searchOrchestrator.js';
@@ -220,10 +220,10 @@ app.use('/api/setup', createSetupRoutes({
 }));
 
 // Device profiles: each install link's own answers (src/config/deviceProfiles.ts).
-const endProfile = (key: string) => { cutOpenRequests(key); endProfileSessions(key); };
+const endProfile = (key: string) => { cutOpenRequests(key); endProfileSessions(key); clearProfileStreamState(key); };
 app.use('/api/profiles', createProfileRoutes({ profilesOf, addProfile, newProfileName, changeProfile,
   // New answers count at once: what Pulse Hunt found by the old ones is forgotten, and a hunt by them ends.
-  saveProfilePicks: (userId, key, picks) => { const saved = saveProfilePicks(userId, key, picks); if (saved) endProfileSessions(key); return saved; },
+  saveProfilePicks: (userId, key, picks) => { const saved = saveProfilePicks(userId, key, picks); if (saved) { endProfileSessions(key); clearProfileStreamState(key); } return saved; },
   deleteProfile: (userId, key) => deleteProfile(userId, key, endProfile),
   renewProfileLink: (userId, key) => renewProfileLink(userId, key, endProfile) }));
 

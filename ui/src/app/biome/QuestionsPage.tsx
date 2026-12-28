@@ -1,4 +1,4 @@
-// The page that asks a Biome's eight questions: one open at a time, Next off until it is answered, an answered one folded
+// The page that asks a Biome's nine questions: one open at a time, Next off until it is answered, an answered one folded
 // with its answer and Change. Setting up and adding ask them in order and end in one button; editing shows them all
 // folded, and each is saved by itself. It holds the answers while it is open and saves nothing itself: whoever shows
 // it gives the answers in and gets them out through its props.
@@ -11,7 +11,8 @@ import { box, PageHead } from '@/components/layout';
 import { cn } from '@/lib/utils';
 import { Mark, Tick } from '@/biome/parts';
 import { QuestionBody } from '@/biome/QuestionBody';
-import { answer, limitTooSmallForRemux, passed, QUESTIONS, resumeAt, sameDraft } from '@/biome/questions';
+import { answer, limitTooSmallForRemux, passed, QUESTIONS, resumeAt, ruledOutBy, sameDraft } from '@/biome/questions';
+import { removedWords } from '@/biome/words';
 
 interface Shared {
   /** The Biome's name. */
@@ -27,7 +28,7 @@ interface Shared {
 interface Asking {
   /** Every change on the way, to go on after a reload. */
   onDraft?: (answers: BiomeDraft) => void;
-  /** All eight are answered and the last button is pressed. A rejection's message is shown, and the page stays. */
+  /** All nine are answered and the last button is pressed. A rejection's message is shown, and the page stays. */
   onComplete: (picks: BiomePicks) => void | Promise<void>;
   /** With it there is a Cancel. */
   onCancel?: () => void;
@@ -39,7 +40,7 @@ export type QuestionsPageProps = Shared & (
   | ({ mode: 'setup' | 'add' } & Asking)
   | {
       mode: 'edit';
-      /** One question was changed: all eight answers, the others as they were. A rejection's message is shown. */
+      /** One question was changed: all nine answers, the others as they were. A rejection's message is shown. */
       onSave: (picks: BiomePicks) => void | Promise<void>;
       /** Whether the open question holds a change that is not saved yet. */
       onUnsaved?: (unsaved: boolean) => void;
@@ -63,11 +64,15 @@ export function QuestionsPage(props: QuestionsPageProps) {
   const [open, setOpen] = useState(() => (editing || reached === QUESTIONS.length ? CLOSED : reached));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const [removedNote, setRemovedNote] = useState<{ sharpness?: string; color?: string }>({});
+  /** Picks taken out by lowering Your screen since the last save or direct edit, so reverting restores them. */
+  const dropped = useRef<{ sharpness?: BiomeDraft['sharpness']; color?: BiomeDraft['color'] }>({});
   /** The question that was just saved, to say so on its line. */
   const [justSaved, setJustSaved] = useState(CLOSED);
   const at = editing ? QUESTIONS.length : passed(draft, reached);
   const ready = at === QUESTIONS.length;
   const unsaved = editing && !sameDraft(draft, saved);
+  const removedText = [removedNote.sharpness, removedNote.color].filter(Boolean).join(' ');
 
   const onUnsaved = props.mode === 'edit' ? props.onUnsaved : undefined;
   useEffect(() => onUnsaved?.(unsaved), [onUnsaved, unsaved]);
@@ -90,8 +95,30 @@ export function QuestionsPage(props: QuestionsPageProps) {
   };
 
   const change = (part: BiomeDraft) => {
-    const next = answer(draft, part);
+    let base = draft;
+    if ('sharpness' in part) delete dropped.current.sharpness;
+    if ('color' in part) delete dropped.current.color;
+    if ('screenSharpness' in part) {
+      if ('sharpness' in dropped.current) base = { ...base, sharpness: dropped.current.sharpness };
+      else if (ruledOutBy(draft, part).sharpness.length > 0) dropped.current.sharpness = draft.sharpness;
+    }
+    if ('screenColor' in part) {
+      if ('color' in dropped.current) base = { ...base, color: dropped.current.color };
+      else if (ruledOutBy(draft, part).color.length > 0) dropped.current.color = draft.color;
+    }
+    const removed = ruledOutBy(base, part);
+    const next = answer(base, part);
+    if ('screenSharpness' in part && removed.sharpness.length === 0) delete dropped.current.sharpness;
+    if ('screenColor' in part && removed.color.length === 0) delete dropped.current.color;
     setDraft(next);
+    setRemovedNote((prev) => {
+      const updated = { ...prev };
+      if ('sharpness' in part || 'screenSharpness' in part) delete updated.sharpness;
+      if ('color' in part || 'screenColor' in part) delete updated.color;
+      if (removed.sharpness.length) updated.sharpness = removedWords({ sharpness: removed.sharpness, color: [] }, next);
+      if (removed.color.length) updated.color = removedWords({ sharpness: [], color: removed.color }, next);
+      return updated;
+    });
     setProblem('');
     setJustSaved(CLOSED);
     if (props.mode !== 'edit') props.onDraft?.(next);
@@ -119,6 +146,7 @@ export function QuestionsPage(props: QuestionsPageProps) {
       if (!QUESTIONS[open].answered(draft)) return setProblem('This one needs an answer first.');
       if (!(await hand(props.onSave))) return;
       setSaved(draft);
+      dropped.current = {};
       setJustSaved(open);
     }
     show(next, focus);
@@ -176,6 +204,9 @@ export function QuestionsPage(props: QuestionsPageProps) {
                     <span className="min-w-0 flex-1">
                       <span className={cn('block', isOpen ? 'font-display text-[17px] leading-6 font-bold' : 'font-semibold')}>{isOpen ? q.ask : q.name}</span>
                       {done && !isOpen && <span className="block text-[13px] leading-[18px] text-text-muted">{q.said(draft)}</span>}
+                      {done && !isOpen && q.id === 'screenSharpness' && removedText && (
+                        <span className="block text-[13px] leading-[18px] text-warn">{removedText}</span>
+                      )}
                       {done && !isOpen && q.id === 'maxGbPerHour' && limitTooSmallForRemux(draft) && (
                         <span className="block text-[13px] leading-[18px] text-warn">Remux copies are usually bigger than this, so they’d wait behind the rest.</span>
                       )}
@@ -190,6 +221,9 @@ export function QuestionsPage(props: QuestionsPageProps) {
                       <legend className="sr-only">{q.ask}</legend>
                       <QuestionBody id={q.id} answers={draft} change={change} />
                     </fieldset>
+                    {q.id === 'screenSharpness' && removedText && (
+                      <p role="status" className="m-0 text-[13px] leading-[18px] text-warn">{removedText}</p>
+                    )}
                     {problem && <p role="alert" className="m-0 font-medium text-danger">{problem}</p>}
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                       {i > 0 && !editing ? <Button className="min-h-9" onClick={() => show(i - 1, i - 1)}>Back</Button> : <span />}

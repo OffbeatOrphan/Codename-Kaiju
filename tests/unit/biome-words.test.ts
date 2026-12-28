@@ -9,6 +9,7 @@ import { foldedAnswer, planOf, sizeWords } from '../../ui/src/app/biome/words.ts
 
 const NEVER = notSetUp().lastResort!;
 const ANY: BiomePicks = {
+  screenSharpness: '4k', screenColor: 'dv',
   languages: [['en']], foreign: 'original', dubs: false, sharpness: [], source: [], service: [], color: [], extras: [],
   maxGbPerHour: null, lastResort: NEVER, holdOn: 'sharpness',
 };
@@ -25,6 +26,10 @@ const NEVER_LINE = 'Never Cinema recordings, 3D, burned-in subtitles, upscaled b
 test('nothing picked: the panel says it fills in', () => {
   assert.deepEqual(read(notSetUp()), ['This fills in as you go.']);
   assert.deepEqual(read({ ...notSetUp(), languages: [['en']], foreign: 'original' }), ['This fills in as you go.']);
+  assert.deepEqual(read({ ...notSetUp(), screenSharpness: '1080p', screenColor: 'hdr' }), [
+    'This fills in as you go.',
+    'Never 1440p, 4K, Dolby Vision without HDR',
+  ]);
 });
 
 test('"any" to everything is an answer, not nothing', () => {
@@ -37,6 +42,36 @@ test('one pick: it first, then the closest to it', () => {
   ]);
   assert.deepEqual(steps({ source: [['web']] }), [
     'First Streaming', 'Not there? Then Smaller Blu-ray', 'Not there? Then Remux', 'Still nothing? Anything else that plays',
+  ]);
+});
+
+test('screen limits keep blocked sharpness and color out of the positive steps and name them under Never', () => {
+  assert.deepEqual(read({ ...ANY, screenSharpness: '1080p', screenColor: 'hdr', sharpness: [['1080p']], color: [['hdr']] }), [
+    INTRO,
+    ORIGINAL,
+    'First 1080p, HDR without Dolby Vision',
+    'Not there? Then 1080p, Dolby Vision with HDR',
+    'Not there? Then 1080p, normal color',
+    'Not there? Then 720p, HDR without Dolby Vision',
+    'And so on, down to 720p, normal color',
+    'Still nothing? Anything else that plays',
+    'Never 1440p, 4K, Dolby Vision without HDR, Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies, dubs',
+  ]);
+  assert.deepEqual(read({ ...ANY, screenSharpness: '720p', screenColor: 'sdr', sharpness: [['720p']], color: [['sdr']] }), [
+    INTRO,
+    ORIGINAL,
+    'First 720p, normal color',
+    'Still nothing? Anything else that plays',
+    'Never 1080p, 1440p, 4K, Dolby Vision, HDR, Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies, dubs',
+  ]);
+  assert.deepEqual(read({ ...ANY, screenSharpness: 'notSure', screenColor: 'notSure', sharpness: [['1080p']] }), [
+    INTRO,
+    ORIGINAL,
+    'First 1080p',
+    'Not there? Then 4K',
+    'Not there? Then 720p',
+    'Still nothing? Anything else that plays',
+    NEVER_LINE,
   ]);
 });
 
@@ -173,10 +208,15 @@ test('a step marks what changed from the one before it', () => {
 
 test('each folded question says its answer in one line', () => {
   const a: BiomePicks = {
+    screenSharpness: '4k', screenColor: 'dv',
     languages: [['en'], ['es']], foreign: 'original', dubs: false, sharpness: [['4k', '1080p'], ['720p']], source: [['web'], ['bluray']],
     service: [['hmax'], ['nf', 'atvp']], color: [['dvHdr'], ['sdr']], extras: [['hybrid', 'atmos'], ['longer']], maxGbPerHour: 12,
     lastResort: { ...NEVER, cinema: true }, holdOn: 'best',
   };
+  assert.equal(foldedAnswer('screenSharpness', a), 'Up to 4K, Dolby Vision');
+  assert.equal(foldedAnswer('screenSharpness', { ...a, screenSharpness: '1080p', screenColor: 'sdr' }), 'Up to 1080p, normal color');
+  assert.equal(foldedAnswer('screenSharpness', { ...a, screenSharpness: 'notSure', screenColor: 'hdr' }), 'Sharpness: not sure, HDR');
+  assert.equal(foldedAnswer('screenSharpness', { ...a, screenSharpness: 'notSure', screenColor: 'notSure' }), 'Sharpness: not sure, color: not sure');
   assert.equal(foldedAnswer('languages', a), 'English, or else Spanish. Foreign ones in the original language, never a dub');
   assert.equal(foldedAnswer('languages', { ...a, dubs: true }), 'English, or else Spanish. Foreign ones in the original language, a dub if there’s nothing else');
   assert.equal(foldedAnswer('languages', { ...a, foreign: 'dubbed' }), 'English, or else Spanish. Foreign ones dubbed');
@@ -193,6 +233,6 @@ test('a folded "any", no limit and nothing on Never are answers; one not given i
   assert.deepEqual((['sharpness', 'source', 'color', 'extras', 'maxGbPerHour'] as const).map((q) => foldedAnswer(q, ANY)), ['Any', 'Any', 'Any', 'Nothing else', 'No limit']);
   assert.equal(foldedAnswer('lastResort', { lastResort: { cinema: true, threeD: true, burnedIn: true, aiUpscale: true, badlyMade: true } }), 'Never: nothing');
   assert.equal(foldedAnswer('lastResort', notSetUp()), 'Never: Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies');
-  for (const q of ['languages', 'sharpness', 'source', 'color', 'extras', 'maxGbPerHour', 'holdOn'] as const) assert.equal(foldedAnswer(q, notSetUp()), '', q);
+  for (const q of ['screenSharpness', 'languages', 'sharpness', 'source', 'color', 'extras', 'maxGbPerHour', 'holdOn'] as const) assert.equal(foldedAnswer(q, notSetUp()), '', q);
   assert.equal(sizeWords(3), 'Films up to about 6 GB, episodes up to about 2.3 GB');
 });

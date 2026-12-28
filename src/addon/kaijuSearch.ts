@@ -20,6 +20,7 @@ import { asRead } from '../config/capsMigration.js';
 import type { ReleaseSource } from '../play/types.js';
 import { originsOf, type OtherNames } from '../anime/otherNames.js';
 import { mergeSaidLanguages, type SaidLanguages } from '../utils/languageCodes.js';
+import { oldestPubDate } from '../utils/uploadDate.js';
 
 /** A way of asking an indexer: by one of its IDs, or by name (`text`, the searchers' own word for it). */
 export type SearchWay = 'imdb' | 'tmdb' | 'tvdb' | 'text';
@@ -166,6 +167,8 @@ export function mergeFound<T extends { link?: string; title?: string; size?: num
     for (const k of keys) if (!byKey.has(k)) byKey.set(k, seen);
     for (const w of ways) if (!seen.foundBy.includes(w)) seen.foundBy.push(w);
     seen.foundBy = idFirst(seen.foundBy);
+    const pubDate = oldestPubDate(seen.pubDate, r.pubDate);
+    if (pubDate !== undefined) seen.pubDate = pubDate;
     Object.assign(seen, mergeSaidLanguages(seen, r));
   }
   return out;
@@ -183,11 +186,12 @@ const sameSize = (a: number | undefined, b: number | undefined): boolean =>
 /**
  * Merge the indexers' Sources into Releases: Sources on different indexers with the same cleaned-up
  * name (`releaseNameKey`) and a size within 1 % are one upload. A Release is listed at its first Source's place, with
- * that Source's fields (its link, indexer and size), every way that found any of its Sources (`foundBy`), and its
- * Sources in order (`sources`, one per indexer: two uploads of one name on the same indexer are two Releases). Its size
- * is compared with the first Source's. Every Release has `sources`, one when a single indexer has it.
+ * that Source's fields (its link, indexer and size), the oldest valid upload date across its Sources (`pubDate`),
+ * every way that found any of its Sources (`foundBy`), and its Sources in order (`sources`, one per indexer: two
+ * uploads of one name on the same indexer are two Releases). Its size is compared with the first Source's. Every
+ * Release has `sources`, one when a single indexer has it.
  */
-export function mergeReleases<T extends { title?: string; size?: number; indexerName?: string; foundBy?: FoundBy[] } & SaidLanguages>(
+export function mergeReleases<T extends { title?: string; size?: number; indexerName?: string; pubDate?: string; foundBy?: FoundBy[] } & SaidLanguages>(
   sources: T[],
 ): (T & { sources: T[] } & SaidLanguages)[] {
   const out: (T & { sources: T[] } & SaidLanguages)[] = [];
@@ -201,6 +205,8 @@ export function mergeReleases<T extends { title?: string; size?: number; indexer
       release.sources.push(source as T);
       for (const w of s.foundBy ?? []) if (!release.foundBy?.includes(w)) release.foundBy = [...(release.foundBy ?? []), w];
       if (release.foundBy) release.foundBy = idFirst(release.foundBy);
+      const pubDate = oldestPubDate(release.pubDate, source.pubDate);
+      if (pubDate !== undefined) release.pubDate = pubDate;
       Object.assign(release, mergeSaidLanguages(release, s));
       continue;
     }

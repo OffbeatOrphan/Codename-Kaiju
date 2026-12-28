@@ -1,7 +1,7 @@
 // "Closest first": what comes after a person's picks when nothing picked is there, worked out from the first pick.
 // The order of a list and the words that tell it both go by this one table. The pages use it too, so it keeps to
 // what picks.ts says about that.
-import type { BiomePicks, Color, Levels, ReleaseFacts, Source } from './picks.js';
+import { screenPlaysColor, screenPlaysSharpness, type BiomeDraft, type BiomePicks, type Color, type Levels, type ReleaseFacts, type Source } from './picks.js';
 
 /** The three things a person can hold on to, in the order they count when nothing else says so. */
 export const HELD = ['sharpness', 'source', 'color'] as const;
@@ -35,13 +35,25 @@ const CLOSEST: { [Q in Held]: Record<BiomePicks[Q][number][number], HeldValue[Q]
   },
 };
 
-/** The picked levels, then everything not picked, one level each, closest to the first pick first. [] stays []: any. */
-export function withClosest<Q extends Held>(question: Q, picks: BiomePicks[Q]): Levels<HeldValue[Q]> {
+/** The picked levels, then everything not picked, one level each, closest to the first pick first. [] stays []: any.
+ *  With `screen`, values the screen cannot play or show are left out. */
+export function withClosest<Q extends Held>(
+  question: Q,
+  picks: BiomePicks[Q],
+  screen?: Pick<BiomeDraft, 'screenSharpness' | 'screenColor'>,
+): Levels<HeldValue[Q]> {
   const levels = picks as Levels<HeldValue[Q]>;
   if (!levels.length) return [];
-  const picked = levels.flat();
+  const allowed = (v: HeldValue[Q]): boolean => {
+    if (question === 'sharpness') return screenPlaysSharpness(screen?.screenSharpness, v as AnySharpness);
+    if (question === 'color') return screenPlaysColor(screen?.screenColor, v as Color);
+    return true;
+  };
+  const first = levels.flat()[0];
+  const kept = levels.map((level) => level.filter(allowed)).filter((level) => level.length);
+  const picked = kept.flat();
   const table = CLOSEST[question] as Record<string, HeldValue[Q][]>;
-  return [...levels, ...table[picked[0]].filter((v) => !picked.includes(v)).map((v) => [v])];
+  return [...kept, ...table[first].filter((v) => !picked.includes(v) && allowed(v)).map((v) => [v])];
 }
 
 /** How many steps the level at `at` is from the best one, for the copy closest to all of it: 1440p is half a step. */

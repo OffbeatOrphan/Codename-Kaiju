@@ -176,7 +176,7 @@ test('Add asks for a free name, then opens the questions; cancelled or left half
   assert.deepEqual(await api('/api/profiles'), before);
 }));
 
-test('the search finds the Biomes, Add and each of the eight questions, by other words too', () => at('/status', async (page) => {
+test('the search finds the Biomes, Add and each of the nine questions, by other words too', () => at('/status', async (page) => {
   const find = async (typed: string, label: string) => {
     await page.keyboard.press('Control+k');
     await page.getByRole('combobox', { name: /Search pages/ }).fill(typed);
@@ -184,7 +184,7 @@ test('the search finds the Biomes, Add and each of the eight questions, by other
     await option.waitFor();
     return option;
   };
-  for (const [typed, label] of [['language', 'Language'], ['sharp', 'Sharpness'], ['4k', 'Sharpness'], ['remux', 'Where it’s from'], ['netflix', 'Where it’s from'], ['color', 'Color'],
+  for (const [typed, label] of [['your screen', 'Your screen'], ['language', 'Language'], ['sharp', 'Sharpness'], ['4k', 'Sharpness'], ['remux', 'Where it’s from'], ['netflix', 'Where it’s from'], ['color', 'Color'],
     ['dolby vision', 'Color'], ['extras', 'Extras'], ['file size', 'File size'], ['last resorts', 'Last resorts'], ['3d', 'Last resorts'], ['hold on', 'What matters most']]) {
     await (await find(typed, label)).click();
     await isAt(page, '/biomes/default');

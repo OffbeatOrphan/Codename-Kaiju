@@ -25,6 +25,7 @@ const CAM = `${NAME}.1080p.CAM.x264-EEEE`;
 const DUB = `${NAME}.FRENCH.1080p.WEB-DL.H.264-FFFF`;
 
 const PICKS: BiomePicks = {
+  screenSharpness: '4k', screenColor: 'dv',
   languages: [['en']], foreign: 'original', dubs: false, sharpness: [['4k']], source: [], service: [],
   color: [['dvHdr'], ['hdr']], extras: [], maxGbPerHour: null, holdOn: 'sharpness',
   lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false },
@@ -136,4 +137,113 @@ test('neverPlaysEntry says Source / Sources in GLOSSARY words', () => {
     neverPlaysEntry(2, undefined).title,
     '2 Sources found, but your answers say never to play any of them. You can change them under Biomes in Codename: Kaiju.',
   );
+});
+
+test('screen-blocked copies are never listed, hunted, counted as sure for backups, or picked as a Gemini', () => {
+  const UHD_1440 = `${NAME}.1440p.WEB-DL.H.264-IIII`;
+  const HD = `${NAME}.720p.WEB-DL.H.264-JJJJ`;
+  const UNKNOWN = `${NAME}.WEB-DL.H.264-KKKK`;
+  answered({ screenSharpness: '1080p', screenColor: 'hdr', sharpness: [['1080p']], color: [['dvHdr', 'hdr']] });
+  const { rule, play } = ruleOf();
+  assert.equal(rule.holdsSure([found(DV_HDR), found(HDR), found(DV), found(UHD_1440)]), false);
+  assert.equal(rule.leftOut([found(DV_HDR), found(HDR), found(DV), found(UHD_1440)]), 4);
+  assert.deepEqual(names(rule.keeps([found(DV_HDR), found(UHD_1440), found(DV), found(FHD), found(HD), found(UNKNOWN)])), [FHD, HD, UNKNOWN]);
+  assert.deepEqual(names(rule.candidates([found(DV_HDR), found(UHD_1440), found(DV), found(FHD), found(HD), found(UNKNOWN)])), [FHD, HD, UNKNOWN]);
+  const biome = biomeOf(play);
+  assert.equal(isGemini(candidate(DV), candidate(FHD), biome), false);
+  assert.equal(isGemini(candidate(DV_HDR), candidate(FHD), biome), false);
+  assert.equal(isGemini(candidate(UHD_1440), candidate(FHD), biome), false);
+  const fhdDvHdr = `${NAME}.1080p.BluRay.REMUX.DV.H.265-LLLL`;
+  const fhdHdr = `${NAME}.1080p.BluRay.REMUX.HDR10.H.265-MMMM`;
+  assert.equal(isGemini(candidate(fhdDvHdr), candidate(fhdHdr), biome), true, 'Dolby Vision from a disc counts as HDR');
+  answered({ screenSharpness: '1080p', screenColor: 'sdr', sharpness: [['1080p']], color: [['sdr']] });
+  const sdrBiome = biomeOf(ruleOf().play);
+  assert.equal(isGemini(candidate(fhdDvHdr), candidate(FHD), sdrBiome), false);
+  assert.equal(isGemini(candidate(fhdHdr), candidate(FHD), sdrBiome), false);
+});
+
+const { mergeReleases } = await import('../../src/addon/kaijuSearch.ts');
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NOW = Date.UTC(2026, 11, 26, 12, 0, 0);
+const isoDaysAgo = (days: number) => new Date(NOW - days * DAY_MS).toISOString();
+
+test('list and Pulse Hunt give the same order for upload age groups, ties, and missing or broken dates', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  answered();
+  const { rule, play } = ruleOf();
+  const freshSmall = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-FRSM`;
+  const freshTiedOlder = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-AAAA`;
+  const freshTiedNewer = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-ZZZZ`;
+  const midBig = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-MIDB`;
+  const oldHuge = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-OLDH`;
+  const missing = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-MISS`;
+  const broken = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-BRKN`;
+  const future = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-FUTR`;
+  const oldBetter = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-BETR`;
+  // Answer beats age: oldBetter (dvHdr, 2000d) beats freshHdr (hdr, 1d).
+  const freshHdr = `${NAME}.2160p.WEB-DL.HDR10.H.265-WORS`;
+  const all = [
+    found(oldHuge, 50 * GB, { pubDate: isoDaysAgo(1500) }),
+    found(missing, 40 * GB, { pubDate: '' }),
+    found(broken, 40 * GB, { pubDate: 'not-a-date' }),
+    found(future, 40 * GB, { pubDate: new Date(NOW + DAY_MS).toISOString() }),
+    found(midBig, 40 * GB, { pubDate: isoDaysAgo(500) }),
+    found(freshSmall, 10 * GB, { pubDate: isoDaysAgo(100) }),
+    found(freshTiedOlder, 20 * GB, { pubDate: isoDaysAgo(50) }),
+    found(freshTiedNewer, 20 * GB, { pubDate: isoDaysAgo(10) }),
+    found(oldBetter, 10 * GB, { pubDate: isoDaysAgo(2000) }),
+    found(freshHdr, 50 * GB, { pubDate: isoDaysAgo(1) }),
+  ];
+
+  const expected = [
+    freshTiedNewer,
+    freshTiedOlder,
+    freshSmall,
+    midBig,
+    oldHuge,
+    broken,
+    future,
+    missing,
+    oldBetter,
+    freshHdr,
+  ];
+  const kept = rule.keeps(all);
+  const candidates = rule.candidates(all);
+  assert.deepEqual(names(kept), expected);
+  assert.deepEqual(names(inHuntOrder(play, [...candidates].reverse())), expected);
+
+  const byTitle = new Map(candidates.map(c => [c.title, c]));
+  assert.equal(byTitle.get(freshTiedNewer)?.postedAt, NOW - 10 * DAY_MS);
+  assert.equal(byTitle.get(missing)?.postedAt, undefined);
+  assert.equal('postedAt' in byTitle.get(broken)!, false);
+});
+
+test('a Release on two indexers orders identically regardless of which indexer arrived first', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  answered();
+  const { rule, play } = ruleOf();
+  const shared = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-SHAR`;
+  const mid = `${NAME}.2160p.WEB-DL.DV.HDR10.H.265-MIDD`;
+  const srcOld = found(shared, 20 * GB, { indexerName: 'OldIdx', pubDate: isoDaysAgo(1500) });
+  const srcNew = found(shared, 20 * GB, { indexerName: 'NewIdx', pubDate: isoDaysAgo(20) });
+  const onlyMid = found(mid, 10 * GB, { indexerName: 'MidIdx', pubDate: isoDaysAgo(500) });
+
+  const oldFirst = mergeReleases([srcOld, srcNew, onlyMid]);
+  const newFirst = mergeReleases([srcNew, srcOld, onlyMid]);
+  // Oldest valid date rule: shared is 1500d old in both orders, so mid (500d old) comes first.
+  assert.deepEqual(names(rule.keeps(oldFirst)), [mid, shared]);
+  assert.deepEqual(names(rule.keeps(newFirst)), [mid, shared]);
+  assert.deepEqual(names(inHuntOrder(play, rule.candidates(oldFirst))), [mid, shared]);
+  assert.deepEqual(names(inHuntOrder(play, rule.candidates(newFirst))), [mid, shared]);
+});
+
+test('a Gemini ignores upload age: an older or undated copy is still a Gemini of a fresh copy', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  answered();
+  const biome = biomeOf(ruleOf().play);
+  const above = candidate(HDR, 10 * GB, { postedAt: NOW - 5 * DAY_MS });
+  const other = HDR.replace('BBBB', 'IIII');
+  assert.equal(isGemini(candidate(other, 10 * GB, { postedAt: NOW - 2000 * DAY_MS }), above, biome), true);
+  assert.equal(isGemini(candidate(other, 10 * GB), above, biome), true);
+  assert.equal(isGemini(candidate(other, 7 * GB, { postedAt: NOW - 1 * DAY_MS }), above, biome), false, 'size rule still applies');
 });

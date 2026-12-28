@@ -22,7 +22,7 @@ import { biomeOf, inHuntOrder } from './biomeHunt.js';
 import { NEVER_PLAYS_PATH } from '../addon/playerPaths.js';
 import { backupsOf } from './backupAsk.js';
 import { getDeliveryLog, isPlayEntryActive } from './utils.js';
-import { episodeOf, episodeForTile, playContextOfTile, type PlayContext } from './playContext.js';
+import { episodeOf, episodeForTile, playContextOfTile, playManifestKey, sessionOfProfile, type PlayContext } from './playContext.js';
 import { blockedCheckFailure, claimSession, getSessionPromise, getSessionBackups, isHealthyCheck, playEntryFromCandidates, runBackendCheck, SourceOnlyCheckError, walkFoundNothing, type PlayBackupStream } from './playEntry.js';
 import { hasBigHole, preparedAgain } from './playingFile.js';
 import { WalkLimits, WALK_MAX_GRABS } from './walk.js';
@@ -163,7 +163,7 @@ function isClientDisconnect(error: unknown): boolean {
 // Completely outside the cache pipeline — doesn't interfere with library checks.
 
 // It holds the video only: every request is served by the one Delivery.
-interface CachedDelivery { streamData: StreamData; timestamp: number; played: RegenerationCandidate }
+interface CachedDelivery { streamData: StreamData; timestamp: number; played: RegenerationCandidate; profileKey: string }
 const recentDeliveries = new Map<string, CachedDelivery>();
 
 function cleanupRecentDeliveries(): void {
@@ -430,14 +430,14 @@ async function sendFailureVideo(req: Request, res: ExpressResponse, file = FAILU
 const WALK_ON_IDLE_MS = 10 * 60_000; // a walk-on whose player never followed its self-redirect
 /** `reached`: the order down to where the last self-redirect resumes, in a Biome whose questions are answered: a late
  *  Source that joins meanwhile goes in after it, so none is passed over. */
-const walkOns = new Map<string, { limits: WalkLimits; touchedAt: number; reached?: RegenerationCandidate[] }>();
+const walkOns = new Map<string, { limits: WalkLimits; touchedAt: number; reached?: RegenerationCandidate[]; profileKey: string }>();
 
 /** The limits of the play's walk-on: the one under way (a self-redirect, or another request of the same click), else new ones. */
-function walkOnOf(key: string): WalkLimits {
+function walkOnOf(key: string, profileKey: string): WalkLimits {
   const now = Date.now();
   for (const [k, w] of walkOns) if (now - w.touchedAt > WALK_ON_IDLE_MS) walkOns.delete(k);
   let w = walkOns.get(key);
-  if (!w) walkOns.set(key, w = { limits: new WalkLimits(), touchedAt: now });
+  if (!w) walkOns.set(key, w = { limits: new WalkLimits(), touchedAt: now, profileKey });
   w.touchedAt = now;
   return w.limits;
 }
@@ -447,7 +447,22 @@ function endWalkOn(limits: WalkLimits): void {
   for (const [k, w] of walkOns) if (w.limits === limits) walkOns.delete(k);
 }
 
+/** Forget cached deliveries and in-progress walk-ons for a Biome (after its answers change, its link is renewed, or
+ *  it is deleted). */
+export function clearProfileStreamState(manifestKey: string): void {
+  for (const [k, entry] of recentDeliveries) {
+    if (entry.profileKey === manifestKey) recentDeliveries.delete(k);
+  }
+  for (const [k, entry] of walkOns) {
+    if (entry.profileKey === manifestKey) walkOns.delete(k);
+  }
+}
+
 const sourceKey = (c: { nzbUrl: string; title: string }): string => `${c.nzbUrl}\u0000${c.title}`;
+
+/** Whether a single candidate is still allowed by the play's current Biome rules. */
+const isAllowedForPlay = (play: PlayContext | undefined, candidate: RegenerationCandidate): boolean =>
+  !play || inHuntOrder(play, [candidate]).length > 0;
 
 /** A list's Regeneration group in the order of its Biome's answers, its late Sources in their places and what never plays
  *  left out; the backups after the list's still. As it is for a Biome without answers. */
@@ -470,11 +485,18 @@ function walkOnOrder(whole: RegenerationGroup, clicked: { nzbUrl: string; title:
   const clickedIdx = group.candidates.findIndex(c => c.nzbUrl === clicked.nzbUrl && c.title === clicked.title);
   const from = group.backupsFrom !== undefined && clickedIdx < group.backupsFrom ? group.backupsFrom : group.candidates.length;
   const listed = group.candidates.slice(0, from), backups = group.candidates.slice(from);
+  const allowedSentinel = sentinel && isAllowedForPlay(group.context, sentinel) ? sentinel : undefined;
   const turned = clickedIdx >= 0
     ? [...listed.slice(clickedIdx), ...listed.slice(0, clickedIdx)]
-    : [...(sentinel ? [sentinel] : []), ...listed];
-  const past = new Set(reached.map(sourceKey));
-  const rotation = [...reached, ...turned.filter(c => !past.has(sourceKey(c)))];
+    : [...(allowedSentinel ? [allowedSentinel] : []), ...listed];
+  const allowedReachedKeys = reached.length > 0
+    ? new Set(inHuntOrder(group.context, reached).map(sourceKey))
+    : undefined;
+  const allowedReached = allowedReachedKeys
+    ? reached.filter(c => allowedReachedKeys.has(sourceKey(c)))
+    : [];
+  const past = new Set(allowedReached.map(sourceKey));
+  const rotation = [...allowedReached, ...turned.filter(c => !past.has(sourceKey(c)))];
   const left = backups.filter(c => !past.has(sourceKey(c)));
   const sure = (c: RegenerationCandidate) => c.flow !== 'maybe';
   let askAt = rotation.length;
@@ -485,9 +507,10 @@ function walkOnOrder(whole: RegenerationGroup, clicked: { nzbUrl: string; title:
   };
 }
 
-/** Key for Stremio request dedup: the Backend, and the Source as the play asks for it (the Source memory's key). */
-function dedupKey(backend: Backend, candidate: { nzbUrl: string; title: string }, play?: PlayContext): string {
-  return `${backend.id}|${keyOf(candidate, play)}`;
+/** Key for Stremio request dedup and walk-on state: the Backend, the Biome (`manifestKey`), and the Source as the play
+ *  asks for it (the Source memory's key). */
+function dedupKey(backend: Backend, candidate: { nzbUrl: string; title: string }, play?: PlayContext, routeKey?: string): string {
+  return `${backend.id}|${routeKey || playManifestKey(play)}|${keyOf(candidate, play)}`;
 }
 
 /**
@@ -509,6 +532,14 @@ export async function handleStream(
   res: ExpressResponse,
 ): Promise<void> {
   const backend = getActiveBackend();
+  const routeKey = typeof req.params.manifestKey === 'string' ? req.params.manifestKey : '';
+  const groupForRoute = (id: string | undefined): RegenerationGroup | undefined => {
+    if (!id) return undefined;
+    const g = getRegenerationGroup(id);
+    if (!g) return undefined;
+    if (routeKey && playManifestKey(g.context) !== routeKey) return undefined;
+    return g;
+  };
   // Express returns string[] for repeated query keys (`?t=a&t=b`). Take the
   // most recent so the decoder treats it as a single string. Catches
   // accidental client double-set; not expected on the happy path.
@@ -535,8 +566,10 @@ export async function handleStream(
   let tPackUserPick = false;
   let tPackRc: number | undefined;
   let tPackCi: number | undefined;
-  // The clicked Release's Sources on every indexer, from its Regeneration group.
+  // The clicked Release's Sources on every indexer, and indexer language tags, from its Regeneration group.
   let clickedSources: ReleaseSource[] | undefined;
+  let clickedIndexerLanguages: string[] | undefined;
+  let clickedIndexerSubtitles: string[] | undefined;
   // The entry that says nothing found may play (streamBuilder.ts): there is nothing behind it.
   if (req.params.filename === NEVER_PLAYS_PATH && !req.query.t) {
     await sendFailureVideo(req, res);
@@ -545,7 +578,7 @@ export async function handleStream(
   const isPlayEntryPath = req.params.filename === 'play-entry';
   const payload = parseTilePayload(typeof req.query.t === 'string' ? req.query.t : undefined);
   regenerationGroupId = payload.fbg;
-  tPackSessionKey = payload.sk;
+  tPackSessionKey = payload.sk && (!routeKey || sessionOfProfile(payload.sk, routeKey)) ? payload.sk : undefined;
   tPackRc = payload.rc;
   tPackCi = payload.ci;
   if (isPlayEntryPath) {
@@ -554,7 +587,7 @@ export async function handleStream(
     nzbUrl = '';
     title = '';
     indexerName = '';
-    play = regenerationGroupId ? getRegenerationGroup(regenerationGroupId)?.context : undefined;
+    play = groupForRoute(regenerationGroupId)?.context;
     contentType = play?.type;
   } else {
     // Regular result tile. Its Source is the one Codename: Kaiju keeps under the link's reference; the
@@ -566,14 +599,16 @@ export async function handleStream(
       await sendFailureVideo(req, res, OPEN_AGAIN_VIDEO_PATH);
       return;
     }
-    const group = regenerationGroupId ? getRegenerationGroup(regenerationGroupId) : undefined;
+    const group = groupForRoute(regenerationGroupId);
     const cand = group?.candidates.find(c => c.nzbUrl === linked.nzbUrl && c.title === linked.title);
     nzbUrl = linked.nzbUrl;
     title = linked.title;
     indexerName = cand?.indexerName ?? linked.indexerName;
-    play = group?.context ?? playContextOfTile(payload);
+    play = group?.context ?? playContextOfTile(payload, routeKey || undefined);
     contentType = group?.context.type ?? payload.ty;
     clickedSources = cand?.sources;
+    clickedIndexerLanguages = cand?.indexerLanguages;
+    clickedIndexerSubtitles = cand?.indexerSubtitles;
     tPackSp = payload.seasonpack === 1 ? '1' : undefined;
     tPackUserPick = true;
   }
@@ -599,9 +634,16 @@ export async function handleStream(
   // a sentinel with empty fields would cause prepareStream to scan the library root
   // if it survived past the fbg-expansion block (e.g. when fbg is set but the group
   // has expired).
+  const sentinelCandidate: RegenerationCandidate | undefined = nzbUrl && title
+    ? {
+        nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, sources: clickedSources,
+        ...(clickedIndexerLanguages ? { indexerLanguages: clickedIndexerLanguages } : {}),
+        ...(clickedIndexerSubtitles ? { indexerSubtitles: clickedIndexerSubtitles } : {}),
+      }
+    : undefined;
   const candidates: RegenerationCandidate[] = [];
-  if (nzbUrl && title) {
-    candidates.push({ nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, sources: clickedSources });
+  if (sentinelCandidate && isAllowedForPlay(play, sentinelCandidate)) {
+    candidates.push(sentinelCandidate);
   }
 
   const regenerationOn = isPlayEntryActive();
@@ -615,15 +657,15 @@ export async function handleStream(
   // Where a clicked entry's hunt asks the backups the list's search did not need, once every sure Source failed.
   let backupsAt: number | undefined;
   // Walk from clicked index through end of group, then wrap to top through clicked-1 — every untried candidate gets a
-  // turn. Clicked NZB not found in group: the sentinel (skipped for Play entry requests) + all group candidates, so the
-  // chain still has something to walk.
+  // turn. Clicked NZB not found in group: the sentinel (skipped for Play entry requests or when blocked by the Biome) +
+  // all group candidates, so the chain still has something to walk.
   const orderOf = (group: RegenerationGroup, reached?: RegenerationCandidate[]) => walkOnOrder(group, { nzbUrl, title },
-    nzbUrl && title ? { nzbUrl, title, indexerName, isSeasonPack: isSeasonPackRequest, sources: clickedSources } : undefined,
+    sentinelCandidate,
     biomeOf(group.context) ? reached : undefined);
   if (regenerationGroupId && regenerationOn) {
-    const group = getRegenerationGroup(regenerationGroupId);
+    const group = groupForRoute(regenerationGroupId);
     if (group) {
-      const { order, askAt } = orderOf(group, nzbUrl ? walkOns.get(dedupKey(backend, { nzbUrl, title }, play))?.reached?.slice(0, tPackCi ?? 0) : undefined);
+      const { order, askAt } = orderOf(group, nzbUrl ? walkOns.get(dedupKey(backend, { nzbUrl, title }, play, routeKey))?.reached?.slice(0, tPackCi ?? 0) : undefined);
       candidates.splice(0, candidates.length, ...order);
       if (group.backupsFrom === undefined && play && backupsOf(play.sessionKey)) backupsAt = askAt;
       if (verbose) console.log(`🔄 Regeneration group loaded: ${candidates.length} candidates`);
@@ -650,9 +692,9 @@ export async function handleStream(
     title: play?.flow ? (play.season !== undefined && play.episode !== undefined
       ? `${play.flow.name}, S${String(play.season).padStart(2, '0')}E${String(play.episode).padStart(2, '0')}`
       : `${play.flow.name}${play.flow.year ? ` (${play.flow.year})` : ''}`) : (candidates[0]?.title || title || 'A title'),
-    releases: [...candidates, ...(regenerationGroupId ? getRegenerationGroup(regenerationGroupId)?.candidates ?? [] : [])].map(c => c.title),
+    releases: [...candidates, ...(regenerationGroupId ? groupForRoute(regenerationGroupId)?.candidates ?? [] : [])].map(c => c.title),
     fresh: redirectCount === 0 && candidateStart === 0,
-    ...(typeof req.params.manifestKey === 'string' ? { profileKey: req.params.manifestKey } : {}),
+    ...(routeKey ? { profileKey: routeKey } : {}),
   });
   if (redirectCount > 0 || candidateStart > 0) {
     console.log(`📦 Decoded rc=${redirectCount} ci=${candidateStart} from t-envelope`);
@@ -670,9 +712,11 @@ export async function handleStream(
   const isFreshRequest = candidateStart === 0;
   if (isFreshRequest && candidates.length > 0 && !isPlayEntryRequest) {
     {
-      const key = dedupKey(backend, candidates[0], play);
+      const key = dedupKey(backend, candidates[0], play, routeKey);
       const cached = recentDeliveries.get(key);
-      if (cached
+      if (cached && !isAllowedForPlay(play, cached.played)) {
+        recentDeliveries.delete(key);
+      } else if (cached
         && Date.now() - cached.timestamp < DEDUP_CACHE_TTL_MS
         && !isVideoPathBroken(cached.streamData.videoPath) && !hasBigHole(cached.streamData.videoPath)
         && await backend.stillPrepared(cached.streamData.videoPath)) {
@@ -698,7 +742,7 @@ export async function handleStream(
     // No session for this title (no Ambush: off, stopped by a newer list request, or a player that only
     // asks at play): The Play entry starts here, so the await-flow below picks up the new session promise.
     if (!getSessionPromise(sessionKey)) {
-      let group = regenerationGroupId ? getRegenerationGroup(regenerationGroupId) : undefined;
+      let group = groupForRoute(regenerationGroupId);
       // Its list's group expired (a player keeps a list for hours; a group lives as long as the search cache):
       // the title's list is searched again, so the press plays, not the failure video.
       if (!group?.candidates?.length && relist) {
@@ -706,7 +750,7 @@ export async function handleStream(
         const fresh = await relist(sessionKey).catch(err => { console.error('❌ Play entry search again failed:', err); return undefined; });
         if (fresh) {
           regenerationGroupId = fresh;
-          group = getRegenerationGroup(fresh);
+          group = groupForRoute(fresh);
         }
       }
       if (getSessionPromise(sessionKey)) {
@@ -743,7 +787,7 @@ export async function handleStream(
         // The Play entry resolved — deliver the stream
         logLobbyServe(sessionKey, streamData.videoPath);
         if (streamData.sourceTitle) {
-          const fromGroup = regenerationGroupId ? getRegenerationGroup(regenerationGroupId)?.candidates.find(c => c.title === streamData.sourceTitle) : undefined;
+          const fromGroup = groupForRoute(regenerationGroupId)?.candidates.find(c => c.title === streamData.sourceTitle);
           logPlayedOnce(req, { title: streamData.sourceTitle, indexerName: fromGroup?.indexerName, flow: fromGroup?.flow, proof: fromGroup?.proof, foundBy: fromGroup?.foundBy }, streamData.videoPath, press, play);
         }
         await serveVideo(req, res, streamData);
@@ -793,7 +837,7 @@ export async function handleStream(
     // envelope so the handler's user-pick path takes over; sequential
     // iteration walks the rest of the chain in one handleStream invocation,
     // skipping broken candidates via prepareStream's library-pre-check + dedup.
-    const fallthroughGroup = regenerationGroupId ? getRegenerationGroup(regenerationGroupId) : undefined;
+    const fallthroughGroup = groupForRoute(regenerationGroupId);
     const groupForFallthrough = fallthroughGroup && inAnsweredOrder(fallthroughGroup);
     const triedUrls = playBackups?.backupUrls ?? new Set<string>();
     const nextCandidate = (groupForFallthrough?.candidates ?? []).find(c => !triedUrls.has(c.nzbUrl));
@@ -859,10 +903,13 @@ export async function handleStream(
     for (let i = candidateStart; i < maxCandidates; i++) candidateOrder.push(i);
   }
 
-  /** Serve a Source's video, and remember the delivery for Stremio's next requests of the play (dedup). */
-  const deliver = async (candidate: RegenerationCandidate, streamData: StreamData): Promise<void> => {
+  /** Serve a Source's video, and remember the delivery for Stremio's next requests of the play (dedup).
+   *  Returns false without sending a response if the Biome's rules lowered mid-prepare and now block this candidate. */
+  const deliver = async (candidate: RegenerationCandidate, streamData: StreamData): Promise<boolean> => {
     // A disconnected player got no video, so do not remember the delivery or say it played.
-    if (req.socket.destroyed) return;
+    if (req.socket.destroyed) return true;
+    // Re-check current Biome rules in case the screen cap was lowered while this copy was preparing.
+    if (!isAllowedForPlay(play, candidate)) return false;
     // Cache delivery for Stremio request dedup (10 min TTL) — populated BEFORE
     // delivery so concurrent probes from Stremio land on the dedup path instead
     // of triggering another prep.
@@ -870,14 +917,16 @@ export async function handleStream(
     // requests for the same click hit dedup, even when Regeneration walked
     // past the click and resolved a later candidate.
     const dedupCandidate = candidates[0] ?? candidate;
-    recentDeliveries.set(dedupKey(backend, dedupCandidate, play), { streamData, timestamp: Date.now(), played: candidate });
+    const profileKey = routeKey || playManifestKey(play);
+    recentDeliveries.set(dedupKey(backend, dedupCandidate, play, routeKey), { streamData, timestamp: Date.now(), played: candidate, profileKey });
     // Also key on the resolved candidate's URL so direct second-clicks of the
     // resolved tile (different click URL) also dedup.
     if (candidate !== dedupCandidate) {
-      recentDeliveries.set(dedupKey(backend, candidate, play), { streamData, timestamp: Date.now(), played: candidate });
+      recentDeliveries.set(dedupKey(backend, candidate, play, routeKey), { streamData, timestamp: Date.now(), played: candidate, profileKey });
     }
     logPlayedOnce(req, candidate, streamData.videoPath, press, play);
     await serveVideo(req, res, streamData);
+    return true;
   };
 
   // The first Source the first-Source switch left preparing, to go back to if every later one fails.
@@ -885,11 +934,12 @@ export async function handleStream(
 
   // A failed list entry walks on as a Walk: its limits go on across the play's self-redirects
   // and end with it any other way (served, the failure video, the lobby, the player gone).
-  const walk = candidates.length > 0 ? walkOnOf(dedupKey(backend, candidates[0], play)) : undefined;
+  const profileKey = routeKey || playManifestKey(play);
+  const walk = candidates.length > 0 ? walkOnOf(dedupKey(backend, candidates[0], play, routeKey), profileKey) : undefined;
   let walkGoesOn = false;
   const selfRedirect = (i: number) => {
     walkGoesOn = true;
-    const walkOn = candidates.length > 0 ? walkOns.get(dedupKey(backend, candidates[0], play)) : undefined;
+    const walkOn = candidates.length > 0 ? walkOns.get(dedupKey(backend, candidates[0], play, routeKey)) : undefined;
     if (walkOn) walkOn.reached = candidates.slice(0, Math.max(i, walkOn.reached?.length ?? 0));
     keep.redirect(res, i);
   };
@@ -902,6 +952,7 @@ export async function handleStream(
   const goBack = async (why: string): Promise<'stopped' | 'failed' | 'unusable'> => {
     if (wentBack || !userPick || !(candidateStart > 0 || warming !== undefined)) return 'unusable';
     const first = candidates[0];
+    if (!first || !isAllowedForPlay(play, first)) return 'unusable';
     const recalled = recall(first, play);
     if (recalled.dead || !(isPreparing(first, play) || (recalled.ready && !isVideoPathBroken(recalled.ready.videoPath)))) return 'unusable';
     wentBack = true;
@@ -912,7 +963,7 @@ export async function handleStream(
         if (!req.socket.destroyed) selfRedirect(0);
         return 'stopped';
       }
-      await deliver(first, waited.value);
+      if (!await deliver(first, waited.value)) return 'unusable';
       return 'stopped';
     } catch (error) {
       if (isClientDisconnect(error)) return 'stopped';
@@ -929,8 +980,8 @@ export async function handleStream(
   const askBackupsAt = async (i: number): Promise<boolean> => {
     backupsAt = undefined;
     const ask = play ? backupsOf(play.sessionKey) : undefined;
-    if (!ask || !regenerationGroupId) return true;
-    if (i > 0 && candidates[0].flow !== 'maybe' && await goBack('No sure Source left but the first, still warming') === 'stopped') return false;
+    if (!ask || !regenerationGroupId || !groupForRoute(regenerationGroupId)) return true;
+    if (i > 0 && candidates[0] && candidates[0].flow !== 'maybe' && await goBack('No sure Source left but the first, still warming') === 'stopped') return false;
     console.log(`🛟 No sure Source left [${i + 1}/${maxCandidates}]: asking the backup indexers before the maybes`);
     const waited = await keep.wait(ask());
     if (!waited.done) {
@@ -938,7 +989,7 @@ export async function handleStream(
       return false;
     }
     addToRegenerationGroup(regenerationGroupId, waited.value, { backups: true });
-    const group = getRegenerationGroup(regenerationGroupId);
+    const group = groupForRoute(regenerationGroupId);
     if (group) candidates.splice(0, candidates.length, ...orderOf(group, candidates.slice(0, i)).order);
     console.log(`🛟 ${candidates.length - maxCandidates} Source(s) from the backup indexers joined the hunt`);
     maxCandidates = candidates.length;
@@ -964,6 +1015,7 @@ export async function handleStream(
     }
 
     const candidate = candidates[i];
+    if (!isAllowedForPlay(play, candidate)) continue;
 
     // Skip candidates already known to be dead.
     if (recall(candidate, play).dead) {
@@ -1027,8 +1079,8 @@ export async function handleStream(
         console.log(`▶️ Backup stream loaded [${i + 1}/${maxCandidates}]: ${named(candidate.title)} [${candidate.indexerName}]`);
       }
 
-      await deliver(candidate, streamData);
-      return;
+      if (await deliver(candidate, streamData)) return;
+      continue;
 
     } catch (error) {
       // The walk's limits held the Source back: it was not tried. Past its 30 grabs the walk ends as if the

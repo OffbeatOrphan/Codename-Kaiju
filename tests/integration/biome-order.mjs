@@ -45,7 +45,7 @@ const DV_HDR = release('bodvhdr', '2160p.WEB-DL.DV.HDR10.H.265', 20), HDR = rele
 const DV = release('bodv', '2160p.WEB-DL.DV.H.265', 25), FHD = release('bofhd', '1080p.WEB-DL.H.264', 8), CAM = release('bocam', '1080p.CAM.x264', 3);
 const ALL = [CAM, DV, FHD, HDR, DV_HDR];
 const NEVER = { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false };
-const PICKS = { languages: [['en']], foreign: 'original', dubs: false, sharpness: [['4k']], source: [], service: [], color: [['dvHdr'], ['hdr']],
+const PICKS = { screenSharpness: '4k', screenColor: 'dv', languages: [['en']], foreign: 'original', dubs: false, sharpness: [['4k']], source: [], service: [], color: [['dvHdr'], ['hdr']],
   extras: [], maxGbPerHour: null, lastResort: NEVER, holdOn: 'sharpness' };
 /** The TV's three old settings: 4K hidden. */
 const TV = { sortOrder: ['quality', 'videoTag', 'size', 'visualTag', 'audioTag'], enabledPriorities: { resolution: { '4k': false } } };
@@ -138,6 +138,25 @@ try {
     const streams = await list(hdrFirst);
     assert.equal((await api(`/api/profiles/${hdrFirst}/picks`, 'PUT', { picks: { ...PICKS, sharpness: [['1080p']], color: [['sdr']] } })).status, 200);
     await plays(streams[0], FHD, 'Pulse Hunt by the new answers');
+  });
+
+  await step('1080p and 720p all dead with 4K left on a 1080p screen: nothing to play, and no 4K copy is played', async () => {
+    const hd = release('bohd', '720p.WEB-DL.H.264', 4);
+    links[hd.tag] = world.backend.addMovie(hd.tag, hd.title, media(hd.tag));
+    const tv1080 = await added('Old TV', { ...PICKS, screenSharpness: '1080p', sharpness: [['1080p'], ['720p']], color: [] });
+    offer([FHD, hd, HDR], [FHD, hd]);
+    await clearSearches();
+    const first = await list(tv1080);
+    assert.equal(first.length, 3, 'Pulse Hunt plus 1080p and 720p only; 4K is excluded');
+    const huntRes = await fetch(first[0].url);
+    assert.equal(huntRes.status, 200);
+    assert.equal(huntRes.headers.get('content-type'), 'video/mp4', 'failure video, never the live 4K copy');
+    await huntRes.body.cancel();
+    // Keep dead marks in Source memory: the cached list re-runs the Biome filter with them.
+    const afterDead = await list(tv1080);
+    assert.equal(afterDead.length, 1);
+    assert.equal(afterDead[0].name, 'Nothing to play');
+    assert.match(afterDead[0].title, /^1 Source found, but your answers for Old TV say never to play it\./);
   });
   report.status = report.results.every((r) => r.status === 'pass') ? 'pass' : 'fail';
 } catch (e) {

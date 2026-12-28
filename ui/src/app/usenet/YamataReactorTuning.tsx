@@ -46,7 +46,9 @@ export function YamataReactorTuning(props: TuningProps) {
 
 /** The form alone, for a page with a section of its own around it. */
 export function YamataReactorTuningForm({ load, onUpdated }: TuningProps) {
-  const [draft, setDraft] = useState<YamataTuningDraft | null>(null);
+  const [draft, setDraft] = useState<YamataTuningDraft | null>(() =>
+    load.phase === 'ready' ? toYamataTuningDraft(load.state.settings) : null,
+  );
   const [errors, setErrors] = useState<YamataTuningFieldErrors>({});
   const [result, setResult] = useState<SaveResult>({ phase: 'idle' });
   const [busyText, setBusyText] = useState('Saving…');
@@ -72,13 +74,13 @@ export function YamataReactorTuningForm({ load, onUpdated }: TuningProps) {
       </div>
     );
   }
-  if (!draft) return null;
+  const currentDraft = draft ?? toYamataTuningDraft(load.state.settings);
 
   const { defaults } = load.state;
   const busy = result.phase === 'busy';
 
   const setNumeric = (key: YamataTuningNumericKey, value: string) => {
-    setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setDraft((prev) => ({ ...(prev ?? currentDraft), [key]: value }));
     setUndoSettings(null);
     if (errors[key]) {
       setErrors((prev) => {
@@ -100,7 +102,7 @@ export function YamataReactorTuningForm({ load, onUpdated }: TuningProps) {
       max={spec.max}
       step={spec.step}
       className="tabular-nums"
-      value={draft[spec.key]}
+      value={currentDraft[spec.key]}
       onChange={(e) => setNumeric(spec.key, e.target.value)}
       hint={spec.hint(defaults)}
       error={errors[spec.key]}
@@ -109,7 +111,7 @@ export function YamataReactorTuningForm({ load, onUpdated }: TuningProps) {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const checked = validateYamataTuningDraft(draft);
+    const checked = validateYamataTuningDraft(currentDraft);
     setErrors(checked.errors);
     if (!checked.parsed) {
       setResult({ phase: 'done', ok: false, text: 'Fix the highlighted values before saving.' });
@@ -171,9 +173,9 @@ export function YamataReactorTuningForm({ load, onUpdated }: TuningProps) {
                 <Toggle
                   label="Check ahead while playing"
                   note={`Default: ${defaults.check_ahead ? 'On' : 'Off'}. Keeps checking upcoming pieces on spare connections while you watch; turn off to reduce background checks during playback.`}
-                  checked={draft.check_ahead}
+                  checked={currentDraft.check_ahead}
                   onChange={(checked) => {
-                    setDraft((prev) => (prev ? { ...prev, check_ahead: checked } : prev));
+                    setDraft((prev) => ({ ...(prev ?? currentDraft), check_ahead: checked }));
                     setUndoSettings(null);
                     if (result.phase === 'done') setResult({ phase: 'idle' });
                   }}

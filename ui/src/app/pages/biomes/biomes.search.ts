@@ -5,6 +5,7 @@ import type { SearchEntry } from '@/search/entries';
 
 /** Other words for each question, by its id. */
 const WORDS: Record<string, string> = {
+  screenSharpness: 'screen TV display resolution limit cap 4K 1080p 720p HDR Dolby Vision normal color colour',
   languages: 'subtitles dubbed dubs original foreign audio',
   sharpness: 'resolution resolutions 4K 1080p 720p quality',
   source: 'source remux Blu-ray web streaming service Netflix',

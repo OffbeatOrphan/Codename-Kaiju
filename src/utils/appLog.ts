@@ -229,8 +229,8 @@ function hideJsonSnippet(line: string): string {
   return line;
 }
 
-const VIDEO = 'mkv|mp4|m4v|avi|m2ts|mov|wmv|mpg|mpeg|webm|iso|nzb';
-const VIDEO_ENDING = new RegExp(`\\.(?:${VIDEO})(?![\\p{L}\\p{N}])`, 'giu');
+export const VIDEO_EXTENSIONS = 'mkv|mp4|m4v|avi|m2ts|mov|wmv|mpg|mpeg|webm|flv|iso|nzb';
+const VIDEO_ENDING = new RegExp(`\\.(?:${VIDEO_EXTENSIONS})(?![\\p{L}\\p{N}])`, 'giu');
 /** In each `stretch` of the text, what goes from the first `start` to the last video ending after it is written as `as`. */
 function hideToVideoEnding(text: string, stretch: RegExp, start: RegExp, as: string): string {
   return text.replace(stretch, (words) => {

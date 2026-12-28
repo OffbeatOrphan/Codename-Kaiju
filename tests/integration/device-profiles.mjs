@@ -506,7 +506,7 @@ try {
     await world.giveOldSettings(added.key, TV);
     const both = async () => (await api('/api/profiles')).json.filter((p) => [user.manifestKey, added.key].includes(p.key));
     const before = await both();
-    const PICKS = { languages: [['en'], ['nl']], foreign: 'original', dubs: false, sharpness: [['4k', '1080p']], source: [['remux'], ['web']], service: [['nf']], color: [],
+    const PICKS = { screenSharpness: '4k', screenColor: 'dv', languages: [['en'], ['nl']], foreign: 'original', dubs: false, sharpness: [['4k', '1080p']], source: [['remux'], ['web']], service: [['nf']], color: [],
       extras: [['atmos']], maxGbPerHour: 20, lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false }, holdOn: 'source' };
     const wanted = [PICKS, { ...PICKS, sharpness: [['1080p']], maxGbPerHour: null }];
     const save = (key, picks) => api(`/api/profiles/${key}/picks`, { method: 'PUT', body: JSON.stringify({ picks }) });

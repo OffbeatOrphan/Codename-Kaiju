@@ -1,5 +1,5 @@
 // The whole way once: someone new to Codename: Kaiju, from the first page to a film that plays. A real browser goes
-// through the first set-up (login, Connect, the eight questions of Set up your Biome, Poke the Beast), and the install
+// through the first set-up (login, Connect, the nine questions of Set up your Biome, Poke the Beast), and the install
 // link it ends on is what the Player then uses: a plain HTTP client that adds the add-on, asks a film's list and presses
 // Pulse Hunt. The list follows the answers, its first Source is dead, and the backup that plays is the one the answers
 // name: the person holds on to the color, so a 1080p one in Dolby Vision with HDR goes before a 4K one without it, which
@@ -61,8 +61,9 @@ const CINEMA = release('wwcinema', '1080p.HDCAM.x264', 4);
 const OFFERED = [CINEMA, DUB, DV_ONLY, PLAIN, SHARP, COLOR, WANTED];
 const media = (tag) => Buffer.from(`synthetic whole-way bytes ${tag}`);
 
-/** The eight questions, and what this person presses at each: the last resorts stay on Never. */
+/** The nine questions, and what this person presses at each: the last resorts stay on Never. */
 const ANSWERS = [
+  ['What can your screen play?', ['4K', 'Dolby Vision']],
   ['Which languages do you watch in?', ['English', 'Original language']],
   ['How sharp should it be?', ['4K']],
   ['Where should it come from?', ['Remux']],
@@ -142,9 +143,9 @@ try {
     await at('/setup/biome', 'Set up your Biome');
   });
 
-  await step('all eight questions are answered, one at a time, with nothing picked beforehand', async () => {
+  await step('all nine questions are answered, one at a time, with nothing picked beforehand', async () => {
     for (const [i, [asked, picks]] of ANSWERS.entries()) {
-      await main.getByText(`${i} of 8 answered`, { exact: true }).waitFor();
+      await main.getByText(`${i} of 9 answered`, { exact: true }).waitFor();
       await main.getByRole('button', { name: asked, exact: true }).and(main.locator('[aria-expanded=true]')).waitFor();
       if (picks.length) assert.equal(await main.getByRole('group').locator('button[aria-pressed=true]').count(), 0, `nothing is picked at "${asked}"`);
       for (const pick of picks) await main.getByRole('group').getByRole('button', { name: new RegExp(`^${pick}`) }).first().click();

@@ -28,4 +28,4 @@ export { offerBackups, backupsOf, clearBackupAsks } from './backupAsk.js';
 export { isPlayEntryActive } from './utils.js';
 
 // Stream handler (Express endpoint)
-export { handleStream } from './streamHandler.js';
+export { handleStream, clearProfileStreamState } from './streamHandler.js';

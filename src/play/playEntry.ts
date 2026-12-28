@@ -27,10 +27,10 @@ import type { RegenerationCandidate, ReleaseSource, StreamData } from './types.j
 import type { PlayConfig } from '../types.js';
 import { formatBytes } from '../parsers/metadataParsers.js';
 import { preparedAgain } from './playingFile.js';
-import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, type WalkDecision, type WalkEvent } from './walk.js';
+import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, huntReleaseKey, type WalkDecision, type WalkEvent } from './walk.js';
 import { isGemini } from './gemini.js';
 import { biomeOf, inHuntOrder } from './biomeHunt.js';
-import { episodeOf, manifestKeyOf, sessionOfProfile, type PlayContext } from './playContext.js';
+import { episodeOf, playManifestKey, sessionOfProfile, type PlayContext } from './playContext.js';
 import { linkEnded } from '../auth/endedLinks.js';
 import { sureFirst, videoProof } from '../parsers/searchFlow.js';
 import { lookUpOdd, TITLE_LOOKUP_CAP_MS, type NameAnswer } from '../lookups/nameLookup.js';
@@ -260,9 +260,9 @@ export function endProfileSessions(manifestKey: string): void {
 
 /** Whether a session's link was replaced or its profile deleted since it was asked for (a list whose search was still
  *  out, a press that searched its title again): no hunt begins for it, and nothing is fetched or prepared. */
-function noHuntFor(sessionKey: string): boolean {
-  if (!linkEnded(manifestKeyOf(sessionKey))) return false;
-  console.log(`▶️ Play entry [${sessionKey}] no hunt: its link was replaced, or its profile deleted`);
+function noHuntFor(play: PlayContext): boolean {
+  if (!linkEnded(playManifestKey(play))) return false;
+  console.log(`▶️ Play entry [${play.sessionKey}] no hunt: its link was replaced, or its profile deleted`);
   return true;
 }
 
@@ -274,7 +274,7 @@ function noHuntFor(sessionKey: string): boolean {
  */
 export function headStart(play: PlayContext, candidates: RegenerationCandidate[], settings: PlayConfig, more?: Promise<RegenerationCandidate[]>, looks?: Promise<RegenerationCandidate[]>[]): void {
   if ((candidates.length === 0 && !more) || sessionPromises.has(play.sessionKey)) return;
-  if (noHuntFor(play.sessionKey)) return;
+  if (noHuntFor(play)) return;
   console.log(`▶️ Play entry [${play.sessionKey}] Ambush: checking its Sources before a press${more ? ' (more to come from a slower indexer)' : ''}`);
   playEntryFromCandidates(play, candidates, settings, more, looks)
     .catch(err => console.error('❌ Play entry error (Ambush):', err));
@@ -420,7 +420,7 @@ export async function playEntryFromCandidates(
   looks: Promise<RegenerationCandidate[]>[] = [],
 ): Promise<void> {
   const { sessionKey, type: contentType, episodesInSeason } = play;
-  if (activeSessions.has(sessionKey) || noHuntFor(sessionKey)) return;
+  if (activeSessions.has(sessionKey) || noHuntFor(play)) return;
   const { filePattern } = episodeOf(play);
 
   const controller = new AbortController();
@@ -483,6 +483,7 @@ export async function playEntryFromCandidates(
       inFlight: Math.max(1, settings.candidateCount),
       isDead: index => recall(list[index], play).dead !== undefined,
       indexersOf: index => sourcesOf(list[index]).map(s => s.indexerName ?? ''),
+      releaseKey: index => huntReleaseKey(list[index].title),
       hits: new Map([...hits].map(([index, data]) => [index, data.videoPath])),
       open: more !== undefined,
       isMaybe: index => list[index].flow === 'maybe',

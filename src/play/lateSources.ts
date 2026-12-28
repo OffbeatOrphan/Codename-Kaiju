@@ -5,6 +5,7 @@
 
 import type { RegenerationCandidate } from './types.js';
 import { mergeSaidLanguages } from '../utils/languageCodes.js';
+import { oldestPostedAt } from '../utils/uploadDate.js';
 
 /** Same Source of a list: its NZB link and release name (as the list's entries find their candidate). */
 const candidateKey = (c: RegenerationCandidate): string => `${c.nzbUrl}\u0000${c.title}`;
@@ -20,9 +21,11 @@ export function mergeLate(held: readonly RegenerationCandidate[], late: readonly
   for (const c of late) {
     const mine = byKey.get(candidateKey(c));
     if (!mine) { fresh.push(c); continue; }
-    const { flow: _flow, flowWhy: _why, proof: _proof, ...fields } = c;
+    const { flow: _flow, flowWhy: _why, proof: _proof, postedAt: latePostedAt, ...fields } = c;
     const said = mergeSaidLanguages(mine, fields);
+    const postedAt = oldestPostedAt(mine.postedAt, latePostedAt);
     Object.assign(mine, fields, said);
+    if (postedAt !== undefined) mine.postedAt = postedAt;
   }
   return fresh;
 }

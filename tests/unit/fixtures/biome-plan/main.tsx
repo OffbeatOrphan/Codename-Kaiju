@@ -6,7 +6,8 @@ import { notSetUp, type BiomeDraft } from '@/biome';
 import { PlanPanel } from '@/biome/PlanPanel';
 
 const answered: BiomeDraft = {
-  ...notSetUp(), languages: [['en'], ['es']], foreign: 'original', sharpness: [['4k']], source: [['remux'], ['web']], service: [['hmax']],
+  ...notSetUp(), screenSharpness: '4k', screenColor: 'dv',
+  languages: [['en'], ['es']], foreign: 'original', sharpness: [['4k']], source: [['remux'], ['web']], service: [['hmax']],
   color: [['dvHdr']], extras: [['hybrid'], ['imax']], maxGbPerHour: null, holdOn: 'best',
 };
 

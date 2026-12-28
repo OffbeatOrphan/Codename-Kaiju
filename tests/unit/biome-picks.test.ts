@@ -3,10 +3,15 @@
 // ui/src/app/biome.ts; that the image's settings app is built with it is in container-build.test.ts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { notSetUp, picksProblem, type BiomePicks } from '../../src/biome/picks.ts';
+import {
+  notSetUp, picksProblem, screenPlaysColor, screenPlaysSharpness,
+  type BiomePicks, type Color, type ReleaseFacts, type ScreenColor, type ScreenSharpness,
+} from '../../src/biome/picks.ts';
 import * as pages from '../../ui/src/app/biome.ts';
 
 const RIGHT: BiomePicks = {
+  screenSharpness: '4k',
+  screenColor: 'dv',
   languages: [['en'], ['es-419', 'es']],
   foreign: 'original',
   dubs: false,
@@ -22,11 +27,41 @@ const RIGHT: BiomePicks = {
 
 test('a full, right set of answers has no problem, and neither has one that takes anything', () => {
   assert.equal(picksProblem(RIGHT), null);
-  assert.equal(picksProblem({ ...RIGHT, languages: [['ja']], foreign: 'dubbed', sharpness: [], source: [], service: [], color: [], extras: [], maxGbPerHour: null }), null);
+  assert.equal(picksProblem({ ...RIGHT, screenSharpness: 'notSure', screenColor: 'notSure', languages: [['ja']], foreign: 'dubbed', sharpness: [], source: [], service: [], color: [], extras: [], maxGbPerHour: null }), null);
   assert.equal(picksProblem({ ...RIGHT, service: [] }), null, 'streaming from any service');
 });
 
+test('screen sharpness and color allow exactly what the table says', () => {
+  const sharpTable: Record<ScreenSharpness, ReleaseFacts['sharpness'][]> = {
+    '4k': ['4k', '1440p', '1080p', '720p', 'lower', 'Unknown'],
+    notSure: ['4k', '1440p', '1080p', '720p', 'lower', 'Unknown'],
+    '1080p': ['1080p', '720p', 'lower', 'Unknown'],
+    '720p': ['720p', 'lower', 'Unknown'],
+  };
+  const allSharp: ReleaseFacts['sharpness'][] = ['4k', '1440p', '1080p', '720p', 'lower', 'Unknown'];
+  for (const [limit, allowed] of Object.entries(sharpTable) as [ScreenSharpness, ReleaseFacts['sharpness'][]][]) {
+    assert.deepEqual(allSharp.filter((s) => screenPlaysSharpness(limit, s)), allowed, `sharpness ${limit}`);
+  }
+  const colorTable: Record<ScreenColor, Color[]> = {
+    dv: ['dvHdr', 'dv', 'hdr', 'sdr'],
+    notSure: ['dvHdr', 'dv', 'hdr', 'sdr'],
+    hdr: ['dvHdr', 'hdr', 'sdr'],
+    sdr: ['sdr'],
+  };
+  const allColor: Color[] = ['dvHdr', 'dv', 'hdr', 'sdr'];
+  for (const [limit, allowed] of Object.entries(colorTable) as [ScreenColor, Color[]][]) {
+    assert.deepEqual(allColor.filter((c) => screenPlaysColor(limit, c)), allowed, `color ${limit}`);
+  }
+});
+
 const REFUSED: [string, object, string][] = [
+  ['a screen sharpness that is not a choice', { screenSharpness: '1440p' }, 'Sharpest it can play: "1440p" is not one of the choices.'],
+  ['a screen color that is not a choice', { screenColor: 'dvHdr' }, 'Best color it can show: "dvHdr" is not one of the choices.'],
+  ['a sharpness pick ruled out by a 1080p screen', { screenSharpness: '1080p', sharpness: [['4k']] }, 'Sharpness: "4k" can’t play on this screen.'],
+  ['a sharpness pick ruled out by a 720p screen', { screenSharpness: '720p', sharpness: [['1080p']] }, 'Sharpness: "1080p" can’t play on this screen.'],
+  ['Dolby Vision without HDR ruled out by an HDR screen', { screenColor: 'hdr', color: [['dv']] }, 'Color: "dv" can’t show on this screen.'],
+  ['HDR ruled out by a normal color screen', { screenColor: 'sdr', color: [['hdr']] }, 'Color: "hdr" can’t show on this screen.'],
+  ['Dolby Vision with HDR ruled out by a normal color screen', { screenColor: 'sdr', color: [['dvHdr']] }, 'Color: "dvHdr" can’t show on this screen.'],
   ['a sharpness that is not a choice', { sharpness: [['4k'], ['8k']] }, 'Sharpness: "8k" is not one of the choices.'],
   ['a source that is not a choice', { source: [['dvd']] }, 'Where it’s from: "dvd" is not one of the choices.'],
   ['a service that is not a choice', { service: [['max']] }, 'Streaming service: "max" is not one of the choices.'],
@@ -67,7 +102,7 @@ test('refused in words: something that is no set of answers, and each question l
 
 test('a Biome that is not set up has only its switches, all on Never, and is not a full set of answers', () => {
   assert.deepEqual(notSetUp(), { dubs: false, lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false } });
-  assert.equal(picksProblem(notSetUp()), 'Language: not answered yet.');
+  assert.equal(picksProblem(notSetUp()), 'Sharpest it can play: not answered yet.');
   const one = notSetUp();
   one.lastResort!.cinema = true;
   assert.equal(notSetUp().lastResort!.cinema, false, 'each Biome gets answers of its own');
@@ -79,6 +114,8 @@ test('huge invalid strings, objects, and unknown keys produce bounded error mess
   const hugeString = 'x'.repeat(100_000);
   const hugeObject = { payload: hugeString, nested: [hugeString] };
   const cases: unknown[] = [
+    { ...RIGHT, screenSharpness: hugeString },
+    { ...RIGHT, screenColor: hugeObject },
     { ...RIGHT, holdOn: hugeString },
     { ...RIGHT, holdOn: hugeObject },
     { ...RIGHT, languages: [[hugeString]] },

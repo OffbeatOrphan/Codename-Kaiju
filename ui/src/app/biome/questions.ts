@@ -1,12 +1,14 @@
-// The eight questions of a Biome, in the order they are asked: their words, when each counts as answered, the line a
+// The nine questions of a Biome, in the order they are asked: their words, when each counts as answered, the line a
 // folded one shows, and what changes along with an answer. Pure: the page (QuestionsPage.tsx) only draws it.
 import {
-  EXTRAS, HOLD_ON, LANGUAGES, LAST_RESORTS, SERVICES, SHARPNESS, SOURCES, COLORS,
-  type BiomeDraft, type GbPerHour, type Language, type Levels,
+  EXTRAS, HOLD_ON, LANGUAGES, LAST_RESORTS, SCREEN_COLORS, SCREEN_SHARPNESS, screenPlaysColor, screenPlaysSharpness,
+  SERVICES, SHARPNESS, SOURCES, COLORS,
+  type BiomeDraft, type Color, type GbPerHour, type Language, type Levels, type Sharpness,
 } from '../biome.ts';
 import type { Choice } from './levels.ts';
 import {
-  COLOR_NAMES, EXTRA_NAMES, foldedAnswer, HOLD_ON_NAMES, languageName, LAST_RESORT_NAMES, SERVICE_NAMES, SHARPNESS_NAMES, SOURCE_NAMES,
+  COLOR_NAMES, EXTRA_NAMES, foldedAnswer, HOLD_ON_NAMES, languageName, LAST_RESORT_NAMES,
+  SCREEN_COLOR_NAMES, SCREEN_SHARPNESS_NAMES, SERVICE_NAMES, SHARPNESS_NAMES, SOURCE_NAMES,
   type Question as QuestionId,
 } from './words.ts';
 
@@ -16,6 +18,18 @@ export type { QuestionId };
 const choices = <T extends string>(values: readonly T[], names: Record<T, string>, abouts?: Record<T, string>): Choice<T>[] =>
   values.map((value) => ({ value, name: names[value], ...(abouts ? { about: abouts[value] } : {}) }));
 
+export const SCREEN_SHARPNESS_CHOICES = choices(SCREEN_SHARPNESS, SCREEN_SHARPNESS_NAMES, {
+  '4k': 'Plays anything up to 4K',
+  '1080p': 'Never plays 1440p or 4K',
+  '720p': 'Never plays 1080p, 1440p or 4K',
+  notSure: 'Blocks nothing',
+});
+export const SCREEN_COLOR_CHOICES = choices(SCREEN_COLORS, SCREEN_COLOR_NAMES, {
+  dv: 'Plays every color type',
+  hdr: 'Plays HDR and Dolby Vision with HDR, never Dolby Vision alone',
+  sdr: 'Never plays HDR or Dolby Vision',
+  notSure: 'Blocks nothing',
+});
 export const LANGUAGE_CHOICES = LANGUAGES.map((value): Choice<Language> => ({ value, name: languageName(value) }));
 export const SHARPNESS_CHOICES = choices(SHARPNESS, SHARPNESS_NAMES, {
   '4k': 'The sharpest',
@@ -55,6 +69,13 @@ export const HOLD_ON_CHOICES = choices(HOLD_ON, HOLD_ON_NAMES, {
   best: 'The copy that comes closest to everything you asked for',
 });
 
+/** Only the sharpness choices this screen can play. */
+export const sharpnessChoicesFor = (d: BiomeDraft): Choice<Sharpness>[] =>
+  SHARPNESS_CHOICES.filter((c) => screenPlaysSharpness(d.screenSharpness, c.value));
+/** Only the color choices this screen can show. */
+export const colorChoicesFor = (d: BiomeDraft): Choice<Color>[] =>
+  COLOR_CHOICES.filter((c) => screenPlaysColor(d.screenColor, c.value));
+
 const picked = <T>(levels: Levels<T> | undefined, v: T) => !!levels?.flat().includes(v);
 export const wantsStreaming = (d: BiomeDraft) => picked(d.source, 'web');
 
@@ -67,12 +88,28 @@ export function limitTooSmallForRemux(d: BiomeDraft): boolean {
   return d.maxGbPerHour != null && picked(d.source, 'remux') && d.maxGbPerHour < (in4k ? 30 : 16);
 }
 
-/** The draft with new answers in it. The streaming service is asked only with streaming, so it comes and goes with it. */
+/** Which existing Sharpness or Color picks are ruled out by `change`. */
+export function ruledOutBy(d: BiomeDraft, change: BiomeDraft): { sharpness: Sharpness[]; color: Color[] } {
+  const next = { ...d, ...change };
+  return {
+    sharpness: next.sharpness ? next.sharpness.flat().filter((s) => !screenPlaysSharpness(next.screenSharpness, s)) : [],
+    color: next.color ? next.color.flat().filter((c) => !screenPlaysColor(next.screenColor, c)) : [],
+  };
+}
+
+/** The draft with new answers in it. Picks ruled out by the screen are removed, and the streaming service comes and goes with streaming. */
 export function answer(d: BiomeDraft, change: BiomeDraft): BiomeDraft {
   const next = { ...d, ...change };
+  if ('screenSharpness' in change && next.sharpness) {
+    next.sharpness = next.sharpness.map((level) => level.filter((s) => screenPlaysSharpness(next.screenSharpness, s))).filter((level) => level.length);
+  }
+  if ('screenColor' in change && next.color) {
+    next.color = next.color.map((level) => level.filter((c) => screenPlaysColor(next.screenColor, c))).filter((level) => level.length);
+  }
   if ('source' in change) {
-    if (next.source && !wantsStreaming(next)) next.service = [];
-    else if (!wantsStreaming(d)) delete next.service;
+    if (!next.source) delete next.service;
+    else if (!wantsStreaming(next)) next.service = [];
+    else if (!wantsStreaming(d) || next.service === undefined) next.service = [];
   }
   for (const key of Object.keys(next) as (keyof BiomeDraft)[]) if (next[key] === undefined) delete next[key];
   return next;
@@ -106,6 +143,7 @@ const question = (id: QuestionId, name: string, ask: string, answered = (d: Biom
   ({ id, name, ask, answered, said: (d) => foldedAnswer(id, d) });
 
 export const QUESTIONS: Question[] = [
+  question('screenSharpness', 'Your screen', 'What can your screen play?', (d) => !!d.screenSharpness && !!d.screenColor),
   question('languages', 'Language', 'Which languages do you watch in?', (d) => !!d.languages?.length && !!d.foreign),
   question('sharpness', 'Sharpness', 'How sharp should it be?'),
   question('source', 'Where it’s from', 'Where should it come from?', (d) => !!d.source && !!d.service),

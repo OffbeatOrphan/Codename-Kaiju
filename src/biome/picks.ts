@@ -1,8 +1,12 @@
-// A Biome's answers to its eight questions and what is known about a release: their shapes, the values each
+// A Biome's answers to its nine questions and what is known about a release: their shapes, the values each
 // question allows, and the check of a set of answers. The server and the settings app's pages both use this file (the
 // pages through ui/src/app/biome.ts), and the image builds the pages with this folder alone beside them: what a page
 // uses here imports nothing from outside src/biome/, no Node, and only what an ES2020 browser has.
 
+/** The sharpest copy a screen can play; `notSure` blocks nothing. */
+export const SCREEN_SHARPNESS = ['4k', '1080p', '720p', 'notSure'] as const;
+/** The best color a screen can show; `notSure` blocks nothing. */
+export const SCREEN_COLORS = ['dv', 'hdr', 'sdr', 'notSure'] as const;
 /** The languages a person can pick, by ISO code; Latin American Spanish is apart from Spain's. */
 export const LANGUAGES = ['en', 'es', 'es-419', 'fr', 'de', 'it', 'pt', 'nl', 'pl', 'sv', 'no', 'da', 'fi', 'ja', 'ko', 'zh',
   'hi', 'ru', 'uk', 'cs', 'hu', 'th', 'id', 'tr', 'ar'] as const;
@@ -22,6 +26,8 @@ export const LAST_RESORTS = ['cinema', 'threeD', 'burnedIn', 'aiUpscale', 'badly
 /** What to hold on to when not everything can be had; `best` is the copy closest to all of it. */
 export const HOLD_ON = ['sharpness', 'source', 'color', 'best'] as const;
 
+export type ScreenSharpness = (typeof SCREEN_SHARPNESS)[number];
+export type ScreenColor = (typeof SCREEN_COLORS)[number];
 export type Language = (typeof LANGUAGES)[number];
 export type Foreign = (typeof FOREIGN)[number];
 export type Sharpness = (typeof SHARPNESS)[number];
@@ -38,6 +44,9 @@ export type Levels<T> = T[][];
 
 /** The answers of a Biome that is set up. */
 export interface BiomePicks {
+  /** What the screen can play: anything sharper or richer never plays there. */
+  screenSharpness: ScreenSharpness;
+  screenColor: ScreenColor;
   /** Never empty: the main language, then the backups. */
   languages: Levels<Language>;
   foreign: Foreign;
@@ -71,6 +80,23 @@ export interface ReleaseFacts extends Record<Extra | LastResort, boolean> {
   source: Source | 'other';
   service?: string;
   color: Color;
+}
+
+const SHARPNESS_RANK: Record<Exclude<ReleaseFacts['sharpness'], 'Unknown'>, number> = {
+  lower: 0, '720p': 1, '1080p': 2, '1440p': 3, '4k': 4,
+};
+
+/** Whether the screen can play a copy of this sharpness. Unnamed sharpness is never blocked; `4k` and `notSure` block nothing. */
+export function screenPlaysSharpness(limit: ScreenSharpness | undefined, sharpness: ReleaseFacts['sharpness']): boolean {
+  if (!limit || limit === '4k' || limit === 'notSure' || sharpness === 'Unknown') return true;
+  return SHARPNESS_RANK[sharpness] <= SHARPNESS_RANK[limit];
+}
+
+/** Whether the screen can show this color. Dolby Vision with HDR counts as HDR; `dv` and `notSure` block nothing. */
+export function screenPlaysColor(limit: ScreenColor | undefined, color: Color): boolean {
+  if (!limit || limit === 'dv' || limit === 'notSure') return true;
+  if (limit === 'hdr') return color !== 'dv';
+  return color === 'sdr';
 }
 
 /** The answers of a Biome that is not set up: nothing picked, and every switch on Never. */
@@ -107,19 +133,32 @@ const levelsOf = (allowed: readonly string[], unknown = notAChoice): Check => (l
   return twice === undefined ? null : `${shown(twice)} is picked twice.`;
 };
 
+const blockedBy = (levels: unknown, isBlocked: (v: string) => boolean, verb: string): string | null => {
+  const blocked = (levels as string[][]).flat().find(isBlocked);
+  return blocked === undefined ? null : `${shown(blocked)} can’t ${verb} on this screen.`;
+};
+
 const languages = levelsOf(LANGUAGES, (v) => `${shown(v)} is not a language Codename: Kaiju knows.`);
 const services = levelsOf(SERVICES);
 
 /** Each answer's name on the page and its check, in the order the questions are asked. */
 const QUESTIONS: Record<keyof BiomePicks, [name: string, check: Check]> = {
+  screenSharpness: ['Sharpest it can play', oneOf(SCREEN_SHARPNESS)],
+  screenColor: ['Best color it can show', oneOf(SCREEN_COLORS)],
   languages: ['Language', (v) => languages(v, {}) ?? ((v as unknown[]).length ? null : 'pick at least one.')],
   foreign: ['Movies and shows from another country', oneOf(FOREIGN)],
   dubs: ['Dubs', (v) => (typeof v === 'boolean' ? null : 'must be on or off.')],
-  sharpness: ['Sharpness', levelsOf(SHARPNESS)],
+  sharpness: ['Sharpness', (v, all) => levelsOf(SHARPNESS)(v, all)
+    ?? (has(SCREEN_SHARPNESS, all.screenSharpness)
+      ? blockedBy(v, (s) => !screenPlaysSharpness(all.screenSharpness as ScreenSharpness, s as Sharpness), 'play')
+      : null)],
   source: ['Where it’s from', levelsOf(SOURCES)],
   service: ['Streaming service', (v, all) => services(v, all)
     ?? ((v as unknown[]).length && !(all.source as unknown[][]).flat().includes('web') ? 'only with Streaming picked under Where it’s from.' : null)],
-  color: ['Color', levelsOf(COLORS)],
+  color: ['Color', (v, all) => levelsOf(COLORS)(v, all)
+    ?? (has(SCREEN_COLORS, all.screenColor)
+      ? blockedBy(v, (c) => !screenPlaysColor(all.screenColor as ScreenColor, c as Color), 'show')
+      : null)],
   extras: ['Extras', levelsOf(EXTRAS)],
   maxGbPerHour: ['File size', oneOf([...GB_PER_HOUR, null])],
   lastResort: ['Last resorts', (v) => {

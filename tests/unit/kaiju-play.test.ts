@@ -107,6 +107,22 @@ test('a press of the Play entry plays, and the checks it no longer needs stop in
   assert.equal(recall(slow, play).dead, undefined);
 });
 
+test('after a blocked check, the Play entry tries a different release before a same-name .mkv re-upload', async () => {
+  const dead = film('Repeat.Film.2024.2160p-GRP', badSource('missing_articles'));
+  const reup = film('Repeat.Film.2024.2160p-GRP.mkv', { durationSec: 6000 });
+  const other = film('Repeat.Film.2024.2160p-OTHER', { durationSec: 6000 });
+  const play = makePlayContext({ manifestKey: 'test', type: 'movie', imdbId: 'tt9000010' });
+  const logs = await captureLogs(async () => {
+    const settings = { ...(config.play as unknown as Parameters<typeof playEntryFromCandidates>[2]), candidateCount: 1 };
+    const ended = playEntryFromCandidates(play, [dead, reup, other].map(s => ({ ...s, size: 1000 })) as Parameters<typeof playEntryFromCandidates>[1], settings);
+    const video = await getSessionPromise(play.sessionKey)!;
+    await ended;
+    assert.equal(video.sourceTitle, other.title);
+  });
+  assert.deepEqual(steps(logs, 'play_check').map(s => s.title), [dead.title, other.title]);
+  assert.equal(preparesOf(reup.title).length, 0);
+});
+
 test('a big hole the Reactor finds marks the Source dead once its showing is over; each hole is logged once', async t => {
   const source = film('Big.Hole.2024');
   let path = '';

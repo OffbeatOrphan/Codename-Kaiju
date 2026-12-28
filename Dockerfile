@@ -59,6 +59,9 @@ LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.source="https://github.com/OffbeatOrphan/Codename-Kaiju"
 WORKDIR /app
 
+# Apply Alpine security fixes for base runtime packages while upstream node:24-alpine still ships older versions.
+RUN apk upgrade --no-cache
+
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
   && rm -rf \

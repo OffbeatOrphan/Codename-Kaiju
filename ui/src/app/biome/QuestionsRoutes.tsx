@@ -131,7 +131,7 @@ function AddNameStep({ initial, initialError, taken, onNamed, onCancel }: {
   };
   return (
     <div className="flex flex-col gap-6">
-      <PageHead title="Add a Biome" sub="Give it a name first, then answer its eight questions." />
+      <PageHead title="Add a Biome" sub="Give it a name first, then answer its nine questions." />
       <Block title="Your Biome" className="max-w-[520px]">
         <form noValidate className="flex flex-col gap-4 p-4" onSubmit={submit}>
           <TextField

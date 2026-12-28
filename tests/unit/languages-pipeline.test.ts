@@ -392,6 +392,7 @@ test('originalLanguage and indexer languages reach the list order for films, epi
 
 /** An English speaker who wants the original language and never a dub; the rest is any. */
 const NO_DUBS: BiomePicks = {
+  screenSharpness: '4k', screenColor: 'dv',
   languages: [['en']], foreign: 'original', dubs: false, sharpness: [], source: [], service: [], color: [], extras: [],
   maxGbPerHour: null, holdOn: 'sharpness',
   lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false },

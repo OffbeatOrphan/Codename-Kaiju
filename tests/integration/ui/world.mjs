@@ -84,6 +84,7 @@ async function createFakeTmdb(listen) {
 
 /** A Biome's answers with "any" wherever that is one, for a suite that only needs setup's Biome step done. */
 export const ANY_PICKS = {
+  screenSharpness: '4k', screenColor: 'dv',
   languages: [['en']], foreign: 'original', dubs: false, sharpness: [], source: [], service: [], color: [], extras: [], maxGbPerHour: null,
   lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false }, holdOn: 'best',
 };

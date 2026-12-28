@@ -3,12 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inOrder, noWorse, type ListedRelease, type TitleToOrder } from '../../src/biome/order.ts';
+import { withClosest } from '../../src/biome/closest.ts';
 import type { BiomePicks, ReleaseFacts } from '../../src/biome/picks.ts';
 
 const GB = 1e9;
 const NEVER = { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false };
 /** An English speaker who takes anything, but no dub and no last resort. */
 const ANYTHING: BiomePicks = {
+  screenSharpness: '4k', screenColor: 'dv',
   languages: [['en']], foreign: 'original', dubs: false, sharpness: [], source: [], service: [], color: [], extras: [],
   maxGbPerHour: null, lastResort: NEVER, holdOn: 'sharpness',
 };
@@ -304,18 +306,222 @@ test('a list is not changed by asking for its order, and each release comes back
   assert.deepEqual(found, before);
 });
 
+// ── Upload age ───────────────────────────────────────────────────────
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NOW = Date.UTC(2026, 11, 26, 12, 0, 0);
+const AT_NOW: TitleToOrder = { ...ENGLISH, now: NOW };
+const aged = (name: string, ageDays: number | undefined, facts: Partial<ReleaseFacts> = {}, gb = 10): ListedRelease => ({
+  ...release(name, facts, gb),
+  ...(ageDays !== undefined ? { postedAt: NOW - ageDays * DAY_MS } : {}),
+});
+const agedMs = (name: string, postedAt: number | undefined, facts: Partial<ReleaseFacts> = {}, gb = 10): ListedRelease => ({
+  ...release(name, facts, gb),
+  ...(postedAt !== undefined ? { postedAt } : {}),
+});
+
+test('age groups: under 365 days, 365 to 1,094 days, and 1,095+ days, with exact boundaries', () => {
+  const found = [
+    agedMs('a, 1095d exact', NOW - 1095 * DAY_MS, {}, 30),
+    agedMs('b, 1095d minus 1ms', NOW - (1095 * DAY_MS - 1), {}, 20),
+    agedMs('c, 365d exact', NOW - 365 * DAY_MS, {}, 20),
+    agedMs('d, 365d minus 1ms', NOW - (365 * DAY_MS - 1), {}, 10),
+    aged('e, brand new', 0, {}, 10),
+  ];
+  // Group 0: e (10GB, 0d) and d (10GB, ~365d) -> newest e before d
+  // Group 1: b (20GB, ~1095d) and c (20GB, 365d) -> newest c before b
+  // Group 2: a (30GB, 1095d) -> last despite being biggest
+  assert.deepEqual(list(found, picks(), AT_NOW), [
+    'e, brand new',
+    'd, 365d minus 1ms',
+    'c, 365d exact',
+    'b, 1095d minus 1ms',
+    'a, 1095d exact',
+  ]);
+});
+
+test('every Biome answer always beats upload age', () => {
+  const japanNow: TitleToOrder = { ...JAPANESE, now: NOW };
+  const cases: [step: string, better: Partial<ReleaseFacts>, worse: Partial<ReleaseFacts>, answers: Partial<BiomePicks>, gb?: [better: number, worse: number]][] = [
+    ['language', { languages: ['ja'] }, { languages: ['en'] }, { dubs: true }],
+    ['Dolby Vision without HDR', { color: 'sdr' }, { color: 'dv' }, {}],
+    ['a switched-on last resort', {}, { cinema: true }, { lastResort: { ...NEVER, cinema: true } }],
+    ['the size limit', {}, {}, { maxGbPerHour: 8 }, [10, 40]],
+    ['sharpness', { sharpness: '1080p' }, { sharpness: '4k' }, { sharpness: [['1080p']] }],
+    ['source', { source: 'web' }, { source: 'remux' }, { source: [['web']] }],
+    ['color', { color: 'sdr' }, { color: 'hdr' }, { color: [['sdr']] }],
+    ['service', { service: 'nf' }, { service: 'amzn' }, { source: [['web']], service: [['nf']] }],
+    ['extras', { imax: true }, {}, { extras: [['imax']] }],
+    ['subtitles', { subtitles: ['en'] }, { subtitles: ['fr'] }, {}],
+    ['the sharper when none was picked', { sharpness: '1080p' }, { sharpness: '720p' }, {}],
+    ['the better source when none was picked', { source: 'bluray' }, { source: 'web' }, {}],
+  ];
+  for (const [step, better, worse, answers, [gb, worseGb] = [10, 10]] of cases) {
+    assert.deepEqual(
+      list([aged('a, fresh worse', 1, worse, worseGb), aged('b, old better', 2000, better, gb)], picks(answers), japanNow),
+      ['b, old better', 'a, fresh worse'],
+      `step ${step} beats age`,
+    );
+  }
+});
+
+test('age beats size in limit and over limit; within an age group size still decides', () => {
+  const inLimit = [
+    aged('a, old huge', 1500, {}, 50),
+    aged('b, middle big', 500, {}, 40),
+    aged('c, middle small', 400, {}, 10),
+    aged('d, fresh smaller', 100, {}, 8),
+    aged('e, fresh bigger', 200, {}, 20),
+  ];
+  assert.deepEqual(list(inLimit, picks(), AT_NOW), [
+    'e, fresh bigger',
+    'd, fresh smaller',
+    'b, middle big',
+    'c, middle small',
+    'a, old huge',
+  ]);
+
+  const overLimit = [
+    aged('a, old smaller over', 1500, {}, 20),
+    aged('b, fresh huge over', 10, {}, 80),
+    aged('c, fresh smaller over', 20, {}, 30),
+    aged('d, old in limit', 2000, {}, 10),
+  ];
+  assert.deepEqual(list(overLimit, picks({ maxGbPerHour: 8 }), AT_NOW), [
+    'd, old in limit',
+    'c, fresh smaller over',
+    'b, fresh huge over',
+    'a, old smaller over',
+  ]);
+});
+
+test('newest upload wins a tie after size (ahead of name); equal dates fall back to name', () => {
+  const tied = [
+    aged('a, older', 200, {}, 10),
+    aged('b, newer', 100, {}, 10.5),
+    aged('c, same age as b', 100, {}, 10.2),
+  ];
+  assert.deepEqual(list(tied, picks(), AT_NOW), ['b, newer', 'c, same age as b', 'a, older']);
+});
+
+test('missing, unreadable, non-finite, and future dates go in the last group; valid old dates beat them on ties', () => {
+  const found = [
+    agedMs('a, missing', undefined, {}, 10),
+    agedMs('b, NaN', Number.NaN, {}, 10),
+    agedMs('c, Infinity', Number.POSITIVE_INFINITY, {}, 10),
+    agedMs('d, negInfinity', Number.NEGATIVE_INFINITY, {}, 10),
+    agedMs('e, future', NOW + DAY_MS, {}, 10),
+    agedMs('f, epoch zero', 0, {}, 10),
+    aged('g, 4y old', 4 * 365, {}, 10),
+    aged('h, 2y old', 2 * 365, {}, 10),
+    aged('i, 10d old', 10, {}, 10),
+  ];
+  assert.deepEqual(list(found, picks(), AT_NOW), [
+    'i, 10d old',
+    'h, 2y old',
+    'g, 4y old',
+    'f, epoch zero',
+    'a, missing',
+    'b, NaN',
+    'c, Infinity',
+    'd, negInfinity',
+    'e, future',
+  ]);
+  // Without `now`, every release falls back to the last group and ties go to name (never NaN).
+  assert.deepEqual(
+    list([aged('b, fresh', 1), aged('a, old', 2000)], picks(), ENGLISH),
+    ['a, old', 'b, fresh'],
+  );
+});
+
 // ── A Gemini: a ready copy that may go before one above it ───────────
 
-test('no worse: every step but the size is the same or better', () => {
+test('no worse: every step but the age and size is the same or better', () => {
   const wanted = picks({ sharpness: [['4k'], ['1080p']], color: [['dvHdr'], ['hdr']] });
-  const above = release('above', { sharpness: '4k', color: 'hdr' }, 40);
-  const may = (facts: Partial<ReleaseFacts>, gb = 40, answers = wanted) => noWorse(release('ready', facts, gb), above, answers, ENGLISH);
+  const above = aged('above', 10, { sharpness: '4k', color: 'hdr' }, 40);
+  const may = (facts: Partial<ReleaseFacts>, gb = 40, answers = wanted, ageDays: number | undefined = 10) =>
+    noWorse(aged('ready', ageDays, facts, gb), above, answers, AT_NOW);
   assert.equal(may({ sharpness: '4k', color: 'hdr' }), true);
   assert.equal(may({ sharpness: '4k', color: 'hdr' }, 20), true, 'the size is the caller\'s to judge');
+  assert.equal(may({ sharpness: '4k', color: 'hdr' }, 40, wanted, 2000), true, 'an older copy is never held back');
+  assert.equal(may({ sharpness: '4k', color: 'hdr' }, 40, wanted, undefined), true, 'a copy without a date is never held back');
+  assert.equal(noWorse(agedMs('ready', NOW + DAY_MS, { sharpness: '4k', color: 'hdr' }, 40), above, wanted, AT_NOW), true, 'a broken future date is never held back');
   assert.equal(may({ sharpness: '4k', color: 'dvHdr' }), true, 'a better one');
-  assert.equal(may({ sharpness: '1080p', color: 'hdr' }), false, 'a lower level');
+  assert.equal(may({ sharpness: '1080p', color: 'hdr' }, 40, wanted, 0), false, 'a lower level is still worse even if brand new');
   assert.equal(may({ sharpness: '4k', color: 'dv' }), false, 'colors that may come out wrong');
   assert.equal(may({ sharpness: '4k', color: 'hdr', burnedIn: true }), false, 'never plays');
   assert.equal(may({ sharpness: '4k', color: 'dvHdr', languages: ['de'] }), false, 'a dub nobody wants');
   assert.equal(may({ sharpness: '4k', color: 'hdr' }, 90, { ...wanted, maxGbPerHour: 30 }), false, 'over the limit');
 });
+
+// ── What the screen can't play ───────────────────────────────────────
+
+test('screen sharpness blocks only sharper copies, keeps unnamed sharpness, and Not sure blocks nothing', () => {
+  const all = [
+    release('4k', { sharpness: '4k' }, 40),
+    release('1440p', { sharpness: '1440p' }, 25),
+    release('1080p', { sharpness: '1080p' }, 15),
+    release('720p', { sharpness: '720p' }, 8),
+    release('lower', { sharpness: 'lower' }, 3),
+    release('unnamed', { sharpness: 'Unknown' }, 10),
+  ];
+  assert.deepEqual(list(all, picks({ screenSharpness: '4k' })).sort(), ['1080p', '1440p', '4k', '720p', 'lower', 'unnamed']);
+  assert.deepEqual(list(all, picks({ screenSharpness: 'notSure' })).sort(), ['1080p', '1440p', '4k', '720p', 'lower', 'unnamed']);
+  assert.deepEqual(list(all, picks({ screenSharpness: '1080p' })).sort(), ['1080p', '720p', 'lower', 'unnamed']);
+  assert.deepEqual(list(all, picks({ screenSharpness: '720p' })).sort(), ['720p', 'lower', 'unnamed']);
+  assert.deepEqual(list([release('4k', { sharpness: '4k' }), release('1440p', { sharpness: '1440p' })], picks({ screenSharpness: '1080p' })), []);
+});
+
+test('screen color blocks exactly what the table says, and Dolby Vision with HDR counts as HDR', () => {
+  const all = [
+    release('dvHdr', { color: 'dvHdr' }, 20),
+    release('dv', { color: 'dv' }, 20),
+    release('hdr', { color: 'hdr' }, 20),
+    release('sdr', { color: 'sdr' }, 20),
+  ];
+  assert.deepEqual(list(all, picks({ screenColor: 'dv' })).sort(), ['dv', 'dvHdr', 'hdr', 'sdr']);
+  assert.deepEqual(list(all, picks({ screenColor: 'notSure' })).sort(), ['dv', 'dvHdr', 'hdr', 'sdr']);
+  assert.deepEqual(list(all, picks({ screenColor: 'hdr' })).sort(), ['dvHdr', 'hdr', 'sdr']);
+  assert.deepEqual(list(all, picks({ screenColor: 'sdr' })).sort(), ['sdr']);
+});
+
+test('withClosest never returns a sharpness or color the screen cannot play', () => {
+  assert.deepEqual(withClosest('sharpness', [['1080p']], { screenSharpness: '1080p' }), [['1080p'], ['720p'], ['lower']]);
+  assert.deepEqual(withClosest('sharpness', [['720p']], { screenSharpness: '720p' }), [['720p'], ['lower']]);
+  assert.deepEqual(withClosest('sharpness', [['1080p']], { screenSharpness: 'notSure' }), [['1080p'], ['1440p'], ['4k'], ['720p'], ['lower']]);
+  assert.deepEqual(withClosest('sharpness', [['4k']], { screenSharpness: '1080p' }), [['1080p'], ['720p'], ['lower']]);
+  assert.deepEqual(withClosest('color', [['dvHdr']], { screenColor: 'hdr' }), [['dvHdr'], ['hdr'], ['sdr']]);
+  assert.deepEqual(withClosest('color', [['hdr']], { screenColor: 'hdr' }), [['hdr'], ['dvHdr'], ['sdr']]);
+  assert.deepEqual(withClosest('color', [['sdr']], { screenColor: 'sdr' }), [['sdr']]);
+  assert.deepEqual(withClosest('color', [['hdr']], { screenColor: 'notSure' }), [['hdr'], ['dvHdr'], ['sdr'], ['dv']]);
+});
+
+test('no worse: a copy blocked by the screen is never allowed as a Gemini', () => {
+  const above = release('above', { sharpness: '1080p', color: 'sdr' }, 20);
+  const capped = picks({ screenSharpness: '1080p', screenColor: 'sdr', sharpness: [['1080p']], color: [['sdr']] });
+  assert.equal(noWorse(release('4k', { sharpness: '4k', color: 'sdr' }, 20), above, capped, ENGLISH), false);
+  assert.equal(noWorse(release('1440p', { sharpness: '1440p', color: 'sdr' }, 20), above, capped, ENGLISH), false);
+  assert.equal(noWorse(release('hdr', { sharpness: '1080p', color: 'hdr' }, 20), above, capped, ENGLISH), false);
+  assert.equal(noWorse(release('dvHdr', { sharpness: '1080p', color: 'dvHdr' }, 20), above, capped, ENGLISH), false);
+  assert.equal(noWorse(release('dv', { sharpness: '1080p', color: 'dv' }, 20), above, capped, ENGLISH), false);
+  assert.equal(noWorse(release('ok', { sharpness: '1080p', color: 'sdr' }, 20), above, capped, ENGLISH), true);
+  assert.equal(
+    noWorse(
+      release('dv', { sharpness: '1080p', color: 'dv' }, 20),
+      above,
+      picks({ screenSharpness: '1080p', screenColor: 'hdr', sharpness: [['1080p']], color: [] }),
+      ENGLISH,
+    ),
+    false,
+  );
+  assert.equal(
+    noWorse(
+      release('dvHdr', { sharpness: '1080p', color: 'dvHdr' }, 20),
+      release('above hdr', { sharpness: '1080p', color: 'hdr' }, 20),
+      picks({ screenSharpness: '1080p', screenColor: 'hdr', sharpness: [['1080p']], color: [['dvHdr', 'hdr']] }),
+      ENGLISH,
+    ),
+    true,
+  );
+});
+

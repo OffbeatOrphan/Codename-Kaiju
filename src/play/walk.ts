@@ -48,9 +48,33 @@
  * - Dead marks: a grab the indexer says is gone (404, other 4xx, error payload 300) or bad, a check that blocks a
  *   Source, or a prepare that fails for the Source's own reason, marks it dead; a refused grab, a check that cannot
  *   answer, or a Backend failure leaves it alive.
+ * - After a check blocks a Release in this hunt (not a single indexer's NZB hole, a refused grab, a slow NZB, a check
+ *   error, or a prepare failure), the next Source entered is the first untried one of a release that has not failed in
+ *   this hunt. Re-uploads whose cleaned-up name matches (a trailing file extension aside) keep their relative order
+ *   behind unfailed releases in the same tier (sure before maybe, non-listedLast before listedLast) and are still tried
+ *   if needed. Until a copy is blocked, the order is the list's.
  */
 
+import { releaseNameKey } from '../addon/kaijuSearch.js';
+import { capReleaseName } from '../parsers/metadataParsers.js';
+import { VIDEO_EXTENSIONS } from '../utils/appLog.js';
 import { shiftPlaces } from './lateSources.js';
+
+const FILE_EXTENSIONS = new Set(VIDEO_EXTENSIONS.split('|'));
+
+/** A release's cleaned-up name for grouping re-uploads in the Hunt: repeated trailing file extensions removed in linear
+ *  time and capped to `MAX_RELEASE_NAME_LENGTH`, then normalized like Release matching (`releaseNameKey`). Other name
+ *  endings stay as written so distinct releases never collapse. */
+export const huntReleaseKey = (title: string): string => {
+  const trimmed = title.trim();
+  let end = trimmed.length;
+  while (end > 0) {
+    const dot = trimmed.lastIndexOf('.', end - 1);
+    if (dot < 0 || !FILE_EXTENSIONS.has(trimmed.slice(dot + 1, end).toLowerCase())) break;
+    end = dot;
+  }
+  return releaseNameKey(capReleaseName(trimmed.slice(0, end)));
+};
 
 /** How long a ready Source waits for a better one's NZB, from when that NZB was asked for (15 s,
  *  30 s being the NZB's own limit, nzbGrab.ts). */
@@ -165,6 +189,8 @@ export interface WalkOptions {
   isDead: (index: number) => boolean;
   /** The indexers a Release has a Source on. */
   indexersOf: (index: number) => readonly string[];
+  /** Cleaned-up release name (`huntReleaseKey`): re-uploads sharing it move behind unfailed releases after a blocked check. */
+  releaseKey?: (index: number) => string;
   /** Library hits: list index -> the video path the Backend holds. */
   hits: ReadonlyMap<number, string>;
   /** More Sources may come: the Walk does not run out until `closed`. */
@@ -213,6 +239,10 @@ const ext = (videoPath: string): string => {
 export class Walk {
   private readonly members: WalkMember[] = [];
   private next = 0;
+  /** Untried indices below `next`, deferred behind unfailed releases in ascending list order. */
+  private readonly deferred: number[] = [];
+  /** Cleaned-up release keys whose check blocked them in this hunt. */
+  private readonly deadReleases = new Set<string>();
   private readonly limits = new WalkLimits();
   private played: number | null = null;
   private ended: WalkEnd | null = null;
@@ -290,7 +320,11 @@ export class Walk {
         if (event.left) {
           m.ownFaults = true;
           if (event.left.some(i => !this.limits.skips(i))) m.again = true;
-        } else if (event.verdict === 'blocked') out.push({ type: 'markDead', index: m.index, cause: event.episodeOnly ? 'check-episode' : 'check' });
+        } else if (event.verdict === 'blocked') {
+          const key = this.releaseKeyOf(m.index);
+          if (key) this.deadReleases.add(key);
+          out.push({ type: 'markDead', index: m.index, cause: event.episodeOnly ? 'check-episode' : 'check' });
+        }
         break;
       case 'prepared':
         if (m.prepare !== 'preparing') break;
@@ -328,8 +362,9 @@ export class Walk {
   skips(indexer: string): boolean { return this.limits.skips(indexer); }
 
   /** Sources of the list above `index` the Walk skipped: it gave up on them (their grab failed, their check did not
-   *  pass, the Backend refused them) or passed them by (remembered dead, every indexer that has them refused, or put
-   *  last as clearly too short). A maybe it has not reached, or a healthy one it holds, is not skipped. */
+   *  pass, the Backend refused them) or passed them by (remembered dead, every indexer that has them refused, deferred
+   *  behind unfailed releases after a blocked check, or put last as clearly too short). A maybe it has not reached, or
+   *  a healthy one it holds, is not skipped. */
   skippedAbove(index: number): number {
     let n = 0;
     for (let i = 0; i < index; i++) {
@@ -379,9 +414,10 @@ export class Walk {
   }
 
   /** Every sure Source the Walk reached failed (a maybe its check proved sure counts as sure; a sure Release
-   *  to be grabbed again has not), and none of the list's Sources it has not reached is sure. */
+   *  to be grabbed again has not), and none of the list's Sources it has not entered (deferred or unreached) is sure. */
   private noSureLeft(): boolean {
     if (this.members.some(m => !m.maybe && (!this.finished(m) || m.again))) return false;
+    for (const i of this.deferred) if (!this.passedBy(i) && !this.opts.isMaybe?.(i)) return false;
     for (let i = this.next; i < this.size; i++) if (!this.passedBy(i) && !this.opts.isMaybe?.(i)) return false;
     return true;
   }
@@ -398,17 +434,72 @@ export class Walk {
     if (walked.length - walked.filter(m => this.held(m)).length >= this.opts.inFlight) return false;
     const again = this.members.find(m => m.again);
     if (again) return !again.maybe;
-    let i = this.next;
-    while (i < this.size && this.passedBy(i)) i++;
-    return i < this.size && !this.opts.isMaybe?.(i);
+    const next = this.pickNext();
+    return next !== null && !this.opts.isMaybe?.(next);
   }
 
   private canEnter(): boolean {
     if (this.limits.stopped) return false;
     if (this.members.some(m => m.again)) return true;
-    let i = this.next;
-    while (i < this.size && this.passedBy(i)) i++;
-    return i < this.size;
+    return this.pickNext() !== null;
+  }
+
+  private releaseKeyOf(index: number): string {
+    return this.opts.releaseKey?.(index) ?? '';
+  }
+
+  private isFailedRelease(index: number): boolean {
+    const key = this.releaseKeyOf(index);
+    return key !== '' && this.deadReleases.has(key);
+  }
+
+  /** Priority tier keeping sure before maybe and non-listedLast before listedLast. */
+  private tierOf(index: number): number {
+    return (this.opts.isMaybe?.(index) ? 2 : 0) + (this.opts.isListedLast?.(index) ? 1 : 0);
+  }
+
+  /** Next untried index without mutating state. Until a check blocks a Release in this hunt, strictly list order;
+   *  after that, within each tier, prefer unfailed releases over re-uploads of failed ones, keeping relative list order. */
+  private pickNext(): number | null {
+    if (this.deadReleases.size === 0) {
+      for (let i = this.next; i < this.size; i++) if (!this.passedBy(i)) return i;
+      return null;
+    }
+    let best: number | null = null;
+    let bestTier = Infinity;
+    let bestFailed = 2;
+    const consider = (i: number): boolean => {
+      if (this.passedBy(i)) return false;
+      const tier = this.tierOf(i);
+      const failed = this.isFailedRelease(i) ? 1 : 0;
+      if (tier < bestTier || (tier === bestTier && failed < bestFailed)) {
+        best = i;
+        bestTier = tier;
+        bestFailed = failed;
+      }
+      return bestTier === 0 && bestFailed === 0;
+    };
+    for (const i of this.deferred) if (consider(i)) return best;
+    for (let i = this.next; i < this.size; i++) if (consider(i)) return best;
+    return best;
+  }
+
+  /** Mark `index` as entered, recording any non-passedBy indices skipped below it as deferred in ascending list order. */
+  private consumePicked(index: number): void {
+    if (index < this.next) {
+      const pos = this.deferred.indexOf(index);
+      if (pos >= 0) this.deferred.splice(pos, 1);
+      return;
+    }
+    for (let j = this.next; j < index; j++) {
+      if (!this.passedBy(j)) this.deferred.push(j);
+    }
+    this.next = index + 1;
+  }
+
+  private commitExhausted(): void {
+    this.next = this.size;
+    this.deferred.length = 0;
   }
 
   /** Late Sources put in the list at `at` (never before the first Source not reached): the library hits after move. */
@@ -431,7 +522,8 @@ export class Walk {
   }
 
   /** Bring the next Source of the list into the Walk: first a Release to grab again (it keeps its place), then
-   *  the next not reached. False when none can come: the list ran out or the grabs did. */
+   *  the next untried Source (`pickNext`), keeping `members` in ascending list order. False when none can come: the
+   *  list ran out or the grabs did. */
   private enter(out: WalkDecision[]): boolean {
     if (this.limits.stopped) return false;
     const again = this.members.find(m => m.again);
@@ -444,16 +536,17 @@ export class Walk {
       out.push({ type: 'grab', index: again.index });
       return true;
     }
-    while (this.next < this.size && this.passedBy(this.next)) this.next++;
-    if (this.next >= this.size) return false;
-    const index = this.next;
+    const index = this.pickNext();
+    if (index === null) { this.commitExhausted(); return false; }
     if (!this.hits.has(index) && this.limits.grab() !== 'grab') {
       out.push({ type: 'ceiling', grabs: this.limits.grabCount });
       return false;
     }
-    this.next++;
+    this.consumePicked(index);
     const m: WalkMember = { index, grab: 'none', check: 'none', prepare: 'idle', ...(this.opts.isMaybe?.(index) ? { maybe: true } : {}) };
-    this.members.push(m);
+    const at = this.members.findIndex(x => x.index > index);
+    if (at < 0) this.members.push(m);
+    else this.members.splice(at, 0, m);
     if (this.hits.has(index)) {
       m.library = 'parked';
       this.tryLibrary(m, out, true);
