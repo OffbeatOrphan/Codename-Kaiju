@@ -20,7 +20,7 @@ HTTP/1.1 and JSON on a Unix socket only Codename: Kaiju can open. The Rust types
 | `GET /v1/live` | 200 `{plan, open, busy, by_copy: {id: n}, other, copies: [{id, backend, playing, total, checked, ahead, read, missing, play_bucket, ahead_bucket, buckets}]}`. `by_copy` is empty: the shared pool does not know which file a connection serves |
 | `GET /v1/notices` | 200 `application/x-ndjson`, stays open: `{type: "hole"\|"big_hole", copy: <fileId>, missing, at, of}` a line |
 | `POST /v1/config` | 200 `{providers: <count>, connections: <sum>}` |
-| `POST /v1/login-test` | 200 `{ok, code?, message?}`: `code` is the provider's, for a refusal only; 480 when it needs a login and was given no username. Body: `host`, `port`, `tls`, `verifyTls`, `username`, `password` |
+| `POST /v1/login-test` | 200 `{ok, code?, message?}`: `code` is the provider's, for a refusal only; 480 when it needs a login and was given no username. Body: `host`, `port`, `tls`, `verifyTls`, `username`, `password`. A login with a saved provider's `host` and `username` is that account's, whatever else differs: its test's connection takes a place of that provider's `connections`, in the place of one without work when all are open. When each has work for 5 s it answers `ok: false` without a `code`, and tries no login |
 
 `POST /v1/config` (the whole of it each time):
 

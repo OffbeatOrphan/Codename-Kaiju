@@ -10,6 +10,8 @@ import type { AddressInfo } from 'node:net';
 import { cacheNzbContent, getCachedNzbContent } from '../../src/health/nzbContentCache.ts';
 import { grabNzb, walkGrab } from '../../src/backends/nzbGrab.ts';
 import { captureLogs } from './capture-logs.ts';
+import { savedAsLocal } from './local-indexers.ts';
+savedAsLocal('FakeIndexer'); // the stand-in indexers here are on loopback: indexers added at a local address
 
 const TEN_MINUTES = 600_000;
 const NZB = '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>';

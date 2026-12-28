@@ -67,6 +67,9 @@ export interface Recalled {
   ready?: StreamData;
   /** Why it is a bad Source, for every episode or for this play's. */
   dead?: Error;
+  /** Dead only because each of its Sources is, by a mark of its own indexer's (`linkOnly`): a copy on another indexer
+   *  may still play. */
+  onIndexersOnly?: true;
 }
 
 // ── Keys ──────────────────────────────────────────────────────────────
@@ -209,6 +212,18 @@ function isRetiredBackendMark(entry: SerializedDeadEntry): boolean {
   return entry.backend !== BACKEND_ID && RETIRED_WORDS.test(message) && !BAD_GRAB_WORDS.test(message);
 }
 
+/** How a dead mark starts when an indexer took its link down (LinkGoneError's words, nzbGrab.ts). */
+const GONE_LINK_WORDS = /^(?:Failed to download NZB from .+: 4\d\d\b|Indexer says the NZB is gone \(code 300\))/;
+
+/**
+ * True for a saved mark of a whole Release that only says one indexer's link is gone: up to 0.9.3 a clicked entry left
+ * one on every Source. It loads as that Source's alone (`linkOnly`), as such a mark is written now, so a copy on another
+ * indexer is not dead with it. No other whole mark starts with these words.
+ */
+function isGoneLinkOfRelease(entry: SerializedDeadEntry): boolean {
+  return entry.linkOnly !== true && entry.error.isLinkOnly !== true && GONE_LINK_WORDS.test(entry.error.message);
+}
+
 /** A saved key with its URL and title parts normalised as the keys are now. */
 function normalizeSavedKey(key: string): string {
   const sepIdx = key.indexOf('::');
@@ -229,6 +244,7 @@ function loadFromDisk(): void {
     const stored = JSON.parse(fs.readFileSync(DEAD_NZB_CACHE_FILE, 'utf-8')) as Record<string, SerializedDeadEntry>;
     const { kept: raw, dropped } = pruneIndexerUnavailableMarks(stored);
     let retired = 0;
+    let goneLinks = 0;
     for (const [key, entry] of Object.entries(raw)) {
       if (isRetiredBackendMark(entry)) { retired++; continue; }
       const expiresAt = entry.expiresAt || Infinity;
@@ -236,7 +252,9 @@ function loadFromDisk(): void {
       const error = new Error(entry.error.message);
       (error as any).isBadSource = entry.error.isBadSource ?? entry.error.isNzbdavFailure ?? false;
       (error as any).isTimeout = entry.error.isTimeout ?? false;
-      const linkOnly = entry.linkOnly === true || entry.error.isLinkOnly === true ? { linkOnly: true } : {};
+      const goneLink = isGoneLinkOfRelease(entry);
+      if (goneLink) goneLinks++;
+      const linkOnly = goneLink || entry.linkOnly === true || entry.error.isLinkOnly === true ? { linkOnly: true } : {};
       const backend = entry.backend ? { backend: entry.backend } : {};
       // A saved episode-keyed mark may say isEpisodeSpecific=false, which would make it a
       // ban of the whole Source: any of the stored flag, the key's shape or the old multi-episode message makes a
@@ -258,7 +276,8 @@ function loadFromDisk(): void {
     if (deadMarks.size) console.log(`💾 Loaded ${deadMarks.size} dead marks from disk`);
     if (dropped.length) console.log(`🧹 Dropped ${dropped.length} dead mark(s) caused by an unavailable indexer, not a bad Source`);
     if (retired) console.log(`🧹 Dropped ${retired} dead mark(s) from before 0.9.0: the Yamata Reactor checks those Sources again`);
-    if (dropped.length || retired) saveCacheToDisk();
+    if (goneLinks) console.log(`🧹 Corrected ${goneLinks} dead mark(s) for a link one indexer took down: the Release may still play from another indexer`);
+    if (dropped.length || retired || goneLinks) saveCacheToDisk();
   } catch {}
 }
 
@@ -375,8 +394,10 @@ export function recall(source: { nzbUrl: string; title: string; sources?: Releas
   const each = sourcesOf(source).map(s => recallOne(s, episodePattern, now));
   const ready = each.find(r => r.ready)?.ready;
   const marks = each.map(r => r.mark);
-  const dead = (marks.find(m => m && !m.linkOnly) ?? (marks.every(m => m) ? marks[0] : undefined))?.error;
-  return { ...(ready ? { ready } : {}), ...(dead ? { dead } : {}) };
+  const whole = marks.find(m => m && !m.linkOnly)?.error;
+  if (whole) return { ...(ready ? { ready } : {}), dead: whole };
+  const dead = marks.every(m => m) ? marks[0]?.error : undefined;
+  return { ...(ready ? { ready } : {}), ...(dead ? { dead, onIndexersOnly: true as const } : {}) };
 }
 
 /** Whether anything is remembered of a Source for any episode (ready, or dead for every episode): the coarse check

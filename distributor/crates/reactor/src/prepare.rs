@@ -234,6 +234,13 @@ fn archive_refusal(error: &ArchiveError) -> ApiError {
     }
 }
 
+/// A step of an archive's reader. One that panics refuses the Source, as an archive that cannot be read does: the
+/// request is answered, and its reader is not used again.
+fn caught<T>(step: impl FnOnce() -> T) -> Result<T, ApiError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(step))
+        .map_err(|_| unsupported("its archive cannot be read"))
+}
+
 /// Reads the NZB of the request from base64.
 fn read_nzb(asked: &mut PrepareRequest) -> Result<Nzb, ApiError> {
     let text = asked
@@ -1111,7 +1118,7 @@ impl Search<'_> {
         let mut opened = false;
         let mut entries: Vec<rar::Entry> = Vec::new();
         loop {
-            let step = match scanner.next(from, &bytes) {
+            let step = match caught(|| scanner.next(from, &bytes))? {
                 Ok(step) => step,
                 // Bytes after the last file that are no header: some posters' volumes end so.
                 Err(ArchiveError::Corrupt { .. } | ArchiveError::HeaderCrc(_))
@@ -1314,7 +1321,14 @@ impl Search<'_> {
         };
         let (mut from, mut bytes, mut opened) = (0, Vec::new(), false);
         let entries = loop {
-            match reader.next(from, &bytes).map_err(|e| archive_refusal(&e))? {
+            // Off the threads everything else shares: a header of megabytes is unpacked, checked and listed in one go.
+            let step;
+            (reader, bytes, step) = blocking(move || {
+                let step = caught(|| reader.next(from, &bytes));
+                (reader, bytes, step)
+            })
+            .await?;
+            match step?.map_err(|e| archive_refusal(&e))? {
                 sevenzip::Step::Need { offset, len } => {
                     let Some(end) = offset.checked_add(len).filter(|&end| end <= all) else {
                         return Err(unsupported("its archive ends too soon"));
@@ -1636,6 +1650,20 @@ mod tests {
         let at = |s: u64| iso(UNIX_EPOCH + Duration::from_millis(s));
         assert_eq!(at(0), "1970-01-01T00:00:00.000Z");
         assert_eq!(at(1_709_210_096_789), "2024-02-29T12:34:56.789Z");
+    }
+
+    #[test]
+    fn a_reader_step_that_panics_refuses_the_source() {
+        assert_eq!(caught(|| 7).ok(), Some(7));
+        let refused = caught(|| -> u8 { panic!("a reader's own fault") }).expect_err("refused");
+        assert_eq!(
+            (refused.status, refused.reason, refused.is_bad_source),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_archive",
+                true
+            )
+        );
     }
 
     #[test]

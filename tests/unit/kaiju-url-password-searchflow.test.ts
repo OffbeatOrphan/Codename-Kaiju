@@ -9,6 +9,8 @@ import type { AddressInfo } from 'node:net';
 import { captureLogs } from './capture-logs.ts';
 import { redirectConfigDir } from './redirect-config.ts';
 import { badSource, standInReactor, type PrepareAnswer, type PrepareAsked } from './stand-in-reactor.ts';
+import { savedAsLocal } from './local-indexers.ts';
+savedAsLocal('I'); // the stand-in indexers here are on loopback: indexers added at a local address
 
 const redirected = redirectConfigDir('ck-url-password-');
 const { createKaijuBackend, setKaijuBackendForTests } = await import('../../src/backends/index.ts');
@@ -196,7 +198,7 @@ test('the hand-off gives a short one back by the same length', async () => {
   answers.set(title, { name: 'Moana.2016.mkv', archiveKind: 'encrypted', durationSec: 5000 });
   const asked: number[] = [];
   await captureLogs(() => assert.rejects(
-    backend.prepare({ nzbUrl: `${site}/x?password=w`, title }, { goesLast: s => { asked.push(s); return true; } }), { name: 'GoesLastError' }));
+    backend.prepare({ nzbUrl: `${site}/x?password=w`, title, indexerName: 'I' }, { goesLast: s => { asked.push(s); return true; } }), { name: 'GoesLastError' }));
   assert.deepEqual(asked, [5000]);
 });
 
@@ -228,7 +230,7 @@ test('nothing in the app refuses an archive by its names: each goes to the React
 test('a wrong password is the Reactor\'s word: the Source is bad for its own reason', async () => {
   const title = 'Film.Wrong.2024';
   answers.set(title, badSource('wrong_password'));
-  await captureLogs(() => assert.rejects(backend.check!({ nzbUrl: `${site}/w?password=no`, title }), { isBadSource: true, reason: 'wrong_password' } as object));
+  await captureLogs(() => assert.rejects(backend.check!({ nzbUrl: `${site}/w?password=no`, title, indexerName: 'I' }), { isBadSource: true, reason: 'wrong_password' } as object));
 });
 
 test('uppercase and mixed-case <HEAD> and <META TYPE="PASSWORD"> tags still extract the NZB\'s own password', async () => {

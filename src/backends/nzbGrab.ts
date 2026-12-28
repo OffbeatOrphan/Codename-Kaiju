@@ -8,6 +8,7 @@
 import { config as globalConfig } from '../config/index.js';
 import { userAgent } from '../userAgent.js';
 import { fetchFromIndexer } from '../indexerFetch.js';
+import { namedIndexerIsLocal } from '../indexers/indexerPlace.js';
 import { getCachedNzbContent, cacheNzbContent } from '../health/nzbContentCache.js';
 import { trackGrab } from '../statsTracker.js';
 import { sourceFailure, isSourceFailure } from './types.js';
@@ -78,9 +79,13 @@ export async function grabNzb(
         headers: { 'User-Agent': downloadUserAgent },
         signal: controller.signal,
         maxBytes: limits.nzbBytes,
+        local: await namedIndexerIsLocal(indexerName),
       });
       if (nzbResponse.ok) body = await nzbResponse.text();
-      else status = { code: nzbResponse.status, text: `${nzbResponse.status} ${nzbResponse.statusText}`.trim() };
+      else {
+        status = { code: nzbResponse.status, text: `${nzbResponse.status} ${nzbResponse.statusText}`.trim() };
+        nzbResponse.discard(); // its body says nothing we read: let go of the connection
+      }
     } catch (err) {
       if (stop?.aborted) throw stopped();
       // An NZB past the limit is not read on: this Source is skipped, the viewer goes on to the next.

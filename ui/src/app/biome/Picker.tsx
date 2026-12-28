@@ -183,22 +183,25 @@ export function Picker<T extends string>({ options, more, value, onChange, any, 
                         role="group"
                         aria-label={nameOf(pick)}
                         onPointerDown={grab(pick)}
-                        className={cn(cardLook, 'cursor-grab [-webkit-touch-callout:none]', carried?.pick === pick && 'cursor-grabbing opacity-40')}
+                        className={cn(cardLook, 'cursor-grab flex-wrap [-webkit-touch-callout:none]', carried?.pick === pick && 'cursor-grabbing opacity-40')}
                       >
-                        <span className="mr-2 min-w-0 flex-1 py-1 font-semibold">{nameOf(pick)}</span>
-                        {i > 0 && level.length === 1 && (
-                          <Button
-                            kind="quiet"
-                            data-control={`equal ${pick}`}
-                            aria-label={`${nameOf(pick)}: equal to above (${namesOf(levels[i - 1])})`}
-                            onClick={() => moved(joinAbove(levels, pick), pick, `up ${pick}`)}
-                            className="mr-1.5 text-[13px] font-normal"
-                          >
-                            Equal to above
-                          </Button>
-                        )}
-                        {arrow(pick, 'up')}
-                        {arrow(pick, 'down')}
+                        <span className="mr-2 min-w-0 flex-auto py-1 font-semibold">{nameOf(pick)}</span>
+                        {/* Together, so they go below a name that leaves them no room. */}
+                        <span className="ml-auto flex shrink-0 items-center gap-0.5">
+                          {i > 0 && level.length === 1 && (
+                            <Button
+                              kind="quiet"
+                              data-control={`equal ${pick}`}
+                              aria-label={`${nameOf(pick)}: equal to above (${namesOf(levels[i - 1])})`}
+                              onClick={() => moved(joinAbove(levels, pick), pick, `up ${pick}`, 'sort')}
+                              className="mr-1.5 text-[13px] font-normal"
+                            >
+                              Equal to above
+                            </Button>
+                          )}
+                          {arrow(pick, 'up')}
+                          {arrow(pick, 'down')}
+                        </span>
                       </span>
                     ))}
                   </span>

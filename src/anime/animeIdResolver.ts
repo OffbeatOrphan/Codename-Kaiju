@@ -117,15 +117,13 @@ function resolveEpisodeOffset(
   if (kitsuId) {
     const entries = getKitsuImdbEntries(kitsuId);
     if (entries.length > 0) {
-      // Find the best matching entry for this episode
-      // Entries with fromEpisode tell us where this Kitsu entry starts in TVDB numbering
+      // Find the best matching entry for this episode: fromEpisode is where this Kitsu entry starts in its TVDB season
       const entry = entries.find(e => e.fromSeason !== undefined) || entries[0];
-      if (entry.fromSeason !== undefined && entry.fromEpisode !== undefined) {
-        // Flat episode → season-based: episode offset from the start of this Kitsu entry
-        const adjustedEpisode = flatEpisode - entry.fromEpisode + 1;
-        if (adjustedEpisode > 0) {
-          return { season: entry.fromSeason, episode: adjustedEpisode };
-        }
+      if (entry.fromSeason !== undefined && entry.fromEpisode !== undefined && flatEpisode > 0) {
+        // Specials that do not follow each other are listed one by one (Attack on Titan's go 2 to 6, then 8: 7 is
+        // another entry's); every other entry counts on from where it starts.
+        const episode = entry.imdbEpisodes?.length ? entry.imdbEpisodes[flatEpisode - 1] : entry.fromEpisode + flatEpisode - 1;
+        if (episode > 0) return { season: entry.fromSeason, episode };
       }
     }
   }

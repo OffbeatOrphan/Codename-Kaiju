@@ -19,7 +19,7 @@ export const COLOR_NAMES: Record<Color, string> = {
 };
 export const EXTRA_NAMES: Record<Extra, string> = { hybrid: 'Hybrid', imax: 'IMAX', longer: 'Longer cut', atmos: 'Atmos sound', trusted: 'Trusted group' };
 export const LAST_RESORT_NAMES: Record<LastResort, string> = {
-  cinema: 'Cinema recordings', threeD: '3D', burnedIn: 'Burned-in subtitles', aiUpscale: 'Upscaled by AI', badlyMade: 'Badly made copies',
+  cinema: 'Cinema recordings', threeD: '3D', burnedIn: 'Burned-in subtitles', aiUpscale: 'AI enhanced', badlyMade: 'Badly made copies',
 };
 export const HOLD_ON_NAMES: Record<HoldOn, string> = {
   sharpness: 'Sharpness', source: 'Where it’s from', color: 'Color', best: 'Let Codename: Kaiju find the best pick',
@@ -29,7 +29,7 @@ const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 export const languageName = (code: string) => (code === 'es-419' ? 'Latin American Spanish' : languageNames.of(code) ?? code);
 
 /** Inside a sentence a plain word loses its capital; a name (Remux, Hybrid, IMAX, HBO Max) keeps it. */
-const inside = (words: string) => (/^(Smaller|Streaming|Normal|Longer|Trusted|Any|Below|Burned|Upscaled|Badly|Dubs|Not sure)/.test(words) ? words[0].toLowerCase() + words.slice(1) : words);
+const inside = (words: string) => (/^(Smaller|Streaming|Normal|Longer|Trusted|Any|Below|Burned|Badly|Dubs|Not sure)/.test(words) ? words[0].toLowerCase() + words.slice(1) : words);
 const listed = (words: string[], between = ', ') => words.map((w, i) => (i ? inside(w) : w)).join(between);
 const andList = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 

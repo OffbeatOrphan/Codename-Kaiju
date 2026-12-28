@@ -9,6 +9,7 @@ import { grabRelease, ReleaseGrabError } from '../../src/play/releaseGrab.ts';
 import { recall } from '../../src/play/sourceMemory.ts';
 import { isSourceFailure } from '../../src/backends/types.ts';
 import { captureLogs } from './capture-logs.ts';
+import { savedAsLocal } from './local-indexers.ts';
 
 const VALID_NZB = `<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="&quot;a.mkv&quot;"><segments><segment bytes="1" number="1">a@fake</segment></segments></file></nzb>`;
 
@@ -34,6 +35,7 @@ const run = Math.random().toString(36).slice(2, 8); // Codename: Kaiju's stats a
  *  measured yet, so A's NZB is fetched first. */
 function release(first: string, second: string) {
   const title = `Release.Grab.Test.${++n}.2026.1080p.WEB-DL-GRP`;
+  savedAsLocal(`A${run}-${n}`, `B${run}-${n}`); // the stand-in is on loopback: indexers added at a local address
   const sources = [
     { nzbUrl: `${base}${first}?n=${n}&i=a`, title, indexerName: `A${run}-${n}`, size: 1000 },
     { nzbUrl: `${base}${second}?n=${n}&i=b`, title, indexerName: `B${run}-${n}`, size: 1000 },

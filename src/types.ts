@@ -49,6 +49,11 @@ export interface UsenetIndexer {
   /** A backup indexer: Kaiju Search asks it for a title only when the others found no sure Source the
    *  list keeps. Off when absent. */
   backup?: boolean;
+  /** Whether the owner added it at an address on this computer or the home network (a name: with a local address among
+   *  those it has): only then may its redirects and
+   *  NZB links lead to such addresses. Settled when it is added or its address edited; an entry without it is settled
+   *  once from its address (src/indexers/indexerPlace.ts). */
+  local?: boolean;
 }
 
 // Discovered indexer capabilities from Newznab ?t=caps endpoint

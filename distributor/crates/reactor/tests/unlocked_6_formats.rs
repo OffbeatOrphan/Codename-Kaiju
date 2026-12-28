@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -16,7 +16,7 @@ use cbc::cipher::block_padding::NoPadding;
 use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
 use infinidysk_archive::crypt::{Kdf, Key};
 use serde_json::{Value, json};
-use stream_world::{Answer, Provider, read, same, video};
+use stream_world::{Answer, Provider, World, read, same, video};
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 
@@ -448,6 +448,30 @@ fn seven(lock: Lock, cost: u8) -> Vec<u8> {
     .concat()
 }
 
+/// A 7z that is its header alone, not packed.
+fn seven_of(head: &[u8]) -> Vec<u8> {
+    let start = [
+        &0_u64.to_le_bytes()[..],
+        &(head.len() as u64).to_le_bytes(),
+        &crc32fast::hash(head).to_le_bytes(),
+    ]
+    .concat();
+    [
+        &b"7z\xbc\xaf\x27\x1c\x00\x04"[..],
+        &crc32fast::hash(&start).to_le_bytes(),
+        &start,
+        head,
+    ]
+    .concat()
+}
+
+/// A 7z number of four bytes.
+fn number(n: usize) -> Vec<u8> {
+    let n = u32::try_from(n).expect("small").to_le_bytes();
+    assert_eq!(n[3], 0, "three bytes hold it");
+    [&[0xe0][..], &n[..3]].concat()
+}
+
 fn named(data: Vec<Vec<u8>>, name: impl Fn(usize) -> String) -> Files {
     data.into_iter()
         .enumerate()
@@ -766,6 +790,109 @@ async fn what_cannot_be_streamed_is_refused_at_once() {
         p.refuses(inner, &files, json!({}), "unsupported_archive")
             .await;
     }
+}
+
+/// The first encrypted header of a RAR5 says how long it is in a number of up to ten bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_encrypted_header_that_says_it_is_longer_than_any_file_is_refused() {
+    let p = Program::start().await;
+    let (salt, iv) = ([3; 16], [9; 16]);
+    let kdf = Kdf::Rar5 {
+        salt,
+        lg2: 8,
+        check: None,
+    };
+    let key = kdf.derive(WORD).expect("a key").key;
+    // Lengths that no header has.
+    for size in [u64::MAX - 12, u64::MAX] {
+        let mut vol = rar5(50_000, Lock::Headers, 8).remove(0);
+        // After the signature and the header that says the rest are encrypted: the IV, then the first of them.
+        assert_eq!(vol[34..50], iv);
+        let mut first = [0x80; 16];
+        for (i, byte) in first[4..14].iter_mut().enumerate() {
+            *byte |= u8::try_from((size >> (7 * i)) & 0x7f).expect("7 bits");
+        }
+        first[13] &= 0x7f;
+        first[14] = 1;
+        vol.splice(50..66, encrypted(&first, &key, iv));
+        let files = [("x.rar".to_owned(), vol)];
+        p.refuses(&format!("{size}"), &files, word(), "wrong_password")
+            .await;
+    }
+    // It answers on.
+    let files = named(rar5(50_000, Lock::Headers, 8), |_| "x.rar".into());
+    p.plays("after them", &files, word(), "encrypted", &[])
+        .await;
+}
+
+/// A 7z's header says how its folders are cut in substreams once, and their checksums once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_7z_header_that_says_a_thing_twice_is_refused() {
+    let p = Program::start().await;
+    // One folder without a coder, and twice how it is cut in substreams.
+    let cut = vec![1, 4, 7, 11, 1, 0, 0, 12, 0, 8, 0, 8, 0, 0, 0];
+    // One folder of one coder, cut in two substreams of no bytes, and their checksums twice.
+    let mut sums = vec![1, 4, 7, 11, 1, 0, 1, 0, 12, 0, 0, 8, 13, 2, 9, 0, 10, 1];
+    sums.extend([0; 8]);
+    sums.extend([10, 1, 0, 0, 0]);
+    for (what, head) in [("its substreams", cut), ("their checksums", sums)] {
+        let files = [("x.7z".to_owned(), seven_of(&head))];
+        p.refuses(what, &files, json!({}), "unsupported_archive")
+            .await;
+    }
+}
+
+/// One thread runs all of it here, as on a computer with one processor. The header is a long one: 1.6 million packed
+/// streams, and 20 times that none of them has a checksum.
+#[tokio::test]
+async fn what_else_runs_gets_its_turn_while_a_long_7z_header_is_read() {
+    let world = World::new().await;
+    let streams = 1_600_000;
+    let mut head = [vec![1, 4, 6, 0], number(streams)].concat();
+    for _ in 0..20 {
+        head.extend([10, 0]);
+        head.extend(vec![0; streams / 8]);
+    }
+    head.extend([0, 0, 0]);
+    let posted = world.provider.post("long-", &seven_of(&head), 400_000);
+    let mut nzb = "<nzb><file subject='\"x.7z\" yEnc (1/9)'><segments>".to_owned();
+    for (i, piece) in posted.items.iter().enumerate() {
+        let (bytes, id) = (piece.size + 20, &piece.id);
+        write!(
+            nzb,
+            "<segment bytes='{bytes}' number='{}'>{id}</segment>",
+            i + 1
+        )
+        .expect("text");
+    }
+    nzb += "</segments></file></nzb>";
+    let asked = json!({
+        "jobId": "long", "key": "long", "lane": "blocking", "release": {"title": "a1b2c3 obfuscated"},
+        "nzb": base64::engine::general_purpose::STANDARD.encode(nzb),
+    });
+    // A task asks for its turn every 2 ms, and notes when it had one, and the longest it went without.
+    let since = Instant::now();
+    let micros = move || u64::try_from(since.elapsed().as_micros()).expect("a short test");
+    let (last, longest) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let (had, went) = (Arc::clone(&last), Arc::clone(&longest));
+    let turns = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            let now = micros();
+            went.fetch_max(now - had.swap(now, SeqCst), SeqCst);
+        }
+    });
+    let said = world.post("/v1/prepare", &asked).await;
+    turns.abort();
+    // The turn it still waits for at the end counts too.
+    let took = micros();
+    let longest = longest.load(SeqCst).max(took - last.load(SeqCst));
+    // It lists no file.
+    assert_eq!(said.reason(), (422, "no_video".to_owned(), true));
+    assert!(
+        longest < took / 4,
+        "of the {took} microseconds it took, a turn was waited {longest} for"
+    );
 }
 
 /// Its key takes far longer than the test: only a derivation that is given up ends.

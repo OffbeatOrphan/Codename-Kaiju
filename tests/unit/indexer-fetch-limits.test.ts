@@ -14,6 +14,7 @@ import { UsenetSearcher } from '../../src/parsers/usenetSearcher.ts';
 import { fetchIndexerCaps } from '../../src/parsers/newznabClient.ts';
 import { runTestSearch } from '../../src/parsers/indexerTestSearch.ts';
 import { captureLogs } from './capture-logs.ts';
+import { savedAsLocal } from './local-indexers.ts';
 
 const CAP = 64 * 1024;
 const SIZES = [0, CAP - 1, CAP, CAP + 1] as const;
@@ -77,6 +78,7 @@ before(async () => {
   base = `http://127.0.0.1:${(indexer.address() as { port: number }).port}`;
   limits.nzbBytes = CAP;
   limits.indexerAnswerBytes = CAP;
+  savedAsLocal('FakeIndexer'); // the stand-in is on loopback: an indexer added at a local address
 });
 after(() => {
   limits.nzbBytes = saved.nzb; limits.indexerAnswerBytes = saved.answer;
@@ -130,14 +132,14 @@ for (const sending of SENDINGS) {
     });
 
     test(`the settings' test search with an answer of ${bytes} bytes (limit ${CAP}, sent ${sending})`, async () => {
-      const r = await runTestSearch(fetchFromIndexer, `${base}/rss/${bytes}/${sending}`, 'k', 'ua');
+      const r = await runTestSearch(fetchFromIndexer, `${base}/rss/${bytes}/${sending}`, 'k', 'ua', true);
       if (bytes === CAP + 1) { assert.equal(r.ok, false); assert.match(r.message, /larger than the app reads/); }
       else if (bytes === 0) { assert.equal(r.ok, false); assert.match(r.message, /didn't answer as a Newznab indexer/); }
       else { assert.equal(r.ok, true, r.message); assert.equal(r.results, 1); }
     });
 
     test(`the capabilities answer of ${bytes} bytes (limit ${CAP}, sent ${sending})`, async () => {
-      const ask = () => captureLogs(() => fetchIndexerCaps(`${base}/caps/${bytes}/${sending}`, 'k'));
+      const ask = () => captureLogs(() => fetchIndexerCaps(`${base}/caps/${bytes}/${sending}`, 'k', true));
       if (bytes === CAP + 1) await assert.rejects(ask, /maxContentLength/);
       else if (bytes === 0) await assert.rejects(ask, (e: Error) => !/maxContentLength/.test(e.message));
       else await ask();
@@ -176,12 +178,12 @@ for (const hops of [0, 4, 5, 6]) {
   });
 
   test(`the settings' test search behind ${hops} redirects ${followed ? 'passes' : 'fails'}`, async () => {
-    const r = await runTestSearch(fetchFromIndexer, hopsTo(hops, 'rss/1000/with-length'), 'k', 'ua');
+    const r = await runTestSearch(fetchFromIndexer, hopsTo(hops, 'rss/1000/with-length'), 'k', 'ua', true);
     assert.equal(r.ok, followed, r.message);
   });
 
   test(`the capabilities behind ${hops} redirects ${followed ? 'are read' : 'are not'}`, async () => {
-    const ask = () => captureLogs(() => fetchIndexerCaps(hopsTo(hops, 'caps/1000/with-length'), 'k'));
+    const ask = () => captureLogs(() => fetchIndexerCaps(hopsTo(hops, 'caps/1000/with-length'), 'k', true));
     if (followed) await ask(); else await assert.rejects(ask, /redirect/i);
   });
 }
@@ -278,7 +280,7 @@ for (const address of NOT_WEB) {
   });
   test(`a redirect to a ${scheme}: address is not followed, by a grab or by a search`, async () => {
     const to = `${base}/to/${encodeURIComponent(address)}`;
-    await assert.rejects(() => fetchFromIndexer(to), /http or https/);
+    await assert.rejects(() => fetchFromIndexer(to, { local: true }), /http or https/);
     const { found, failure } = await search(to);
     assert.equal(found, 0);
     assert.match(failure ?? '', /http or https/);
@@ -290,10 +292,10 @@ for (const address of NOT_WEB) {
 test('an already-stopped request rejects with the stop\'s reason and never reaches the indexer', async () => {
   asked.length = 0;
   const reason = new Error('the Walk ended');
-  await assert.rejects(() => fetchFromIndexer(`${base}/nzb/1000/with-length`, { signal: AbortSignal.abort(reason) }), (e: unknown) => e === reason);
+  await assert.rejects(() => fetchFromIndexer(`${base}/nzb/1000/with-length`, { signal: AbortSignal.abort(reason), local: true }), (e: unknown) => e === reason);
   assert.deepEqual(asked, []);
 });
 
 test('a request that times out rejects as a TimeoutError', async () => {
-  await assert.rejects(() => fetchFromIndexer(`${base}/hang`, { signal: AbortSignal.timeout(100) }), { name: 'TimeoutError' });
+  await assert.rejects(() => fetchFromIndexer(`${base}/hang`, { signal: AbortSignal.timeout(100), local: true }), { name: 'TimeoutError' });
 });

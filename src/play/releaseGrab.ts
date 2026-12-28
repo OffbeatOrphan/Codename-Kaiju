@@ -124,6 +124,11 @@ export async function grabRelease(
  */
 export function markSourceAlone(release: GrabbedRelease, source: RememberedSource, play: PlayContext | undefined, dead: ReturnType<typeof sourceFailure>): string[] {
   remember({ source, play, dead, everyEpisode: !dead.isEpisodeSpecific, linkOnly: true });
+  return indexersLeft(release, play);
+}
+
+/** The indexers whose Sources of the Release are not dead. */
+export function indexersLeft(release: GrabbedRelease, play: PlayContext | undefined): string[] {
   return sourcesOf(release).filter(s => !recall({ nzbUrl: s.nzbUrl, title: s.title }, play).dead).map(s => s.indexerName ?? '');
 }
 

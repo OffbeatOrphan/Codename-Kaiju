@@ -14,6 +14,8 @@ import { redirectConfigDir } from './redirect-config.ts';
 import { reactorForUnitTest } from '../integration/parity/reactor-binary.mjs';
 import { captureLogs } from './capture-logs.ts';
 import { standInReactor, until, type PrepareAnswer } from './stand-in-reactor.ts';
+import { savedAsLocal } from './local-indexers.ts';
+savedAsLocal('IdxA', 'RealIdx'); // the stand-in indexers here are on loopback: indexers added at a local address
 
 redirectConfigDir('ck-s3-holes-');
 process.env.BACKEND_ID = 'kaiju';

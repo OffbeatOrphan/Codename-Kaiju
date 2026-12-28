@@ -320,9 +320,10 @@ impl Scanner {
         let len = |first: &[u8; BLOCK]| {
             let (size, size_len) = peek_vint(&first[4..])?;
             let (kind, _) = peek_vint(first.get(4 + size_len..)?)?;
-            (1..=5)
-                .contains(&kind)
-                .then_some(4 + size_len as u64 + size)
+            if !(1..=5).contains(&kind) {
+                return None;
+            }
+            size.checked_add(4 + size_len as u64)
         };
         match self.decrypt_header(b, kdf.clone(), BLOCK, len)? {
             Ok((plain, disk)) => {
@@ -336,8 +337,8 @@ impl Scanner {
     /// Parses one plaintext header block (CRC, size, header) that takes `disk` bytes
     /// in the volume.
     fn rar5_block(&mut self, block: &[u8], disk: u64) -> Result<Parsed, Error> {
-        let (_, size_len) = peek_vint(&block[4..]).ok_or_else(|| self.corrupt("header size"))?;
-        let header = &block[4..];
+        let header = block.get(4..).ok_or_else(|| self.corrupt("header size"))?;
+        let (_, size_len) = peek_vint(header).ok_or_else(|| self.corrupt("header size"))?;
         if !crate::crc_ok(
             crc32(0, header),
             u32::from_le_bytes([block[0], block[1], block[2], block[3]]),

@@ -12,6 +12,7 @@ import type { IndexerCaps, UsenetIndexer } from '../types.js';
 import { asRead } from '../config/capsMigration.js';
 import { configData, updateIndexer } from '../config/index.js';
 import { fetchIndexerCaps } from '../parsers/newznabClient.js';
+import { indexerIsLocal } from '../indexers/indexerPlace.js';
 
 /** How long after a fetch the indexer answered an indexer whose caps are still unknown is not asked for them again. */
 export const CAPS_RETRY_MS = 60 * 60 * 1000;
@@ -44,7 +45,7 @@ function keepInConfig(asked: UsenetIndexer) {
 }
 
 const defaults: CapsKeeperDeps = {
-  fetchCaps: i => fetchIndexerCaps(i.url, i.apiKey),
+  fetchCaps: async i => fetchIndexerCaps(i.url, i.apiKey, await indexerIsLocal(i)),
   now: () => Date.now(),
 };
 

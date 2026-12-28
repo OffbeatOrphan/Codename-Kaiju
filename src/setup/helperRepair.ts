@@ -24,6 +24,8 @@ const DEAD_LOOKS = 10;
 const HOUR_MS = 3_600_000;
 
 const RELEASES_LIST = 'https://api.github.com/repos/OffbeatOrphan/Codename-Kaiju/releases';
+/** Where the repair line downloads the Version's program from. Only the code says it (DEVELOPING.md, "Before the repo moves or goes private"). */
+const REPAIR_FROM = 'https://github.com/OffbeatOrphan/Codename-Kaiju/releases/download';
 /** The helper's three files, with the most bytes each may have (as installer/rescue.py's LIMITS). */
 const FILES = { 'codename_kaiju.py': 5 << 20, 'codename-kaiju-version.json': 64 << 10, 'codename-kaiju-version.json.sig': 4 << 10 };
 const LIST_BYTES = 10 << 20;
@@ -70,14 +72,16 @@ export class HelperRepair {
 
   /**
    * The newest Version's program with `repair <tag>`: the last one fetched or the one being updated to (`to`),
-   * whichever is higher, but never older than the one that runs. Only a tag and a repo name of the right form go into it, as it runs with sudo. The program it fetches is GitHub's, as the install's is; it checks the Version's signature with the rescue program on the laptop before it downloads or puts in anything else (installer/codename_kaiju.py, repair).
+   * whichever is higher, but never older than the one that runs. The line runs with sudo, so its address is the one
+   * written here (REPAIR_FROM) and nothing from the settings folder goes into it but a Version's number. The program
+   * checks the Version's signature with the rescue program on the laptop before it downloads or puts in anything else
+   * (installer/codename_kaiju.py, repair).
    */
   repairLine(to?: string): string {
     const { tag } = this.tried;
     const fetched = typeof tag === 'string' && tag.startsWith('v') ? tag.slice(1) : undefined;
     const known = 'v' + [fetched, to].reduce<string>((best, v) => (v !== undefined && isNewer(v, best) ? v : best), this.version);
-    const repo = /^https:\/\/api\.github\.com\/repos\/([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+)\/releases$/.exec(this.place())?.[1] ?? 'OffbeatOrphan/Codename-Kaiju';
-    const url = `https://github.com/${repo}/releases/download/${known}/codename_kaiju.py`;
+    const url = `${REPAIR_FROM}/${known}/codename_kaiju.py`;
     return `python3 -I -c "import urllib.request; urllib.request.urlretrieve('${url}', 'codename_kaiju.py')" && sudo python3 -I codename_kaiju.py repair ${known}`;
   }
 
@@ -106,7 +110,7 @@ export class HelperRepair {
     return path.join(this.configDir, name);
   }
 
-  /** Where the Releases list is, as the helper last wrote it. */
+  /** Where the Releases list is, as the helper last wrote it. What is fetched from there is left for the rescue program, which checks its signature. */
   private place(): string {
     const { place } = readJson(this.file(NEWEST_FILE));
     return typeof place === 'string' && /^https?:\/\//.test(place) ? place : RELEASES_LIST;

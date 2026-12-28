@@ -381,6 +381,201 @@ async fn a_login_whose_plan_is_full_is_tested_without_one_more_connection() {
     assert_eq!(provider.seen.peak.load(SeqCst), 1);
 }
 
+/// What a login test of `login` says, as `ok` and the number of the provider's answer.
+async fn tested(inside: &Inside, login: &Value) -> (Value, Value) {
+    let said = inside
+        .ask("POST", "/v1/login-test", login.to_string().as_bytes())
+        .await;
+    assert_eq!(said.0, 200, "{}", said.1);
+    (said.1["ok"].clone(), said.1["code"].clone())
+}
+
+/// The saved account with another password, another certificate check and another port: the plan is the account's.
+#[tokio::test]
+async fn a_changed_login_of_a_saved_account_is_tested_within_its_plan() {
+    let provider = provider::start(Rules {
+        plan: 1,
+        ..Rules::default()
+    });
+    let second_port = provider.another_port(Rules::default());
+    let inside = Inside::start(Arc::new(NoopRepair));
+    let mut one = spec("one", provider.port, 1);
+    one["host"] = "localhost".into();
+    inside.configure(&json!({"providers": [one]})).await;
+    let with = |name: &str, value: Value| {
+        let mut login = one.clone();
+        login[name] = value;
+        login
+    };
+    for (what, login, said) in [
+        (
+            "password",
+            with("password", "another".into()),
+            (false.into(), 481.into()),
+        ),
+        (
+            "certificate check",
+            with("verifyTls", false.into()),
+            (true.into(), Value::Null),
+        ),
+        (
+            "port",
+            with("port", second_port.into()),
+            (true.into(), Value::Null),
+        ),
+        (
+            "host, written otherwise",
+            with("host", " LocalHost".into()),
+            (true.into(), Value::Null),
+        ),
+    ] {
+        // The one connection of the plan is open, without work.
+        let stat = inside.app.usenet.stat(Lane::Blocking, "here@x").await;
+        stat.unwrap();
+        assert_eq!(provider.seen.open.load(SeqCst), 1, "{what}");
+        assert_eq!(tested(&inside, &login).await, said, "{what}");
+        let (peak, refused) = (&provider.seen.peak, &provider.seen.refused);
+        assert_eq!((peak.load(SeqCst), refused.load(SeqCst)), (1, 0), "{what}");
+        // A connection whose login it refused is closed without a goodbye: the provider sees that a moment later.
+        until(|| provider.seen.open.load(SeqCst) == 0).await;
+    }
+    // The pool works on with the saved login.
+    let stat = inside.app.usenet.stat(Lane::Blocking, "here@x").await;
+    stat.unwrap();
+}
+
+#[tokio::test]
+async fn a_changed_login_is_tested_after_the_work_of_the_one_connection_not_in_its_place() {
+    let provider = provider::start(Rules {
+        plan: 1,
+        late: Duration::from_millis(700),
+        ..Rules::default()
+    });
+    let inside = Inside::start(Arc::new(NoopRepair));
+    let one = spec("one", provider.port, 1);
+    inside.configure(&json!({"providers": [one]})).await;
+    let mut login = one.clone();
+    login["verifyTls"] = false.into();
+    let (body, said) = tokio::join!(
+        inside.app.usenet.body(Lane::Blocking, "slow-film@x", None),
+        async {
+            until(|| provider.seen.asked.lock().unwrap().len() == 1).await;
+            tested(&inside, &login).await
+        }
+    );
+    assert_eq!(&body.unwrap().data[..], BYTES);
+    assert_eq!(said, (true.into(), Value::Null));
+    // The article was asked for once: its connection was not closed under it.
+    assert_eq!(provider.seen.asked.lock().unwrap().len(), 1);
+    let (peak, refused) = (&provider.seen.peak, &provider.seen.refused);
+    assert_eq!((peak.load(SeqCst), refused.load(SeqCst)), (1, 0));
+}
+
+/// Nothing is open yet: the test's connection and the pool's first are asked for at once.
+#[tokio::test]
+async fn a_changed_login_and_the_pools_first_connection_share_a_plan_of_one() {
+    let provider = provider::start(Rules {
+        plan: 1,
+        ..Rules::default()
+    });
+    let inside = Inside::start(Arc::new(NoopRepair));
+    let one = spec("one", provider.port, 1);
+    inside.configure(&json!({"providers": [one]})).await;
+    let mut login = one.clone();
+    login["verifyTls"] = false.into();
+    let (said, stat) = tokio::join!(
+        tested(&inside, &login),
+        inside.app.usenet.stat(Lane::Blocking, "here@x")
+    );
+    assert_eq!(said, (true.into(), Value::Null));
+    stat.unwrap();
+    let (peak, refused) = (&provider.seen.peak, &provider.seen.refused);
+    assert_eq!((peak.load(SeqCst), refused.load(SeqCst)), (1, 0));
+}
+
+/// Work that goes on for longer than a login test waits for a place.
+#[tokio::test]
+async fn a_changed_login_is_not_tested_while_every_connection_has_work() {
+    let provider = provider::start(Rules {
+        plan: 1,
+        late: Duration::from_secs(7),
+        ..Rules::default()
+    });
+    let inside = Inside::start(Arc::new(NoopRepair));
+    let one = spec("one", provider.port, 1);
+    inside.configure(&json!({"providers": [one]})).await;
+    let mut login = one.clone();
+    login["password"] = "another".into();
+    let (body, said) = tokio::join!(
+        inside.app.usenet.body(Lane::Blocking, "slow-film@x", None),
+        async {
+            until(|| provider.seen.asked.lock().unwrap().len() == 1).await;
+            inside
+                .ask("POST", "/v1/login-test", login.to_string().as_bytes())
+                .await
+        }
+    );
+    assert_eq!(&body.unwrap().data[..], BYTES);
+    assert_eq!(
+        said,
+        (
+            200,
+            json!({"ok": false, "message": "Every connection of this account is in use. Try again in a moment."})
+        )
+    );
+    assert_eq!(provider.seen.asked.lock().unwrap().len(), 1);
+    let (peak, refused) = (&provider.seen.peak, &provider.seen.refused);
+    assert_eq!((peak.load(SeqCst), refused.load(SeqCst)), (1, 0));
+}
+
+/// A provider that counts a connection for a while after its goodbye says "too many" to the one that takes its place.
+#[tokio::test]
+async fn a_changed_login_is_tried_again_while_the_provider_still_counts_the_closed_connection() {
+    let provider = provider::start(Rules {
+        plan: 1,
+        lingers: Duration::from_millis(400),
+        ..Rules::default()
+    });
+    let inside = Inside::start(Arc::new(NoopRepair));
+    let one = spec("one", provider.port, 1);
+    inside.configure(&json!({"providers": [one]})).await;
+    let stat = inside.app.usenet.stat(Lane::Blocking, "here@x").await;
+    stat.unwrap();
+    let mut login = one.clone();
+    login["verifyTls"] = false.into();
+    assert_eq!(tested(&inside, &login).await, (true.into(), Value::Null));
+}
+
+/// Another name at the same server, and the same name at another server: neither is the saved account.
+#[tokio::test]
+async fn another_account_is_tested_on_its_own_plan() {
+    let ours = provider::start(Rules {
+        plan: 1,
+        ..Rules::default()
+    });
+    let theirs = provider::start(Rules {
+        plan: 1,
+        ..Rules::default()
+    });
+    let inside = Inside::start(Arc::new(NoopRepair));
+    // The saved account is at `localhost`, the other one at the same computer's number.
+    let mut one = spec("one", ours.port, 1);
+    one["host"] = "localhost".into();
+    inside.configure(&json!({"providers": [one]})).await;
+    let stat = inside.app.usenet.stat(Lane::Blocking, "here@x").await;
+    stat.unwrap();
+    let mut other_name = spec("one", theirs.port, 1);
+    other_name["host"] = "localhost".into();
+    other_name["username"] = "someone-else".into();
+    for login in [other_name, spec("one", theirs.port, 1)] {
+        assert_eq!(tested(&inside, &login).await, (true.into(), Value::Null));
+        // Ours kept its connection, and was not asked for another.
+        let seen = (&ours.seen.open, &ours.seen.peak);
+        assert_eq!((seen.0.load(SeqCst), seen.1.load(SeqCst)), (1, 1));
+    }
+    assert_eq!(theirs.seen.peak.load(SeqCst), 1);
+}
+
 #[tokio::test]
 async fn an_empty_config_lets_every_provider_go() {
     let provider = provider::start(Rules::default());

@@ -973,6 +973,14 @@ impl Client {
         Some(result)
     }
 
+    /// One place of the plan of the provider with settings id `key`, for a connection made outside its pool:
+    /// [`Pool::place`](crate::Pool::place). The outer `None` when no provider in use has that id.
+    pub async fn place(&self, key: &str, wait: Duration) -> Option<Option<crate::Place>> {
+        let providers = self.snapshot();
+        let entry = providers.iter().find(|e| e.provider.key == key)?;
+        Some(entry.provider.pool.place(wait).await)
+    }
+
     /// Stops provider pools from accepting work. Waits up to `wait` for handshakes
     /// and sockets to close (including retired and displaced generations); a handshake
     /// finishing later cannot publish a worker.

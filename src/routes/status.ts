@@ -2,7 +2,7 @@
  * Status routes — /api/status/*
  *
  *   GET  /api/status               — the verdict, each connection, recent plays (each with its Device profile's current
- *                                    name, never its install key), today, the version
+ *                                    name, null for a deleted one, never its install key), today, the version
  *                                    (`?fresh=1` checks the connections now instead of using the last minute's check)
  *   POST /api/status/clear-cache   — forget saved searches, remembered Sources and the Backend's cached video; settings stay.
  *   POST /api/status/clear-history — empty the saved plays (Recent plays and Today), nothing else.
@@ -30,7 +30,7 @@ export function createStatusRoutes(deps: StatusDeps): Router {
     try {
       const connections = await getConnections({ fresh: req.query.fresh === '1' });
       const plays = recentPlays().map(({ profileKey, ...p }) =>
-        profileKey ? { ...p, profile: deps.profileNameOf(profileKey) ?? 'A deleted profile' } : p);
+        profileKey ? { ...p, profile: deps.profileNameOf(profileKey) ?? null } : p);
       res.json({ verdict: verdictOf(connections), connections, plays, today: todayOf(), version: deps.version, cachesVideo: getActiveBackend().clearCache !== undefined });
     } catch (error) {
       res.status(500).json({ error: (error as Error).message });

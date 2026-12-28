@@ -39,7 +39,10 @@ try {
   assert.equal(parsed.total,1);assert.equal(parsed.results[0].title,title);assert.equal(parsed.results[0].size,advertisedSize);
   report.stages.push('the app\'s Newznab XML parsing');
   const {deduplicateAndPreFilter,applyUserFilters}=await load('addon/resultProcessor');
-  const pre=deduplicateAndPreFilter(parsed.results);
+  // The fake indexer is on loopback: saved as one the owner added at a local address, and its results named for it,
+  // as Kaiju Search names them. Only such an indexer's NZB link is fetched from a local address.
+  configData.indexers=[{name:'Fake',url:fake+'/api',apiKey:'synthetic',enabled:true,local:true}];
+  const pre=deduplicateAndPreFilter(parsed.results.map(r=>({...r,indexerName:'Fake'})));
   const filtered=applyUserFilters(pre.results,pre.deprioritizedPacks,{quiet:true});
   assert.equal(filtered.length,1);report.stages.push('the app\'s result processing/filtering');
   const {default:express}=await import(root+'/node_modules/express/index.js');

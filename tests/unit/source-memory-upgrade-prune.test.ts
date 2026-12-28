@@ -57,6 +57,8 @@ const { sourceFailure } = await import('../../src/backends/types.ts');
 const { config, configData } = await import('../../src/config/index.ts');
 const { getSessionPromise, playEntryFromCandidates } = await import('../../src/play/playEntry.ts');
 const { makePlayContext } = await import('../../src/play/playContext.ts');
+const { savedAsLocal } = await import('./local-indexers.ts');
+savedAsLocal('I'); // the stand-in indexer here is on loopback: an indexer added at a local address
 
 // The Play entry's side: an indexer that hands out any NZB, and a stand-in Yamata Reactor.
 const indexer = http.createServer((req, res) => {

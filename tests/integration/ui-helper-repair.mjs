@@ -190,7 +190,7 @@ try {
     assert.deepEqual([listAsked - before, fs.existsSync(left)], [1, false]);
   });
 
-  await check('the list is read where the helper last said it is, and nothing but a repo\'s name goes from there into the line', async () => {
+  await check('the list is read where the helper last said it is, and nothing but the Version\'s number goes from the settings folder into the line', async () => {
     listUp = true;
     fs.writeFileSync(config + '/newest-version.json', JSON.stringify({ version: null, place: `${gh}/moved';reboot;'/releases` }));
     releases = [release('v0.1.8')];
@@ -198,6 +198,9 @@ try {
     await until('the line', async () => (await line()) !== null);
     assert.equal(leftFrom()[0].split('/')[0], 'v0.1.8');
     assert.ok(!(await line()).includes('reboot'));
+    // A place of GitHub's form with another repo's name: the line keeps the address written in the code.
+    fs.writeFileSync(config + '/newest-version.json', JSON.stringify({ version: null, place: 'https://api.github.com/repos/Someone-Else/Other-Repo/releases' }));
+    assert.equal(await line(), `python3 -I -c "import urllib.request; urllib.request.urlretrieve('https://github.com/OffbeatOrphan/Codename-Kaiju/releases/download/v0.1.8/codename_kaiju.py', 'codename_kaiju.py')" && sudo python3 -I codename_kaiju.py repair v0.1.8`);
   });
   report.status = report.results.every((r) => r.status === 'pass') ? 'pass' : 'fail';
 } catch (e) {

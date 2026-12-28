@@ -90,7 +90,7 @@ test('a Release whose known links were gone is grabbed again when a late copy jo
   walk.start();
   assert.deepEqual(kinds(walk.on({ type: 'grabFailed', index: 0, badSource: true, linkGone: true, refused: [] })), [],
     'not marked dead by the Walk (the grab marked each gone link), and no end: more may come');
-  assert.deepEqual(kinds(walk.on({ type: 'joined', index: 0 })), ['grab 0'], 'its new Source is grabbed');
+  assert.deepEqual(kinds(walk.on({ type: 'joined', indexes: [0] })), ['grab 0'], 'its new Source is grabbed');
   walk.on({ type: 'grabbed', index: 0 });
   assert.deepEqual(kinds(walk.on({ type: 'checked', index: 0, verdict: 'healthy' })), ['prepare 0']);
   assert.deepEqual(kinds(walk.on({ type: 'prepared', index: 0, videoPath: '/v/a.mkv' })), ['settle 0']);
@@ -101,7 +101,7 @@ test('a late copy joining a Release whose grab failed otherwise does not grab it
   const { walk } = walkOver(['sure'], 1);
   walk.start();
   assert.deepEqual(kinds(walk.on({ type: 'grabFailed', index: 0, badSource: true, refused: [] })), ['markDead 0']);
-  assert.deepEqual(kinds(walk.on({ type: 'joined', index: 0 })), []);
+  assert.deepEqual(kinds(walk.on({ type: 'joined', indexes: [0] })), []);
   assert.deepEqual(kinds(walk.on({ type: 'closed' })), ['settleNone ran-out']);
 });
 
@@ -124,7 +124,7 @@ test('a Release whose last NZB has a hole is grabbed again only when a late copy
   walk.start();
   walk.on({ type: 'grabbed', index: 0 });
   assert.deepEqual(kinds(walk.on({ type: 'checked', index: 0, verdict: 'blocked', left: [] })), []);
-  assert.deepEqual(kinds(walk.on({ type: 'joined', index: 0 })), ['grab 0']);
+  assert.deepEqual(kinds(walk.on({ type: 'joined', indexes: [0] })), ['grab 0']);
 });
 
 test('a Release is not grabbed again from an indexer that refused earlier in the Walk', () => {
@@ -142,7 +142,7 @@ test('a Release with a hole on one indexer and its link gone on the next is grab
   walk.on({ type: 'checked', index: 0, verdict: 'blocked', left: ['B'] });
   // B's link is gone: the grab marked it, and says neither bad Release nor linkGone, as it passed A's dead Source by.
   assert.deepEqual(kinds(walk.on({ type: 'grabFailed', index: 0, badSource: false, refused: [] })), []);
-  assert.deepEqual(kinds(walk.on({ type: 'joined', index: 0 })), ['grab 0']);
+  assert.deepEqual(kinds(walk.on({ type: 'joined', indexes: [0] })), ['grab 0']);
 });
 
 test('a Release with a hole on one indexer and bad on the next is not grabbed again for a late copy', () => {
@@ -155,6 +155,6 @@ test('a Release with a hole on one indexer and bad on the next is not grabbed ag
     walk.on({ type: 'grabbed', index: 0 });
     walk.on({ type: 'checked', index: 0, verdict: 'blocked', left: ['B'] });
     assert.deepEqual(kinds(bad(walk)), ['markDead 0'], 'the Release is bad');
-    assert.deepEqual(kinds(walk.on({ type: 'joined', index: 0 })), []);
+    assert.deepEqual(kinds(walk.on({ type: 'joined', indexes: [0] })), []);
   }
 });

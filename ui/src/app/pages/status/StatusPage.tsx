@@ -243,11 +243,11 @@ function RecentPlays({ data, now, onCleared }: { data: StatusData | null; now: n
                 <span className="[overflow-wrap:anywhere]">
                   <span className="font-semibold">{p.title}</span>
                   {p.by === 'try-it' && <span className="text-[13px] whitespace-nowrap text-text-muted"> · Poke the Beast</span>}
-                  {p.profile && (
+                  {p.profile !== undefined && (
                     <span className="text-[13px] text-text-muted">
                       {' · '}
-                      <span className="sr-only">Biome </span>
-                      <span className="[overflow-wrap:anywhere]">{p.profile}</span>
+                      {p.profile !== null && <span className="sr-only">Biome </span>}
+                      <span className="[overflow-wrap:anywhere]">{p.profile ?? 'A deleted Biome'}</span>
                     </span>
                   )}
                 </span>

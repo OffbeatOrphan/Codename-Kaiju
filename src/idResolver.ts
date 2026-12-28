@@ -13,11 +13,30 @@ import { config } from './config/index.js';
 import { SEARCH_SWITCHES } from './config/searchSwitches.js';
 import { tvdbLoginBody } from './lookups/keyTests.js';
 import { timeTitleRequest } from './utils/stepTiming.js';
+import { FAILED_LOOKUP_S, joinable, lookupFailed } from './utils/failedLookups.js';
 import { aboutTitle, named } from './utils/appLog.js';
 import { normalizeOriginalLanguage } from './utils/languageCodes.js';
 
 // Cache resolved IDs for 24 hours
-const idCache = new NodeCache({ stdTTL: 86400 });
+const KEEP_S = 86400;
+const idCache = new NodeCache({ stdTTL: KEEP_S });
+
+/** A failed request is no answer and never kept as one. This only leaves the same request alone for a minute, so a TVDB
+ *  that is down is not asked, and waited for, by every lookup meanwhile. A list made in that minute hears of it too
+ *  (`lookupFailed`), but for want of a token (`noToken`): there the login says whether it failed or the key is refused. */
+const markFailed = (cacheKey: string, why: 'request' | 'noToken' = 'request'): void => {
+  idCache.set(`failed:${cacheKey}`, why, FAILED_LOOKUP_S);
+  if (why === 'request') lookupFailed();
+};
+const failedLately = (cacheKey: string): boolean => {
+  const why = idCache.get<string>(`failed:${cacheKey}`);
+  if (why === 'request') lookupFailed();
+  return why !== undefined;
+};
+
+/** TVDB's facts whose English name could not be asked: good for now, kept no longer than the failure. */
+export interface MaybeUnnamed { nameFailed?: true }
+const keepSeconds = (facts: MaybeUnnamed): number => (facts.nameFailed ? FAILED_LOOKUP_S : KEEP_S);
 
 /** A title's ID at another place, as a Newznab search takes it. */
 export interface ExternalId { idParam: string; idValue: string }
@@ -353,9 +372,10 @@ export function getCachedPremiereYear(imdbId: string): string | undefined {
  * Detect if a TV show has a remake/reboot by searching TVDB for shows with the same title.
  * Returns true if 2+ results share the same normalized title with different years.
  * Cached for 24 hours since remake status doesn't change.
- * Falls back to false if TVDB key is not configured (year-only filtering still applies).
+ * Undefined, never a "no", when TVDB gave no answer: no key, or the request failed, now or within the last minute
+ * (year-only filtering still applies).
  */
-export async function detectRemake(title: string): Promise<boolean> {
+export async function detectRemake(title: string): Promise<boolean | undefined> {
   const cacheKey = `remake:${title.toLowerCase()}`;
   const cached = idCache.get<{ remake: boolean; years?: string[] }>(cacheKey);
   if (cached !== undefined) {
@@ -363,8 +383,13 @@ export async function detectRemake(title: string): Promise<boolean> {
     return cached.remake;
   }
 
+  if (!config.searchConfig?.tvdbApiKey || failedLately(cacheKey)) return undefined;
+
   const token = await getTvdbToken();
-  if (!token) return false;
+  if (!token) {
+    markFailed(cacheKey, 'noToken');
+    return undefined;
+  }
 
   try {
     const response = await timeTitleRequest('TVDB', 'remakes', () => axios.get('https://api4.thetvdb.com/v4/search', {
@@ -404,9 +429,13 @@ export async function detectRemake(title: string): Promise<boolean> {
     return false;
   } catch (error) {
     console.warn(`⚠️  Remake detection failed for "${named(title)}":`, (error as Error).message);
-    return false;
+    markFailed(cacheKey);
+    return undefined;
   }
 }
+
+/** What TVDB's search by IMDb ID finds. */
+interface TvdbFound extends MaybeUnnamed { id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string; originalLanguage?: string }
 
 /**
  * Shared TVDB /search/remoteid lookup — returns both the numeric ID and the canonical title.
@@ -417,10 +446,10 @@ export async function detectRemake(title: string): Promise<boolean> {
 async function findOnTvdb(
   imdbId: string,
   type: 'movie' | 'series'
-): Promise<{ id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string; originalLanguage?: string } | null> {
+): Promise<TvdbFound | null> {
   const tvdbType = type === 'movie' ? 'movie' : 'series';
 
-  const doSearch = async (token: string): Promise<{ id: number; title: string; year?: string; aliases?: string[]; nativeTitle?: string; originalLanguage?: string } | null> => {
+  const doSearch = async (token: string): Promise<TvdbFound | null> => {
     const response = await timeTitleRequest('TVDB', 'title', () => axios.get(`https://api4.thetvdb.com/v4/search/remoteid/${encodeURIComponent(imdbId)}`, {
       headers: { Authorization: `Bearer ${token}` },
       timeout: 5000,
@@ -442,15 +471,18 @@ async function findOnTvdb(
           // groups publish in English regardless of the show's original locale,
           // so feeding the foreign-language canonical name into Newznab text
           // search produces zero hits. Gated by SEARCH_SWITCHES.tvdbPreferEnglishTitle.
-          // Translation 401 silently degrades to the original name; the next
-          // search refreshes the token via the existing retry path.
+          // A translation that fails (a 401 too) degrades to the original name for a
+          // minute (`nameFailed`); the next search refreshes the token via the
+          // existing retry path.
           const preferEnglish = SEARCH_SWITCHES.tvdbPreferEnglishTitle;
           // When force-English replaces the canonical title, retain the original
           // (native-language) form so other-names search can use both forms.
           // Only set when an actual substitution occurred and the two strings differ.
           let nativeTitle: string | undefined;
+          let nameFailed = false;
           if (preferEnglish && title && originalLang && originalLang !== 'eng' && nameTranslations.includes('eng')) {
             const englishTitle = await fetchTvdbTranslation(record.id, tvdbType, 'eng', token);
+            nameFailed = englishTitle === undefined;
             if (englishTitle && englishTitle !== title) {
               console.log(`\u{1F310} TVDB translation: ${tvdbType} id=${record.id} "${named(title)}" [${originalLang}] → "${named(englishTitle)}" [eng]`);
               nativeTitle = title;
@@ -477,7 +509,7 @@ async function findOnTvdb(
             }
           }
           console.log(`🔗 TVDB remoteid result: ${tvdbType} id=${record.id} name="${named(title || 'unknown')}"${aboutTitle(year ? ` (${year})` : '')}${aliases.length ? ` aliases=${aliases.length}` : ''}`);
-          return { id: record.id, title, year, aliases: aliases.length ? aliases : undefined, nativeTitle, originalLanguage: normalizeOriginalLanguage(originalLang) };
+          return { id: record.id, title, year, aliases: aliases.length ? aliases : undefined, nativeTitle, originalLanguage: normalizeOriginalLanguage(originalLang), ...(nameFailed ? { nameFailed } : {}) };
         }
       }
     }
@@ -519,17 +551,19 @@ async function findOnTvdb(
  * Caches both successful lookups and known-empty translations (negative cache
  * via empty-string sentinel) so repeated searches don't repeatedly hit a 404
  * for shows whose `nameTranslations` claims a translation exists but the
- * detail endpoint returns nothing.
+ * detail endpoint returns nothing. Null when TVDB has none; undefined when the
+ * request failed, now or within the last minute, which is never kept as "none".
  */
 async function fetchTvdbTranslation(
   id: number,
   type: 'movie' | 'series' | 'episode',
   lang: string,
   token: string,
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   const cacheKey = `tvdb:translation:${type}:${id}:${lang}`;
   const cached = idCache.get<string>(cacheKey);
   if (cached !== undefined) return cached || null;
+  if (failedLately(cacheKey)) return undefined;
 
   const pathSegment = type === 'movie' ? 'movies' : type === 'episode' ? 'episodes' : 'series';
   try {
@@ -545,6 +579,8 @@ async function fetchTvdbTranslation(
   } catch (error: any) {
     if (error.response?.status !== 404) {
       console.warn(`⚠️  TVDB translation lookup failed for ${type} ${id}/${lang}: ${error.response?.status || error.message}`);
+      markFailed(cacheKey);
+      return undefined;
     }
   }
   idCache.set(cacheKey, '');
@@ -554,7 +590,7 @@ async function fetchTvdbTranslation(
 // Slim TVDB record fetched by numeric ID. Used by the tvdb: Stremio prefix path
 // where there's no IMDB id to drive the /search/remoteid lookup that findOnTvdb
 // performs. Only the fields downstream callers actually use are included.
-interface TvdbRecord {
+interface TvdbRecord extends MaybeUnnamed {
   title: string;
   year?: string;
   aliases?: string[];
@@ -565,15 +601,15 @@ interface TvdbRecord {
 
 // Dedup concurrent fetches for the same TVDB record. TVDB id namespaces are
 // disjoint between movies and series, so keying by numeric id alone is safe.
-const inFlightExtendedFetches = new Map<number, Promise<TvdbRecord | null>>();
+const inFlightExtendedFetches = new Map<number, () => Promise<TvdbRecord | null>>();
 
 /**
  * Fetch a TVDB record by numeric ID via /v4/{type}/{id}/extended. Distinct
  * from findOnTvdb(), which searches by IMDB remoteid. Drives the tvdb:
  * Stremio prefix path that arrives without an IMDB id.
  *
- * Cached for 24h (idCache default). Concurrent fetches for the same id share
- * a single in-flight promise.
+ * Cached for 24h, or a minute when its translation failed. Concurrent fetches
+ * for the same id share a single in-flight promise.
  */
 export async function fetchTvdbRecordById(
   tvdbId: number,
@@ -582,6 +618,7 @@ export async function fetchTvdbRecordById(
   const cacheKey = `tvdb:record:${type}:${tvdbId}`;
   const cached = idCache.get<TvdbRecord>(cacheKey);
   if (cached !== undefined) {
+    if (cached.nameFailed) lookupFailed();
     return cached;
   }
 
@@ -589,9 +626,9 @@ export async function fetchTvdbRecordById(
   if (!apiKey) return null;
 
   const existing = inFlightExtendedFetches.get(tvdbId);
-  if (existing) return existing;
+  if (existing) return existing();
 
-  const promise = (async (): Promise<TvdbRecord | null> => {
+  const fetching = joinable(() => (async (): Promise<TvdbRecord | null> => {
     const pathSegment = type === 'movie' ? 'movies' : 'series';
     const url = `https://api4.thetvdb.com/v4/${pathSegment}/${encodeURIComponent(tvdbId)}/extended`;
 
@@ -631,11 +668,13 @@ export async function fetchTvdbRecordById(
       // available, and the original is retained as nativeTitle.
       let title = rawTitle;
       let nativeTitle: string | undefined;
+      let nameFailed = false;
       const originalLang: string | undefined = typeof data.originalLanguage === 'string' ? data.originalLanguage : undefined;
       const nameTranslations: string[] = Array.isArray(data.nameTranslations) ? data.nameTranslations : [];
       const preferEnglish = SEARCH_SWITCHES.tvdbPreferEnglishTitle;
       if (preferEnglish && originalLang && originalLang !== 'eng' && nameTranslations.includes('eng')) {
         const englishTitle = await fetchTvdbTranslation(tvdbId, type, 'eng', token);
+        nameFailed = englishTitle === undefined;
         if (englishTitle && englishTitle !== title) {
           console.log(`\u{1F310} TVDB translation: ${type} id=${tvdbId} "${named(title)}" [${originalLang}] → "${named(englishTitle)}" [eng]`);
           nativeTitle = title;
@@ -671,6 +710,7 @@ export async function fetchTvdbRecordById(
         nativeTitle,
         originalLanguage: normalizeOriginalLanguage(originalLang),
         runtime,
+        ...(nameFailed ? { nameFailed } : {}),
       };
 
       console.log(`🆔  TVDB record: ${type} id=${tvdbId} name="${named(title)}"${aboutTitle(year ? ` (${year})` : '')}${foundImdb ? ` [imdb=${foundImdb}]` : ''}${aliases.length ? ` aliases=${aliases.length}` : ''}`);
@@ -719,14 +759,14 @@ export async function fetchTvdbRecordById(
     // Cache then signal to other in-flight joiners via the finally below. Order
     // matters: setting the cache before clearing the in-flight slot ensures any
     // late joiner that misses the in-flight Map can still hit the cache.
-    if (result) idCache.set(cacheKey, result);
+    if (result) idCache.set(cacheKey, result, keepSeconds(result));
     return result;
   })().finally(() => {
     inFlightExtendedFetches.delete(tvdbId);
-  });
+  }));
 
-  inFlightExtendedFetches.set(tvdbId, promise);
-  return promise;
+  inFlightExtendedFetches.set(tvdbId, fetching);
+  return fetching();
 }
 
 /**
@@ -736,7 +776,7 @@ export async function fetchTvdbRecordById(
 export async function resolveFilmTvdbId(imdbId: string): Promise<ExternalId | null> {
   const result = await findOnTvdb(imdbId, 'movie');
   if (!result) return null;
-  if (result.title) idCache.set(`title:${imdbId}`, result.title);
+  if (result.title) idCache.set(`title:${imdbId}`, result.title, keepSeconds(result));
   if (result.year) idCache.set(`year:tvdb:${imdbId}`, result.year);
   return tvdbIdOf(result.id);
 }
@@ -750,7 +790,7 @@ export async function resolveFilmTvdbId(imdbId: string): Promise<ExternalId | nu
 export async function resolveTitleFromTvdb(
   imdbId: string,
   type: 'movie' | 'series'
-): Promise<{ title: string; year?: string; aliases?: string[]; nativeTitle?: string; originalLanguage?: string } | null> {
+): Promise<Omit<TvdbFound, 'id'> | null> {
   const titleCacheKey = `title:${imdbId}`;
   const aliasesCacheKey = `aliases:tvdb:${imdbId}`;
   const nativeTitleCacheKey = `nativeTitle:tvdb:${imdbId}`;
@@ -772,7 +812,8 @@ export async function resolveTitleFromTvdb(
     const result = await findOnTvdb(imdbId, type);
     if (!result?.title) return null;
 
-    idCache.set(titleCacheKey, result.title);
+    // The title's key is asked first, so its time is that of them all.
+    idCache.set(titleCacheKey, result.title, keepSeconds(result));
     if (result.year) {
       idCache.set(`year:tvdb:${imdbId}`, result.year);
     }
@@ -783,7 +824,7 @@ export async function resolveTitleFromTvdb(
     idCache.set(origLangCacheKey, result.originalLanguage ?? '');
 
     console.log(`🎯 TVDB title resolved: ${imdbId} → "${named(result.title)}"`);
-    return { title: result.title, year: result.year, aliases: result.aliases, nativeTitle: result.nativeTitle, originalLanguage: result.originalLanguage };
+    return { title: result.title, year: result.year, aliases: result.aliases, nativeTitle: result.nativeTitle, originalLanguage: result.originalLanguage, ...(result.nameFailed ? { nameFailed: true } : {}) };
   } catch (error) {
     console.warn(`⚠️  Failed to resolve TVDB title for ${imdbId}:`, (error as Error).message);
     return null;
@@ -796,7 +837,7 @@ const TVDB_RENEW_MS = 20 * 3_600_000;
 const TVDB_RETRY_MS = 3_600_000;
 
 /** The TVDB login running now, shared by everyone who needs a token. */
-let tvdbLogin: Promise<string | null> | null = null;
+let tvdbLogin: (() => Promise<string | null>) | null = null;
 /** The renewals' next login, while Codename: Kaiju keeps the token fresh (`startTvdbTokenRenewals`). */
 let renewals: { next?: NodeJS.Timeout } | undefined;
 
@@ -851,8 +892,8 @@ function replaceTvdbToken(refused: string): Promise<string | null> {
 /** Log in to TVDB, or join the login running, and keep its token; the next renewal counts from its end. When the key or
  *  PIN changed meanwhile its token is not kept, and whoever waited for it gets the new key's. */
 function logInToTvdb(): Promise<string | null> {
-  if (tvdbLogin) return tvdbLogin;
-  const login: Promise<string | null> = askTvdbForToken().then(token => {
+  if (tvdbLogin) return tvdbLogin();
+  const login: () => Promise<string | null> = joinable(() => askTvdbForToken().then(token => {
     if (tvdbLogin !== login) return getTvdbToken();
     tvdbLogin = null;
     if (token) idCache.set('tvdb:token', token, 82800); // 23 hours
@@ -862,9 +903,9 @@ function logInToTvdb(): Promise<string | null> {
       renewals.next.unref();
     }
     return token;
-  });
+  }));
   tvdbLogin = login;
-  return login;
+  return login();
 }
 
 /** TVDB's answer to a login with the key and PIN set now: its token, or null when it gave none (the log says why). */
@@ -915,12 +956,12 @@ interface TvdbSeriesEpisodeData {
 // In-flight fetch deduplication: concurrent callers for the same TVDB ID
 // share a single TVDB call. try/finally guarantees cleanup on every path
 // (success, throw, cap hit) so future callers don't await a rejected promise.
-const inFlightSeriesFetches = new Map<number, Promise<TvdbSeriesEpisodeData | undefined>>();
+const inFlightSeriesFetches = new Map<number, () => Promise<TvdbSeriesEpisodeData | undefined>>();
 
 const TVDB_PAGINATION_CAP = 50;          // ~25K episodes worst case
 const TVDB_PER_PAGE_TIMEOUT_MS = 5000;
 
-interface SeriesEpisodeResult {
+interface SeriesEpisodeResult extends MaybeUnnamed {
   count: number;
   runtime?: number;
   episodeName?: string;
@@ -1036,7 +1077,7 @@ async function getOrFetchSeriesEpisodes(tvdbId: number, logLabel: string): Promi
 
   let inflight = inFlightSeriesFetches.get(tvdbId);
   if (!inflight) {
-    inflight = (async () => {
+    inflight = joinable(async () => {
       try {
         const data = await fetchTvdbSeriesEpisodesByTvdbId(tvdbId, logLabel);
         if (data) idCache.set(cacheKey, data);
@@ -1044,10 +1085,10 @@ async function getOrFetchSeriesEpisodes(tvdbId: number, logLabel: string): Promi
       } finally {
         inFlightSeriesFetches.delete(tvdbId);
       }
-    })();
+    });
     inFlightSeriesFetches.set(tvdbId, inflight);
   }
-  return await inflight;
+  return await inflight();
 }
 
 /**
@@ -1066,6 +1107,7 @@ async function buildSeasonResult(data: TvdbSeriesEpisodeData, season: number, ep
   let episodeName: string | undefined;
   let absoluteNumber: number | undefined;
   let episodeAired: string | undefined;
+  let nameFailed = false;
   if (episode !== undefined) {
     const targetEp = seasonEps[episode];
     if (targetEp?.runtime) runtime = targetEp.runtime * 60;
@@ -1079,10 +1121,9 @@ async function buildSeasonResult(data: TvdbSeriesEpisodeData, season: number, ep
       && /[^\x00-\x7F]/.test(episodeName)
     ) {
       const token = await getTvdbToken();
-      if (token) {
-        const eng = await fetchTvdbTranslation(targetEp.id, 'episode', 'eng', token);
-        if (eng) episodeName = eng;
-      }
+      const eng = token ? await fetchTvdbTranslation(targetEp.id, 'episode', 'eng', token) : undefined;
+      nameFailed = eng === undefined;
+      if (eng) episodeName = eng;
     }
   }
   if (!runtime) {
@@ -1096,7 +1137,7 @@ async function buildSeasonResult(data: TvdbSeriesEpisodeData, season: number, ep
     const sn = Number(s);
     if (sn > 0 && sn < season) priorSeasonsCount += c;
   }
-  return { count, runtime, episodeName, absoluteNumber, priorSeasonsCount, episodeAired };
+  return { count, runtime, episodeName, absoluteNumber, priorSeasonsCount, episodeAired, ...(nameFailed ? { nameFailed } : {}) };
 }
 
 function logEpisodeResult(label: string, season: number, result: SeriesEpisodeResult): void {

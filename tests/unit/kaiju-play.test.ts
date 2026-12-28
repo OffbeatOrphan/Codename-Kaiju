@@ -8,6 +8,8 @@ import type { AddressInfo } from 'node:net';
 import { redirectConfigDir } from './redirect-config.ts';
 import { captureLogs } from './capture-logs.ts';
 import { badSource, standInReactor, until, type PrepareAnswer } from './stand-in-reactor.ts';
+import { savedAsLocal } from './local-indexers.ts';
+savedAsLocal('I', 'Other'); // the stand-in indexers here are on loopback: indexers added at a local address
 
 redirectConfigDir('ck-kaiju-play-');
 const { createKaijuBackend, setKaijuBackendForTests } = await import('../../src/backends/index.ts');

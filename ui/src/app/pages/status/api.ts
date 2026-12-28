@@ -28,8 +28,8 @@ export interface PlayRecord {
   reason?: string;
   /** Setup's Poke the Beast's showing, not a Player's. */
   by?: ShowingBy;
-  /** The name of the Device profile whose link it came through. */
-  profile?: string;
+  /** The name of the Device profile whose link it came through; null for one deleted since. */
+  profile?: string | null;
 }
 
 /** Whose showing it is when not a Player's: the server's `ShowingBy` (src/utils/stepTiming.ts), setup's Poke the Beast. */

@@ -56,10 +56,10 @@ export const EXTRA_CHOICES = choices(EXTRAS, EXTRA_NAMES, {
   trusted: 'From the TRaSH Guides lists',
 });
 export const LAST_RESORT_CHOICES = choices(LAST_RESORTS, LAST_RESORT_NAMES, {
-  cinema: 'Filmed off the big screen: shaky, with bad sound',
+  cinema: 'Filmed in a cinema, or a cinema’s own copy',
   threeD: 'Two pictures side by side',
   burnedIn: 'They can’t be turned off',
-  aiUpscale: 'Old video made to look like 4K',
+  aiUpscale: 'Old video upscaled, remastered or recolored by AI',
   badlyMade: 'From uploaders known for poor quality',
 });
 export const HOLD_ON_CHOICES = choices(HOLD_ON, HOLD_ON_NAMES, {

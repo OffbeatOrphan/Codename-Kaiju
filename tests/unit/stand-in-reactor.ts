@@ -15,7 +15,7 @@ const refusal = (reason: string, more: Record<string, unknown> = {}) =>
 export const badSource = (reason: string, more: Record<string, unknown> = {}): PrepareAnswer =>
   ({ status: 422, body: refusal(reason, { isBadSource: true, ...more }) });
 
-export async function standInReactor(answer: (asked: PrepareAsked) => PrepareAnswer = () => ({})) {
+export async function standInReactor(answer: (asked: PrepareAsked) => PrepareAnswer | Promise<PrepareAnswer> = () => ({})) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-reactor-'));
   const socketPath = path.join(dir, 'control.sock');
   const catalog = new Map<string, Record<string, unknown>>();
@@ -28,7 +28,7 @@ export async function standInReactor(answer: (asked: PrepareAsked) => PrepareAns
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => {
+    req.on('end', async () => {
       const url = new URL(req.url ?? '/', 'http://localhost');
       const json = (status: number, body: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
       const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined;
@@ -36,7 +36,7 @@ export async function standInReactor(answer: (asked: PrepareAsked) => PrepareAns
         const known = catalog.get(body.key);
         prepares.push({ ...body, libraryHit: known !== undefined });
         if (known) return json(200, { ...known, libraryHit: true, timings: { parseMs: 0, gateMs: 0, archiveMs: 0, durationMs: 0, totalMs: 0 } });
-        const said = answer(body);
+        const said = await answer(body);
         if (said === 'never') return;
         if ('status' in said) return json(said.status, said.body);
         const made = {

@@ -34,6 +34,8 @@ const { backendCapabilities } = await import('../../src/backends/capabilities.ts
 
 import type { DistributorNotice } from '../../src/distributor/types.ts';
 import type { UsenetProvider } from '../../src/types.ts';
+import { savedAsLocal } from './local-indexers.ts';
+savedAsLocal('MockIndexer'); // the stand-in indexers here are on loopback: indexers added at a local address
 
 const test = (name: string, fn: (t: TestContext) => Promise<void> | void) =>
   nodeTest(name, { timeout: 20_000 }, fn);
@@ -384,7 +386,7 @@ test('POST /v1/prepare sends full contract payload (episodes, nzbHoles, episode,
 
 test('POST /v1/prepare maps refusals accurately: nzb_hole (sourceOnly/episodeOnly/hole), missing_articles, 503 busy, 409 cancelled, AbortSignal', async () => {
   const b = makeBackend();
-  const baseSource = { nzbUrl: nzbServer.url('refusals'), title: 'Test.Release.2026' };
+  const baseSource = { nzbUrl: nzbServer.url('refusals'), title: 'Test.Release.2026', indexerName: 'MockIndexer' };
 
   // 1. 422 nzb_hole with sourceOnly + episodeOnly + hole
   standIn.setHandler('POST /v1/prepare', (_req, res) => {
@@ -496,7 +498,7 @@ test('POST /v1/prepare maps refusals accurately: nzb_hole (sourceOnly/episodeOnl
 
 test('GET /v1/prepared, HEAD stillPrepared, GET probe, DELETE cancel, health, live, notices, login-test, cache/clear, mediaRequest', async () => {
   const b = makeBackend();
-  const source = { nzbUrl: nzbServer.url('lookup'), title: 'Prepared.Film.2026' };
+  const source = { nzbUrl: nzbServer.url('lookup'), title: 'Prepared.Film.2026', indexerName: 'MockIndexer' };
   const key = preparedKey(source);
 
   // findPrepared 404 -> null
@@ -721,7 +723,7 @@ test('the Reactor\'s connection dropping is a failure in its own words, never a 
   const cutShort: RouteHandler = (req, res) => { res.writeHead(200, { 'Content-Length': '100' }); res.write('{', () => req.socket.destroy()); };
   standIn.setHandler('GET /v1/stream/fid-drop', drop);
   await assert.rejects(b.probe({ nzoId: '1', videoPath: 'fid-drop', videoSize: 0 }), saysReactor);
-  const source = { nzbUrl: nzbServer.url('dropped'), title: 'Dropped.2026' };
+  const source = { nzbUrl: nzbServer.url('dropped'), title: 'Dropped.2026', indexerName: 'MockIndexer' };
   for (const handler of [drop, cutShort]) {
     standIn.setHandler('POST /v1/prepare', handler);
     await captureLogs(() => assert.rejects(b.prepare(source), saysReactor));

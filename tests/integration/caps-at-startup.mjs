@@ -1,6 +1,7 @@
 // Codename: Kaiju at startup (src/server.ts): each enabled Newznab indexer with no caps saved is asked `t=caps` before
 // any search, and its caps are saved in config.json (the caps keeper's default keep), so the first search can ask it by
-// every ID they list. Then a real start's order: Codename: Kaiju starts while nothing listens on the indexer's address (as when
+// every ID they list; an entry that does not say whether it is a local indexer is saved with that too
+// (src/indexers/indexerPlace.ts). Then a real start's order: Codename: Kaiju starts while nothing listens on the indexer's address (as when
 // the indexer starts later), the indexer comes up, and the first search makes Codename: Kaiju fetch
 // and keep the caps: a fetch that got no answer starts no wait. The real server process runs on its own config; the
 // indexer is fake.
@@ -68,6 +69,8 @@ try {
     [['q', 'imdbid', 'tmdbid'], ['q', 'tvdbid', 'imdbid', 'tmdbid', 'season', 'ep']]);
   assert.equal(saved().indexers.find(i => i.name === 'Off').caps, undefined, "a switched-off indexer's caps are not fetched");
   assert.deepEqual(asked, ['caps'], 'one caps request at startup, before any search');
+  // Each entry said nothing on whether its address is a local one: settled from the address at the start, and saved.
+  await until('both indexers saved as local ones', () => saved()?.indexers?.every(i => i.local === true));
   // The line comes through the server's stdout pipe, which can trail the save on disk: wait for it.
   await until('the "Caps of Fake fetched and kept" line', () => /Caps of Fake fetched and kept/.test(out));
   report.results.push({ id: 'caps fetched and saved at startup', status: 'pass' });
@@ -85,6 +88,8 @@ try {
   await until('the startup caps fetch to fail', () => /Caps of Later could not be fetched/.test(out));
   assert.match(out, /Caps of Later could not be fetched, asked by IMDb for now \(tried again by the next search\)/);
   await until('the server to listen', () => /is running/.test(out));
+  // Whether the indexer is a local one is settled from its address alone, so with nothing listening there too.
+  await until('the indexer saved as a local one', () => saved()?.indexers?.find(i => i.name === 'Later')?.local === true);
 
   const indexer = http.createServer((req, res) => {
     const t = new URL(req.url, 'http://x').searchParams.get('t');

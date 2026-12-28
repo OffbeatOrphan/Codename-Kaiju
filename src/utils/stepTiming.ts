@@ -11,6 +11,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { withoutBracedPasswords } from './appLog.js';
+import { lookupFailed, mayPass } from './failedLookups.js';
 
 export const STEP_LOG_TAG = '[KAIJU-STEP]';
 
@@ -164,9 +165,15 @@ export function logTitleLookup(ms: number, place?: string, ok = true): void {
 }
 
 /** Time one request to a place the title lookup asks (`place`: Cinemeta, TMDB, TVDB, AniList; `ask`: what it is asked
- *  for), with the dev switch on only. The line says `place`, never `source`: a source is an indexer's. Never changes the result. */
-export function timeTitleRequest<T>(place: string, ask: string, fn: () => Promise<T>, page?: number): Promise<T> {
-  return devSwitchOn() ? timeStep({ step: 'title_request', place, ask, ...(page === undefined ? {} : { page }) }, fn) : fn();
+ *  for), with the dev switch on only. The line says `place`, never `source`: a source is an indexer's. Never changes the
+ *  result. With the switch on or off, a failure that may pass is told to the list being made (`lookupFailed`). */
+export async function timeTitleRequest<T>(place: string, ask: string, fn: () => Promise<T>, page?: number): Promise<T> {
+  try {
+    return await (devSwitchOn() ? timeStep({ step: 'title_request', place, ask, ...(page === undefined ? {} : { page }) }, fn) : fn());
+  } catch (error) {
+    if (mayPass(error)) lookupFailed();
+    throw error;
+  }
 }
 
 /** Parse one log line (docker prefixes allowed); null when it is not a step line. */

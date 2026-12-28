@@ -21,6 +21,8 @@ import { UsenetSearcher } from '../../src/parsers/usenetSearcher.ts';
 import { fetchIndexerCaps } from '../../src/parsers/newznabClient.ts';
 import { runTestSearch } from '../../src/parsers/indexerTestSearch.ts';
 import { captureLogs } from './capture-logs.ts';
+import { savedAsLocal } from './local-indexers.ts';
+savedAsLocal('Mine'); // the stand-in indexers here are on loopback: indexers added at a local address
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const app = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-proxy-removed-'));
@@ -164,8 +166,8 @@ test('with HTTP_PROXY and HTTPS_PROXY set, a search, the capabilities, the test 
   let found: unknown[] = [];
   await captureLogs(async () => {
     found = await new UsenetSearcher({ name: 'Mine', url: `${base}/api`, apiKey: 'k' } as any).search('anything');
-    await fetchIndexerCaps(`${base}/caps`, 'k');
-    assert.equal((await runTestSearch(fetchFromIndexer, `${base}/api`, 'k', 'ua')).ok, true);
+    await fetchIndexerCaps(`${base}/caps`, 'k', true);
+    assert.equal((await runTestSearch(fetchFromIndexer, `${base}/api`, 'k', 'ua', true)).ok, true);
     await grabNzb(`${base}/nzb/grab`, 'Synthetic', undefined, '', 'Mine');
   });
   assert.equal(found.length, 1);

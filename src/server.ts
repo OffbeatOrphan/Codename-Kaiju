@@ -18,6 +18,7 @@ import { handleStream, clearProfileStreamState } from './play/index.js';
 import { fetchFromIndexer } from './indexerFetch.js';
 import { fetchIndexerCaps } from './parsers/newznabClient.js';
 import { prefetchIndexerCaps } from './addon/searchOrchestrator.js';
+import { settleSavedIndexers } from './indexers/indexerPlace.js';
 import { hasAnyUsers, createUser, authenticateUser, generateToken, verifyToken, getUserById } from './auth/auth.js';
 import * as login from './auth/auth.js';
 import { createRecovery } from './auth/recovery.js';
@@ -382,6 +383,9 @@ installShutdownHandlers(async () => { await getActiveBackend().stop?.(); });
       console.error('Stale indexer stats cleanup error:', err)
     );
   }
+
+  // Each saved indexer whose entry does not say whether it is a local one is settled from its address and saved, once.
+  if (!configUnreadable()) settleSavedIndexers().catch(err => console.error('Indexer address check error:', err));
 
   // Each enabled Newznab indexer with no caps saved has them fetched now, so the first search need not wait.
   prefetchIndexerCaps().catch(err => console.error('Indexer caps fetch error:', err));

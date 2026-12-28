@@ -13,7 +13,7 @@
  * - A ready Source goes before one above it, ready or not, when it is its Gemini (gemini.ts), or when the NZB above has
  *   not come NZB_WAIT_MS after it was asked for (`slow`); else it waits. A maybe extra proof makes sure, at its check or
  *   (the name lookup at play, `madeSure`) before its grab, counts as sure from then on. A maybe waits for every sure
- *   Source, and a remade show's yearless pack (`isListedLast`) for every Source that is not one, however slow.
+ *   Source, an unsure odd name for every other maybe too, and a remade show's yearless pack (`isListedLast`) for every Source that is not one, however slow.
  * - A library hit (a Source the Backend already holds) plays without a grab. It waits by the same rule, but only for a
  *   Source still grabbed above it, not for one being checked or found healthy, and for any being prepared. Once one
  *   plays, the other library hits are kept beside it as backups. A Backend may give none (`findPrepared`).
@@ -23,11 +23,13 @@
  *   rest of the Walk, said once: its other Sources are passed by unless a library hit, which needs no grab.
  *   The grabs already under way when it refuses still reach it, so it is asked at most `inFlight` (candidateCount) times.
  * - A list still growing: when the list went out before a slower indexer answered, the Walk is `open` and its
- *   late Sources join it (`more`, put after what the Walk reached) until the list is whole (`closed`). A Release that
- *   failed only for its Sources' own faults (every link it knew gone, or a hole in an indexer's NZB) is grabbed again when
- *   a late copy joins it (`joined`). While open, a
+ *   late Sources join it (`more`, put after what the Walk reached) until the list is whole (`closed`). A Release the
+ *   Walk has no verdict on, as its indexers refused, their links were gone or an indexer's NZB had a hole, is grabbed
+ *   again when a late copy joins it (`joined`), and one passed by because its indexers refused is entered then, in its
+ *   list place. One the check blocked or could not judge is not. While open, a
  *   Walk whose Sources all failed waits instead of ending, and a healthy maybe is not handed to the Backend: a sure
- *   Source still to come goes first. A held maybe leaves its place in the Walk to a sure Source, never to a maybe. The sure Sources entered are handed over before the maybes, each in list order.
+ *   Source still to come goes first. A healthy maybe leaves its place in the Walk to a sure Source, never to another maybe, and an unsure odd name to
+ *   either. The sure Sources entered are handed over before the maybes, the unsure odd names last, each in list order.
  * - The backups asked when every sure Source fails: when the title's backup indexers were not needed (`backups`),
  *   a Walk with no sure Source left (none walked, none still to reach) and none still to come asks them once
  *   (`askBackups`) and is open until their Sources have joined it (`more`, then `closed`), as a slower indexer's do.
@@ -51,8 +53,8 @@
  * - After a check blocks a Release in this hunt (not a single indexer's NZB hole, a refused grab, a slow NZB, a check
  *   error, or a prepare failure), the next Source entered is the first untried one of a release that has not failed in
  *   this hunt. Re-uploads whose cleaned-up name matches (a trailing file extension aside) keep their relative order
- *   behind unfailed releases in the same tier (sure before maybe, non-listedLast before listedLast) and are still tried
- *   if needed. Until a copy is blocked, the order is the list's.
+ *   behind unfailed releases in the same tier (sure before maybe before unsure odd name, non-listedLast before
+ *   listedLast) and are still tried if needed. Until a copy is blocked, the order is the list's.
  */
 
 import { releaseNameKey } from '../addon/kaijuSearch.js';
@@ -96,6 +98,9 @@ export class WalkLimits {
   private grabs = 0;
   private atCeiling = false;
   private readonly refusing = new Set<string>();
+  /** The Releases a clicked entry's hunt has no verdict on, as no indexer handed over a whole NZB of theirs: tried again
+   *  when a copy on another indexer joins them. (Pulse Hunt's Walk keeps its own, `ownFaults` and `deferred`.) */
+  readonly noVerdict = new Set<string>();
 
   /** Grabs the Walk made. */
   get grabCount(): number { return this.grabs; }
@@ -129,8 +134,9 @@ export type WalkEvent =
   /** `refused`: the indexers that refused the grab before one of the Release's other Sources was fetched. */
   | { type: 'grabbed'; index: number; refused?: readonly string[] }
   /** `badSource`: every indexer says the link is gone, or its NZB is bad. `refused`: the indexers that refused.
-   *  `linkGone`: every link was gone, each Source already marked dead on its own: a late copy may still play (`joined`). */
-  | { type: 'grabFailed'; index: number; badSource: boolean; refused: readonly string[]; linkGone?: boolean }
+   *  `linkGone`: every link was gone, each Source already marked dead on its own: a late copy may still play (`joined`).
+   *  `left`: the indexers whose Sources of the Release are not dead: a copy that joined it during the grab is one. */
+  | { type: 'grabFailed'; index: number; badSource: boolean; refused: readonly string[]; linkGone?: boolean; left?: readonly string[] }
   /** The Source's NZB was asked for NZB_WAIT_MS ago: a ready Source below it waits no longer. */
   | { type: 'slow'; index: number }
   /** `sure`: Search Flow's extra proof made a maybe sure: it is handed over as a sure Source, in its list place.
@@ -142,13 +148,16 @@ export type WalkEvent =
    *  handed over as a sure Source in its list place, a healthy maybe waiting for it. */
   | { type: 'madeSure'; index: number }
   | { type: 'prepared'; index: number; videoPath: string }
-  | { type: 'prepareFailed'; index: number; badSource: boolean }
+  /** `left`: the prepare asked for the NZB again and this indexer's link was gone, its Source already marked dead: the
+   *  indexers whose Sources of the Release are not. */
+  | { type: 'prepareFailed'; index: number; badSource: boolean; left?: readonly string[] }
   /** The prepare gave the Source back: its length, read after Unscramble (goesLast), is clearly too short. */
   | { type: 'tooShort'; index: number; length: number }
   /** Late Sources: `count` of them were put in the list at `at`, at or after the first Source not reached. */
   | { type: 'more'; at: number; count: number }
-  /** A late copy of the Release joined its Sources: grabbed again when it failed for its Sources' own faults only (`ownFaults`). */
-  | { type: 'joined'; index: number }
+  /** A late copy of each of these Releases joined its Sources: grabbed again when no verdict on it is known
+   *  (`ownFaults`), entered when the Walk had passed it by. All at once, so they go in list order. */
+  | { type: 'joined'; indexes: readonly number[] }
   /** The list is whole: no more Sources will come (the slower indexers', or the backups', have joined it). */
   | { type: 'closed' }
   | { type: 'stop' };
@@ -197,6 +206,8 @@ export interface WalkOptions {
   open?: boolean;
   /** A maybe Source (Search Flow), read when the Walk reaches it: while the Walk is open it is not handed over. */
   isMaybe?: (index: number) => boolean;
+  /** A maybe that is an odd name the name lookup left unsure: it goes after every other maybe. */
+  isUnsureName?: (index: number) => boolean;
   /** The Source at `ready` is the Gemini of the one at `above` (gemini.ts): it plays without waiting for it. */
   isGemini?: (ready: number, above: number) => boolean;
   /** A season pack the remake filter lists last (`listedLast`): it goes before no Source that is not. */
@@ -218,7 +229,7 @@ export interface WalkMember {
   slow?: boolean;
   /** A library hit: waiting (parked), played, kept as a backup, or passed by (same video, other container). */
   library?: 'parked' | 'played' | 'backup' | 'duplicate' | 'mismatch';
-  /** It failed only for faults of its Sources' own, each already marked dead: links gone, or a hole in an indexer's NZB.
+  /** It failed for no fault of the Release's: its indexers refused, their links were gone, or an indexer's NZB had a hole.
    *  `again`: another Source of it is left, or a late copy joined it, so it is grabbed again. */
   ownFaults?: boolean;
   again?: boolean;
@@ -239,7 +250,8 @@ const ext = (videoPath: string): string => {
 export class Walk {
   private readonly members: WalkMember[] = [];
   private next = 0;
-  /** Untried indices below `next`, deferred behind unfailed releases in ascending list order. */
+  /** Untried indices below `next`, in ascending list order: deferred behind unfailed releases, or passed by (a late copy
+   *  on another indexer may still bring one in). */
   private readonly deferred: number[] = [];
   /** Cleaned-up release keys whose check blocked them in this hunt. */
   private readonly deadReleases = new Set<string>();
@@ -285,6 +297,11 @@ export class Walk {
       this.advance(out);
       return out;
     }
+    if (event.type === 'joined') {
+      for (const m of this.members) if (event.indexes.includes(m.index) && m.ownFaults && this.finished(m)) m.again = true;
+      this.advance(out); // one passed by until now: `pickNext` finds it
+      return out;
+    }
     const m = this.members.find(x => x.index === event.index);
     if (!m) return out;
     switch (event.type) {
@@ -298,17 +315,15 @@ export class Walk {
       case 'grabFailed':
         m.grab = 'failed';
         for (const indexer of event.refused) this.skipIndexer(indexer, out);
-        if (event.linkGone) m.ownFaults = true; // its Sources are marked: no mark of the Release's
-        else if (event.badSource) {
+        if (event.badSource && !event.linkGone) {
           delete m.ownFaults;
           out.push({ type: 'markDead', index: m.index, cause: 'grab' });
+        } else {
+          this.failedAlone(m, event.left ?? []); // refused, or its gone links are marked: no mark of the Release's
         }
         break;
       case 'slow':
         m.slow = true;
-        break;
-      case 'joined':
-        if (m.ownFaults && this.finished(m)) m.again = true;
         break;
       case 'madeSure':
         delete m.maybe;
@@ -318,8 +333,7 @@ export class Walk {
         if (event.length !== undefined) m.length = event.length;
         if (event.sure) delete m.maybe;
         if (event.left) {
-          m.ownFaults = true;
-          if (event.left.some(i => !this.limits.skips(i))) m.again = true;
+          this.failedAlone(m, event.left);
         } else if (event.verdict === 'blocked') {
           const key = this.releaseKeyOf(m.index);
           if (key) this.deadReleases.add(key);
@@ -339,11 +353,18 @@ export class Walk {
       case 'prepareFailed':
         if (m.prepare !== 'preparing') break;
         m.prepare = 'failed';
-        if (event.badSource) out.push({ type: 'markDead', index: m.index, cause: 'prepare' });
+        if (event.left) this.failedAlone(m, event.left);
+        else if (event.badSource) out.push({ type: 'markDead', index: m.index, cause: 'prepare' });
         break;
     }
     this.advance(out);
     return out;
+  }
+
+  /** It failed for no fault of the Release's: grabbed again when one of the indexers `left` has not refused. */
+  private failedAlone(m: WalkMember, left: readonly string[]): void {
+    m.ownFaults = true;
+    if (left.some(i => !this.limits.skips(i))) m.again = true;
   }
 
   /** Nothing more will happen: the Walk settled or ended, and nothing it began is still under way. */
@@ -422,26 +443,29 @@ export class Walk {
     return true;
   }
 
-  /** A healthy maybe held while the list is open: it waits for the sure Sources still to come. */
-  private held(m: WalkMember): boolean {
-    return this.open && m.maybe === true && m.check === 'healthy' && m.prepare === 'idle';
-  }
-
-  /** Room for one more Source: fewer than `inFlight` walked, or a held maybe that leaves its place to a sure one. */
+  /** Room for one more Source: fewer than `inFlight` walked, or a healthy one that waits leaves its place to one of a
+   *  group that goes before its own. */
   private room(): boolean {
     const walked = this.members.filter(m => !this.finished(m) && !m.short);
     if (walked.length < this.opts.inFlight) return true;
-    if (walked.length - walked.filter(m => this.held(m)).length >= this.opts.inFlight) return false;
-    const again = this.members.find(m => m.again);
-    if (again) return !again.maybe;
-    const next = this.pickNext();
-    return next !== null && !this.opts.isMaybe?.(next);
+    const next = this.nextUp();
+    if (next === null) return false;
+    const group = typeof next === 'number' ? this.groupOf(next) : this.groupOfMember(next);
+    const leaves = (m: WalkMember) => m.check === 'healthy' && m.prepare === 'idle' && this.groupOfMember(m) > group;
+    return walked.filter(m => !leaves(m)).length < this.opts.inFlight;
   }
 
   private canEnter(): boolean {
-    if (this.limits.stopped) return false;
-    if (this.members.some(m => m.again)) return true;
-    return this.pickNext() !== null;
+    return !this.limits.stopped && this.nextUp() !== null;
+  }
+
+  /** What enters next: a Release to grab again (it keeps its place), or the index of an untried one of a group before. */
+  private nextUp(): WalkMember | number | null {
+    let again: WalkMember | undefined;
+    for (const m of this.members) if (m.again && (!again || this.groupOfMember(m) < this.groupOfMember(again))) again = m;
+    if (again && this.groupOfMember(again) === 0) return again;
+    const next = this.pickNext();
+    return again && (next === null || this.groupOfMember(again) <= this.groupOf(next)) ? again : next;
   }
 
   private releaseKeyOf(index: number): string {
@@ -453,17 +477,32 @@ export class Walk {
     return key !== '' && this.deadReleases.has(key);
   }
 
-  /** Priority tier keeping sure before maybe and non-listedLast before listedLast. */
-  private tierOf(index: number): number {
-    return (this.opts.isMaybe?.(index) ? 2 : 0) + (this.opts.isListedLast?.(index) ? 1 : 0);
+  /** The groups a hunt goes through in turn (`sureFirst`): 0 the sure Sources, 1 the maybes, 2 the unsure odd names. */
+  private groupOf(index: number): number {
+    if (!this.opts.isMaybe?.(index)) return 0;
+    return this.opts.isUnsureName?.(index) ? 2 : 1;
   }
 
-  /** Next untried index without mutating state. Until a check blocks a Release in this hunt, strictly list order;
+  /** The group of a Source the Walk reached: a maybe proved sure since is sure. */
+  private groupOfMember(m: WalkMember): number {
+    return m.maybe ? Math.max(1, this.groupOf(m.index)) : 0;
+  }
+
+  /** Priority tier: its group, and in it the ones not listed last before those that are. */
+  private tierOf(index: number): number {
+    return this.groupOf(index) * 2 + (this.opts.isListedLast?.(index) ? 1 : 0);
+  }
+
+  /** Next untried index without mutating state. Until a check blocks a Release in this hunt, list order, one passed by
+   *  that can be fetched now in its place, unless its group comes after the next one's;
    *  after that, within each tier, prefer unfailed releases over re-uploads of failed ones, keeping relative list order. */
   private pickNext(): number | null {
     if (this.deadReleases.size === 0) {
-      for (let i = this.next; i < this.size; i++) if (!this.passedBy(i)) return i;
-      return null;
+      let back: number | null = null;
+      for (const i of this.deferred) if (!this.passedBy(i) && (back === null || this.groupOf(i) < this.groupOf(back))) back = i;
+      if (back !== null && this.groupOf(back) === 0) return back;
+      for (let i = this.next; i < this.size; i++) if (!this.passedBy(i)) return back !== null && this.groupOf(back) <= this.groupOf(i) ? back : i;
+      return back;
     }
     let best: number | null = null;
     let bestTier = Infinity;
@@ -484,22 +523,20 @@ export class Walk {
     return best;
   }
 
-  /** Mark `index` as entered, recording any non-passedBy indices skipped below it as deferred in ascending list order. */
+  /** Mark `index` as entered, recording the indices skipped or passed by below it in `deferred`. */
   private consumePicked(index: number): void {
     if (index < this.next) {
       const pos = this.deferred.indexOf(index);
       if (pos >= 0) this.deferred.splice(pos, 1);
       return;
     }
-    for (let j = this.next; j < index; j++) {
-      if (!this.passedBy(j)) this.deferred.push(j);
-    }
+    this.reach(index);
     this.next = index + 1;
   }
 
-  private commitExhausted(): void {
-    this.next = this.size;
-    this.deferred.length = 0;
+  /** The Walk has come past every index below `index`: those it did not enter stay in `deferred`. */
+  private reach(index: number): void {
+    for (; this.next < index; this.next++) this.deferred.push(this.next);
   }
 
   /** Late Sources put in the list at `at` (never before the first Source not reached): the library hits after move. */
@@ -512,32 +549,33 @@ export class Walk {
 
   /** A Release the Walk does not reach: remembered dead, or not a library hit and every indexer that has it refused. */
   private passedBy(index: number): boolean {
-    if (this.opts.isDead(index)) return true;
     const indexers = this.opts.indexersOf(index);
-    return !this.hits.has(index) && indexers.length > 0 && indexers.every(i => this.limits.skips(i));
+    return (!this.hits.has(index) && indexers.length > 0 && indexers.every(i => this.limits.skips(i))) || this.opts.isDead(index);
   }
 
   private skipIndexer(indexer: string, out: WalkDecision[]): void {
     if (this.limits.refused(indexer)) out.push({ type: 'skipIndexer', indexer });
   }
 
-  /** Bring the next Source of the list into the Walk: first a Release to grab again (it keeps its place), then
-   *  the next untried Source (`pickNext`), keeping `members` in ascending list order. False when none can come: the
+  /** Bring the next Source of the list into the Walk (`nextUp`): a Release to grab again (it keeps its place), or
+   *  the next untried Source, keeping `members` in ascending list order. False when none can come: the
    *  list ran out or the grabs did. */
   private enter(out: WalkDecision[]): boolean {
     if (this.limits.stopped) return false;
-    const again = this.members.find(m => m.again);
-    if (again) {
+    const next = this.nextUp();
+    if (next === null) { this.reach(this.size); return false; }
+    if (typeof next !== 'number') {
+      const again = next;
       if (this.limits.grab() !== 'grab') { out.push({ type: 'ceiling', grabs: this.limits.grabCount }); return false; }
       delete again.again;
       delete again.slow;
       again.check = 'none';
+      again.prepare = 'idle';
       again.grab = 'grabbing';
       out.push({ type: 'grab', index: again.index });
       return true;
     }
-    const index = this.pickNext();
-    if (index === null) { this.commitExhausted(); return false; }
+    const index = next;
     if (!this.hits.has(index) && this.limits.grab() !== 'grab') {
       out.push({ type: 'ceiling', grabs: this.limits.grabCount });
       return false;
@@ -558,9 +596,10 @@ export class Walk {
   }
 
   /** Why a ready Source goes before `above`, or undefined: it waits. It is its Gemini, or the NZB above was asked
-   *  for NZB_WAIT_MS ago and has not come. A maybe goes before no sure Source, a pack listed last before none that is not. */
+   *  for NZB_WAIT_MS ago and has not come. A maybe goes before no sure Source, an unsure odd name before no other maybe, a pack listed last
+   *  before none that is not. */
   private goesBefore(ready: WalkMember, above: WalkMember): 'gemini' | 'slow' | undefined {
-    if (ready.maybe && !above.maybe) return undefined;
+    if (this.groupOfMember(ready) > this.groupOfMember(above)) return undefined;
     if (this.opts.isListedLast?.(ready.index) && !this.opts.isListedLast(above.index)) return undefined;
     if (above.grab === 'grabbing' && above.slow) return 'slow';
     return this.opts.isGemini?.(ready.index, above.index) ? 'gemini' : undefined;
@@ -582,13 +621,13 @@ export class Walk {
     }
   }
 
-  /** Hand the Backend the first healthy Source in list order, the sure ones before the maybes, that goes before every
+  /** Hand the Backend the first healthy Source in list order, group by group (`groupOf`), that goes before every
    *  one still walked above it, ready or not, when none is being prepared. While the list is open a maybe waits (a sure
    *  one may still come). */
   private handOver(out: WalkDecision[]): void {
     if (this.members.some(m => m.prepare === 'preparing')) return;
     const above: WalkMember[] = [];
-    for (const m of [...this.members.filter(x => !x.maybe), ...this.members.filter(x => x.maybe)]) {
+    for (const m of [0, 1, 2].flatMap(group => this.members.filter(x => this.groupOfMember(x) === group))) {
       if (this.finished(m) || m.short) continue;
       if (m.maybe && this.open) return;
       const ready = m.check === 'healthy' && m.prepare === 'idle';

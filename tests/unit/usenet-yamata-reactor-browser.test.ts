@@ -386,6 +386,15 @@ test('Usenet page with active Yamata Reactor: rail, tuning save/reset/undo prese
       for (const [width, colorScheme] of [[1440, 'light'], [1440, 'dark'], [1280, 'light'], [390, 'light'], [390, 'dark']] as const) {
         await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });
         await page.emulateMedia({ colorScheme });
+        // A switch between light and dark moves the colors over 1 ms, one level of the page after another: read before that,
+        // the text still has the other scheme's color. Done when two frames in a row have nothing moving.
+        await page.evaluate(async () => {
+          const { document, requestAnimationFrame } = globalThis as any;
+          for (let still = 0; still < 2;) {
+            await new Promise(done => requestAnimationFrame(done));
+            still = document.getAnimations().length === 0 ? still + 1 : 0;
+          }
+        });
         const axe = await new AxeBuilder({ page }).analyze();
         for (const v of axe.violations) a11yProblems.push(`${route} ${width} ${colorScheme}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.target}`);
         const [scrollW, clientW, mainX] = await page.evaluate(() => {

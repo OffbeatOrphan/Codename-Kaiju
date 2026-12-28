@@ -2067,6 +2067,46 @@ impl Pool {
         }
     }
 
+    /// Takes one place of the plan for a connection that is made outside the pool, as a login test's with another
+    /// password is. On a full plan it first lets go of a connection without work, as [`Pool::log_in`] does, and waits
+    /// until that has closed; one that has work is never closed. `None` when no place came free within `wait`, or the
+    /// pool is closing.
+    pub async fn place(&self, wait: Duration) -> Option<Place> {
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            let mut changed = pin!(self.changed.notified());
+            changed.as_mut().enable();
+            {
+                let mut state = self.lock();
+                if state.closing || self.retired.is_cancelled() {
+                    return None;
+                }
+                state.drop_slept(&self.wall);
+                let full = state.slots >= self.limit(&state);
+                if !full && state.total_occupied() < self.config.max_connections {
+                    state.reserve(1);
+                    drop(state);
+                    let mut slot = self.slot(None);
+                    slot.closing();
+                    return Some(Place { slot });
+                }
+                // A place that is being taken or given up is waited for; else one without work is given up.
+                if full && state.serving() >= state.slots {
+                    let idle = |w: &Worker| w.load.load(Ordering::Relaxed) == 0;
+                    if let Some(at) = state.workers.iter().position(idle) {
+                        state.workers.swap_remove(at);
+                        state.begin_recovery(1, Instant::now());
+                    }
+                }
+            }
+            tokio::select! {
+                () = changed => {},
+                () = self.retired.cancelled() => {},
+                () = tokio::time::sleep_until(until) => return None,
+            }
+        }
+    }
+
     /// Ends a pause now, so the next connect is its probe.
     #[cfg(test)]
     pub(crate) fn lapse_pause(&self) {
@@ -4449,6 +4489,19 @@ impl Drop for Slot {
             let _ = sender.send(Goodbye::Lost);
         }
         self.changed.notify_waiters();
+    }
+}
+
+/// A place of the plan that [`Pool::place`] gave to a connection that is not the pool's own. The pool counts it as a
+/// connection that is closing, until this is dropped.
+pub struct Place {
+    slot: Slot,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        // The provider may count that connection a while longer: its refusal then pauses nobody.
+        self.slot.lock().begin_recovery(1, Instant::now());
     }
 }
 

@@ -8,6 +8,7 @@ import type { StreamData } from './types.js';
 import type { PlayContext } from './playContext.js';
 import { isSourceFailure, isSourceOnlyFailure } from '../backends/types.js';
 import { isBadGrab } from '../backends/nzbGrab.js';
+import { linkGone } from './releaseGrab.js';
 import type { WalkLimits } from './walk.js';
 import { config as globalConfig } from '../config/index.js';
 import { isPlayEntryActive } from './utils.js';
@@ -143,8 +144,9 @@ export async function getOrCreateStream(
     remember({ source, play, ready: data });
   }).catch((error) => {
     pendingCache.delete(cacheKey);
-    // A link the indexer says is gone, or a bad NZB, is the Source's (a bad Release's) for every episode.
-    if (isSourceFailure(error)) remember({ source, play, dead: error, everyEpisode: isBadGrab(error), linkOnly: isSourceOnlyFailure(error) });
+    // A link the indexer says is gone, or a bad NZB, is the Source's (a bad Release's) for every episode. A gone link is
+    // that indexer's Source's alone, as the grab marked it: the Release may still be found on another indexer.
+    if (isSourceFailure(error)) remember({ source, play, dead: error, everyEpisode: isBadGrab(error), linkOnly: isSourceOnlyFailure(error) || linkGone(error) });
   });
 
   return promise;

@@ -44,14 +44,14 @@ impl Door {
                 door.peak.fetch_max(open, SeqCst);
                 let door = Arc::clone(&door);
                 thread::spawn(move || {
+                    let left = Left(&door.open);
                     if open > plan {
                         door.refused.fetch_add(1, SeqCst);
                         let _ = (&client).write_all(b"502 too many connections\r\n");
                     } else {
                         thread::sleep(GREETING);
-                        relay(&client, to);
+                        relay(&client, to, left);
                     }
-                    door.open.fetch_sub(1, SeqCst);
                 });
             }
         });
@@ -59,8 +59,17 @@ impl Door {
     }
 }
 
-/// Carries both ways until the client hangs up.
-fn relay(client: &TcpStream, to: u16) -> Option<()> {
+/// Counts a connection as closed when this is dropped.
+struct Left<'a>(&'a AtomicUsize);
+
+impl Drop for Left<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, SeqCst);
+    }
+}
+
+/// Carries both ways until the client hangs up. It has `left` then, before the provider's side is closed too.
+fn relay(client: &TcpStream, to: u16, left: Left<'_>) -> Option<()> {
     let server = TcpStream::connect(("127.0.0.1", to)).ok()?;
     let (mut from, mut back) = (server.try_clone().ok()?, client.try_clone().ok()?);
     let answers = thread::spawn(move || {
@@ -71,6 +80,7 @@ fn relay(client: &TcpStream, to: u16) -> Option<()> {
     while let Ok(n @ 1..) = client.read(&mut buf) {
         (&server).write_all(&buf[..n]).ok()?;
     }
+    drop(left);
     let _ = server.shutdown(Shutdown::Both);
     answers.join().ok()
 }
@@ -203,11 +213,15 @@ async fn a_second_tv_opens_its_film_while_the_first_takes_all_it_can() {
     }
 }
 
-/// Prepare, a film and its check ahead at once, and a login test while they are under way.
-async fn all_at_once(plan: usize) {
+/// Prepare, a film and its check ahead at once, and a login test while they are under way: of the saved login, or
+/// `changed`, of the same account with another password.
+async fn all_at_once(plan: usize, changed: bool) {
     let house = House::new(plan, true).await;
     let film = house.film(100);
-    let (second, login) = (house.second("two", 30), house.login());
+    let (second, mut login) = (house.second("two", 30), house.login());
+    if changed {
+        login["password"] = "another".into();
+    }
     let all = async {
         tokio::join!(house.prepare(&second), house.world.get("one"), async {
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -218,7 +232,13 @@ async fn all_at_once(plan: usize) {
         .await
         .expect("nobody waits forever");
     same(&played.body, &film, "the film");
-    assert_eq!(tried.json()["ok"], true, "plan {plan}: {}", tried.json());
+    let tried = tried.json();
+    // A changed login is tested on a connection of its own, or not at all while each has work.
+    let no_place = "Every connection of this account is in use. Try again in a moment.";
+    assert!(
+        tried["ok"] == true || (changed && tried["message"] == no_place),
+        "plan {plan}: {tried}"
+    );
     let ahead = house.world.provider.asks("STAT", "one-");
     assert!(ahead > 0, "plan {plan}: the check ahead got its turn");
     let (peak, refused) = (
@@ -231,7 +251,41 @@ async fn all_at_once(plan: usize) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_connection_is_shared_by_all_who_want_it_at_once() {
-    let plans = [1, 2, 3, 4, 5].map(|plan| tokio::spawn(all_at_once(plan)));
+    let plans = [1, 2, 3, 4, 5].map(|plan| tokio::spawn(all_at_once(plan, false)));
+    for plan in plans {
+        plan.await.expect("this plan");
+    }
+}
+
+/// The changed login names a port where a server takes the connection and never says a word: the test has the one
+/// place of the plan until it gives up on that server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_film_on_a_plan_of_one_plays_whole_while_a_changed_login_is_tested_at_a_silent_server() {
+    let house = House::new(1, false).await;
+    let film = house.film(60);
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let mut login = house.login();
+    login["port"] = silent.local_addr().expect("its address").port().into();
+    let (played, tried) = tokio::join!(
+        async {
+            // The test has the place by now.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            house.world.get("one").await
+        },
+        house.world.post("/v1/login-test", &login)
+    );
+    same(&played.body, &film, "the film");
+    assert_eq!(tried.json()["ok"], false, "{}", tried.json());
+    let (peak, refused) = (
+        house.door.peak.load(SeqCst),
+        house.door.refused.load(SeqCst),
+    );
+    assert_eq!((peak, refused), (1, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_login_is_tested_within_the_plan_that_all_the_others_share() {
+    let plans = [1, 2, 3, 4, 5].map(|plan| tokio::spawn(all_at_once(plan, true)));
     for plan in plans {
         plan.await.expect("this plan");
     }

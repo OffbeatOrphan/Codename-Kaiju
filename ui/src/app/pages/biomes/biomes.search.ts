@@ -12,7 +12,7 @@ const WORDS: Record<string, string> = {
   color: 'colour HDR Dolby Vision SDR',
   extras: 'hybrid IMAX longer extended cut Atmos sound trusted groups',
   maxGbPerHour: 'limit GB big small',
-  lastResort: 'never cinema cam 3D burned-in subtitles AI upscale badly made',
+  lastResort: 'never cinema cam 3D burned-in subtitles AI enhanced upscale remastered regraded badly made',
   holdOn: 'hold on to backup prefer order sort',
 };
 

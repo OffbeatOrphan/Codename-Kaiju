@@ -13,6 +13,8 @@ process.env.BACKEND_ID = 'kaiju';
 const { createKaijuBackend, setKaijuBackendForTests } = await import('../../src/backends/index.ts');
 const { prepareStream } = await import('../../src/play/streamHandler.ts');
 const { recall, remember } = await import('../../src/play/sourceMemory.ts');
+const { savedAsLocal } = await import('./local-indexers.ts');
+savedAsLocal('I'); // the stand-in indexer here is on loopback: an indexer added at a local address
 
 const NZB = '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="&quot;Film.2024.mkv&quot; yEnc (1/1)"><groups><group>g</group></groups><segments><segment bytes="100" number="1">a@x</segment></segments></file></nzb>';
 let grabs = 0;
@@ -28,7 +30,7 @@ after(() => { reactor.close(); indexer.close(); });
 test('a prepare writes one import_wait line, with the numbers the Reactor answered', async t => {
   const lines: string[] = [];
   t.mock.method(console, 'log', (...said: unknown[]) => { lines.push(said.join(' ')); });
-  await backend.prepare({ nzbUrl: nzbUrl('one'), title: 'Film.2024' });
+  await backend.prepare({ nzbUrl: nzbUrl('one'), title: 'Film.2024', indexerName: 'I' });
   const steps = lines.filter(l => l.includes('"import_wait"')).map(l => JSON.parse(l.slice(l.indexOf('{'))));
   assert.equal(steps.length, 1);
   const { archive_kind, parse_ms, gate_ms, archive_ms, duration_ms } = steps[0];

@@ -149,7 +149,7 @@ test('a title nobody knows the language of: only a name that says it is a dub is
 
 // ── What never plays, and the last resorts that may ──────────────────
 
-const LAST_RESORT = { cinema: 'cinema recording', threeD: '3D', burnedIn: 'burned-in subtitles', aiUpscale: 'AI upscale', badlyMade: 'badly made copy' } as const;
+const LAST_RESORT = { cinema: 'cinema recording', threeD: '3D', burnedIn: 'burned-in subtitles', aiUpscale: 'AI enhanced copy', badlyMade: 'badly made copy' } as const;
 for (const key of Object.keys(LAST_RESORT) as (keyof typeof LAST_RESORT)[]) {
   test(`${LAST_RESORT[key]}: left out on Never; switched on, behind everything else`, () => {
     const found = [release('last resort', { [key]: true, sharpness: '4k', source: 'remux' }, 60), release('soft and small', { sharpness: 'lower' }, 1)];

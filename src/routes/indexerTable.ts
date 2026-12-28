@@ -17,6 +17,7 @@ import { runTestSearch, type FetchLike } from '../parsers/indexerTestSearch.js';
 import { userAgent } from '../userAgent.js';
 import { trackQuery } from '../statsTracker.js';
 import { requireWebAddress } from '../webAddress.js';
+import { addressIsLocal } from '../localAddress.js';
 import { normalizeNewznabUrl } from './indexers.js';
 import { getIndexerTable, removeIndexer, restoreIndexer, saveTestedIndexer, switchIndexer, markBackup, type Reply } from '../indexers/indexerTable.js';
 
@@ -76,10 +77,12 @@ export function createIndexerTableRoutes(deps: { fetchFromIndexer: FetchLike }):
       return res.status(400).json({ ok: false, message: url === ix.url ? 'Paste the new API key from the indexer.' : 'Paste the API key too: a new address needs its key again.' });
     }
     const started = Date.now();
-    const tested = await runTestSearch(deps.fetchFromIndexer, url, apiKey, userAgent());
+    // Settled again from the address as it is saved now (routes/indexers.ts, /add).
+    const local = await addressIsLocal(url).catch(() => false);
+    const tested = await runTestSearch(deps.fetchFromIndexer, url, apiKey, userAgent(), local);
     if (!tested.ok) return res.status(422).json({ ok: false, message: tested.message });
-    const caps = url !== ix.url || !ix.caps ? await fetchIndexerCaps(url, apiKey).catch(() => undefined) : undefined;
-    const saved = saveTestedIndexer(ix.name, { url, apiKey, caps });
+    const caps = url !== ix.url || !ix.caps ? await fetchIndexerCaps(url, apiKey, local).catch(() => undefined) : undefined;
+    const saved = saveTestedIndexer(ix.name, { url, apiKey, caps, local });
     if (!saved.ok) return send(res, saved);
     // The passing test search is the indexer's last search, so the row and Status answer now, not after the next search.
     trackQuery(ix.name, true, Date.now() - started, tested.results ?? 0);

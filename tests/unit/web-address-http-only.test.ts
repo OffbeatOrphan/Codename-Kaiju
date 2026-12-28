@@ -32,14 +32,14 @@ for (const address of NOT_WEB) {
   });
   test(`a redirect to ${address.split(':')[0]}: is not followed`, async () => {
     const base = `http://127.0.0.1:${(origin.address() as net.AddressInfo).port}`;
-    await assert.rejects(() => fetchFromIndexer(`${base}/${encodeURIComponent(address)}`), /http or https/);
+    await assert.rejects(() => fetchFromIndexer(`${base}/${encodeURIComponent(address)}`, { local: true }), /http or https/);
   });
 }
 
 test('an honest redirect to a web address is still followed', async () => {
   const port = (origin.address() as net.AddressInfo).port;
   let r!: Awaited<ReturnType<typeof fetchFromIndexer>>;
-  await captureLogs(async () => { r = await fetchFromIndexer(`http://127.0.0.1:${port}/${encodeURIComponent(`http://127.0.0.1:${port}/plain`)}`); });
+  await captureLogs(async () => { r = await fetchFromIndexer(`http://127.0.0.1:${port}/${encodeURIComponent(`http://127.0.0.1:${port}/plain`)}`, { local: true }); });
   assert.equal(await r.text(), 'plain answer');
 });
 

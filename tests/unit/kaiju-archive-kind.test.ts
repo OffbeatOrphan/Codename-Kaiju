@@ -14,6 +14,8 @@ redirectConfigDir('ck-archive-kind-');
 process.env.BACKEND_ID = 'kaiju';
 const { createKaijuBackend } = await import('../../src/backends/index.ts');
 const { parseStepLine } = await import('../../src/utils/stepTiming.ts');
+const { savedAsLocal } = await import('./local-indexers.ts');
+savedAsLocal('I'); // the stand-in indexer here is on loopback: an indexer added at a local address
 
 /** Each word, and whether the video is in an archive: a video cut into plain pieces is not. */
 const KINDS: [string, boolean][] = [

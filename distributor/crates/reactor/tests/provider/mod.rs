@@ -19,6 +19,8 @@ pub struct Rules {
     pub late: Duration,
     /// It has no article at all.
     pub empty: bool,
+    /// How much longer it counts a connection that said goodbye.
+    pub lingers: Duration,
 }
 
 impl Default for Rules {
@@ -28,6 +30,7 @@ impl Default for Rules {
             plan: 100,
             late: Duration::from_millis(300),
             empty: false,
+            lingers: Duration::ZERO,
         }
     }
 }
@@ -47,11 +50,23 @@ pub struct Provider {
     pub seen: Arc<Seen>,
 }
 
+impl Provider {
+    /// Another port of the same account: its connections count in the same plan.
+    pub fn another_port(&self, rules: Rules) -> u16 {
+        listen(rules, &self.seen)
+    }
+}
+
 pub fn start(rules: Rules) -> Provider {
+    let seen = Arc::<Seen>::default();
+    let port = listen(rules, &seen);
+    Provider { port, seen }
+}
+
+fn listen(rules: Rules, seen: &Arc<Seen>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let seen = Arc::<Seen>::default();
-    let shared = Arc::clone(&seen);
+    let shared = Arc::clone(seen);
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let seen = Arc::clone(&shared);
@@ -68,7 +83,7 @@ pub fn start(rules: Rules) -> Provider {
             });
         }
     });
-    Provider { port, seen }
+    port
 }
 
 fn serve(stream: &TcpStream, rules: Rules, seen: &Seen) -> Option<&'static str> {
@@ -108,6 +123,12 @@ fn serve(stream: &TcpStream, rules: Rules, seen: &Seen) -> Option<&'static str> 
             out.write_all(&BYTES.iter().map(|b| b + 42).collect::<Vec<_>>())
                 .ok()?;
             format!("\r\n=yend size={size} crc32={crc:08x}\r\n.\r\n")
+        } else if line.starts_with("QUIT") && !rules.lingers.is_zero() {
+            out.write_all(b"205 bye\r\n").ok();
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            thread::sleep(rules.lingers);
+            seen.open.fetch_sub(1, SeqCst);
+            return Some("quit");
         } else if line.starts_with("QUIT") {
             // Counted as closed before the client hears it, so its next connection never seems one too many.
             seen.open.fetch_sub(1, SeqCst);

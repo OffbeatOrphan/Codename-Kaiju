@@ -9,13 +9,14 @@
 
 import axios from 'axios';
 import NodeCache from 'node-cache';
-import { resolveTitleFromTmdb, resolveTvAlternativeTitlesFromTmdb, resolveTitleFromTvdb, resolveEpisodeCountFromTvdb, resolveEpisodeCountFromTvdbId, resolveRuntimeFromTmdb, getCachedPremiereYear, getCachedAlternativeTitles, detectRemake, fetchTvdbRecordById, knownIds, resolveFilmTvdbId, type ExternalId, type TitleIds } from '../idResolver.js';
+import { resolveTitleFromTmdb, resolveTvAlternativeTitlesFromTmdb, resolveTitleFromTvdb, resolveEpisodeCountFromTvdb, resolveEpisodeCountFromTvdbId, resolveRuntimeFromTmdb, getCachedPremiereYear, getCachedAlternativeTitles, detectRemake, fetchTvdbRecordById, knownIds, resolveFilmTvdbId, type ExternalId, type MaybeUnnamed, type TitleIds } from '../idResolver.js';
 import { isStylizedTitle } from '../parsers/titleMatching.js';
 import { isAnimeByImdbId, lookupByImdbId, lookupByTvdbId, getKitsuImdbEntries, getManamiByMalId, getManamiByKitsuId } from '../anime/animeDatabase.js';
 import { rankOtherNames, rankForeignNames, isReleaseName, inLatinLetters, noOtherNames, spelling, ASKED_OTHER_NAMES, type OtherName, type OtherNames, type NameAsk } from '../anime/otherNames.js';
 import { anilistSeason, type AnilistEntry } from '../anime/anilist.js';
 import { seasonEntry } from '../anime/animeNumbering.js';
 import { logTitleLookup, timeTitleRequest } from '../utils/stepTiming.js';
+import { joinable } from '../utils/failedLookups.js';
 import type { NameFrom } from './kaijuSearch.js';
 import type { TmdbOriginal } from '../idResolver.js';
 import { aboutTitle, named } from '../utils/appLog.js';
@@ -74,24 +75,25 @@ export const LOOKUP_LIMIT_MS = 2000;
 /** Answers that came after their limit, kept for the title's next request (24 h, as the lookups' own caches). */
 const lateAnswers = new NodeCache({ stdTTL: 86400, useClones: false });
 /** One source's ask still running: its answer, and whether it came after its limit (kept then for the next request). */
-interface Running<T> { answer: Promise<T | undefined>; late: boolean }
+interface Running<T> { answer: () => Promise<T | undefined>; late: boolean }
 /** The asks still running, so a request that comes meanwhile joins one rather than asking again. */
 const running = new Map<string, Running<unknown>>();
 
 /** Start asking one source (`id` is `<source>:<key>`), kept in `running` until it answers; a failure is no answer, and
- *  an answer that came late is kept for the title's next request. */
+ *  an answer that came late is kept for the title's next request, unless its English name could not be asked: the
+ *  lookup itself keeps that one, for a minute. */
 function startAsk<T>(source: string, key: string, id: string, ask: () => Promise<T | null | undefined>): Running<T> {
   const started: Running<T> = {
-    answer: ask().then(v => v ?? undefined, (error: Error) => {
+    answer: joinable(() => ask().then(v => v ?? undefined, (error: Error) => {
       console.warn(`⚠️  Title lookup: ${source} failed for ${named(key)}: ${error?.message ?? error}`);
       return undefined;
-    }),
+    })),
     late: false,
   };
   running.set(id, started);
-  void started.answer.then(v => {
+  void started.answer().then(v => {
     running.delete(id);
-    if (started.late && v !== undefined) {
+    if (started.late && v !== undefined && !(v as MaybeUnnamed).nameFailed) {
       lateAnswers.set(id, v);
       console.log(`⏱️  Title lookup: ${source} answered late for ${named(key)}; kept for the title's next request`);
     }
@@ -118,6 +120,7 @@ async function askSource<T>(source: string, key: string, deadline: number, ask: 
   }
   // The ask already running for this source and key, joined; else a new one.
   const entry = (running.get(id) as Running<T> | undefined) ?? startAsk(source, key, id, ask);
+  const answer = entry.answer();
   let timer: NodeJS.Timeout | undefined;
   let inTime = true;
   const limit = new Promise<undefined>(resolve => {
@@ -125,13 +128,13 @@ async function askSource<T>(source: string, key: string, deadline: number, ask: 
       inTime = false;
       entry.late = true;
       missed?.sources.add(source);
-      missed?.answers.push(entry.answer.then(v => v !== undefined));
+      missed?.answers.push(answer.then(v => v !== undefined));
       console.warn(`⏱️  Title lookup: ${source} missed its ${LOOKUP_LIMIT_MS / 1000} s for ${named(key)}; its facts are left out`);
       resolve(undefined);
     }, Math.max(0, deadline - Date.now()));
   });
   try {
-    return await Promise.race([entry.answer, limit]);
+    return await Promise.race([answer, limit]);
   } finally {
     clearTimeout(timer);
     logTitleLookup(Date.now() - askedAt, source, inTime);

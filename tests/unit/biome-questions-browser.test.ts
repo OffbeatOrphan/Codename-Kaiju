@@ -1,127 +1,18 @@
 // The page of a Biome's nine questions in a real browser, at its own addresses: the real server serves the built
 // settings app (npm run build && npm run build:ui first) with its fakes on loopback, and headless Chromium goes through the
-// questions by mouse and by keyboard, in light and dark, on a desk and on a phone. What was saved is read back from the
-// server's own API. The first set-up around /setup/biome is setup-biome-step.test.ts's.
+// questions by mouse, on a desk and on a phone. What was saved is read back from the server's own API. By keyboard, in light
+// and dark: biome-questions-keyboard-browser.test.ts. The first set-up around /setup/biome is setup-biome-step.test.ts's.
 // Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/biome-questions-browser.test.ts
-// UI_SHOTS=<folder> keeps a picture of each state.
-import { after, afterEach, before, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
-import { REPO_ROOT } from './redirect-config.ts';
+import {
+  ASKED, FULL, PICKS, answer, answered, answersOf, api, at, biomes, button, choice, focused, isOpen, leaving, line,
+  main, menu, next, openOnes, plan, press, said, world,
+} from './biome-questions-page.ts';
 
 // What the code that runs in the page reads there; the tests are type-checked without a browser's names.
 declare const document: any, getComputedStyle: any;
-
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-biome-questions-'));
-const shots = process.env.UI_SHOTS;
-let world: any, browser: Browser, token: string;
-
-function launchChromium() {
-  const own = [chromium.executablePath(), '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((bin) => bin && fs.existsSync(bin));
-  return chromium.launch(own ? { executablePath: own } : {});
-}
-
-before(async () => {
-  for (const [from, to] of [['dist', 'dist'], ['ui/dist', 'ui/dist'], ['tests/integration/ui', 'ui-world'], ['tests/integration/parity', 'parity'], ['package.json', 'package.json']]) {
-    fs.cpSync(path.join(REPO_ROOT, from), path.join(root, to), { recursive: true });
-  }
-  fs.symlinkSync(path.join(REPO_ROOT, 'node_modules'), path.join(root, 'node_modules'));
-  world = await (await import(path.join(root, 'ui-world/world.mjs'))).createUiWorld({ root });
-  ({ token } = await world.setupUser());
-  browser = await launchChromium();
-});
-after(async () => {
-  await browser?.close();
-  await world?.stop();
-  fs.rmSync(root, { recursive: true, force: true });
-});
-
-/** The settings API as the signed-in viewer. */
-async function api(method: string, address: string, body?: unknown) {
-  const res = await fetch(world.base + address, {
-    method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  assert.equal(res.status, 200, `${method} ${address}`);
-  return await res.json() as any;
-}
-const biomes = (): Promise<any[]> => api('GET', '/api/profiles');
-const answersOf = async (key: string) => (await biomes()).find((b) => b.key === key)?.picks;
-
-const FULL = {
-  screenSharpness: '4k', screenColor: 'dv',
-  languages: [['en']], foreign: 'original', dubs: false, sharpness: [['4k']], source: [['remux']], service: [], color: [], extras: [], maxGbPerHour: null,
-  lastResort: { cinema: false, threeD: false, burnedIn: false, aiUpscale: false, badlyMade: false }, holdOn: 'sharpness',
-};
-/** An added Biome with all its questions answered (`FULL`, with these in place of its own). */
-async function answered(name: string, picks: object = {}): Promise<string> {
-  const { key } = await api('POST', '/api/profiles', { name });
-  await api('PUT', `/api/profiles/${key}/picks`, { picks: { ...FULL, ...picks } });
-  return key;
-}
-
-/** Each test finds only the default Biome, with no answers: no page takes those back, so its file is changed. */
-afterEach(async () => {
-  const [first, ...added] = await biomes();
-  for (const { key } of added) await api('DELETE', `/api/profiles/${key}`);
-  if (!first.setUp) return;
-  await world.kill();
-  const file = path.join(root, 'config/config.json');
-  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-  delete config.filters.picks;
-  fs.writeFileSync(file, JSON.stringify(config));
-  await world.restart();
-});
-
-async function at(address: string, use: (page: Page) => Promise<void>, how: BrowserContextOptions & { signedOut?: boolean } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce', locale: 'en-US', ...how });
-  if (!how.signedOut) await context.addInitScript((t) => (globalThis as any).localStorage.setItem('auth_token', t), token);
-  try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(5000);
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(String(e)));
-    await page.goto(world.base + address);
-    await page.locator('main h1').waitFor();
-    await use(page);
-    assert.deepEqual(errors, [], 'the page threw nothing');
-  } finally {
-    await context.close();
-  }
-}
-
-const ASKED = ['What can your screen play?', 'Which languages do you watch in?', 'How sharp should it be?', 'Where should it come from?', 'What kind of color?', 'What else would you like?',
-  'Is there a limit on the file size?', 'Should Codename: Kaiju play these if there’s nothing else?', 'If you can’t have it all, what should Codename: Kaiju hold on to?'];
-const main = (page: Page) => page.locator('main');
-const button = (page: Page, name: string | RegExp) => main(page).getByRole('button', { name, exact: typeof name === 'string' });
-/** A choice, by the words it starts with. */
-const choice = (page: Page, name: string) => main(page).getByRole('group').getByRole('button', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) });
-const press = async (page: Page, ...names: string[]) => { for (const n of names) await choice(page, n).first().click(); };
-/** A question's line, by its short name (another's answer may hold the same word). */
-const line = (page: Page, name: string) => main(page).locator('h2 button').filter({ has: page.locator('.font-semibold').getByText(name, { exact: true }) });
-const openOnes = (page: Page) => main(page).locator('h2 button[aria-expanded=true] .font-display').allInnerTexts();
-const isOpen = (page: Page, i: number) => main(page).locator('h2 button[aria-expanded=true]', { hasText: ASKED[i] }).waitFor();
-const next = (page: Page) => button(page, 'Next');
-/** Said among the questions (the panel beside them may say the same). */
-const said = (page: Page, text: string) => main(page).getByText(text, { exact: true }).first().waitFor();
-/** What Codename: Kaiju will do, a line each. */
-const plan = (page: Page) => main(page).getByRole('region', { name: 'What Codename: Kaiju will do' }).innerText();
-const leaving = (page: Page) => page.getByRole('dialog', { name: 'Leave without saving?' });
-const menu = (page: Page, name: string) => page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name }).click();
-const focused = (page: Page) => page.evaluate(() => document.activeElement?.textContent ?? '');
-
-const PICKS = [['4K', 'Dolby Vision'], ['English', 'Original language'], ['4K'], ['Remux'], ['Any is fine'], ['Nothing else'], ['No limit'], [], ['Sharpness']];
-/** Answers the questions from `from` up to (not with) `to`. */
-async function answer(page: Page, from: number, to: number) {
-  for (let i = from; i < to; i++) {
-    await isOpen(page, i);
-    await press(page, ...PICKS[i]);
-    await next(page).click();
-  }
-}
 
 test('nothing is picked at the start, one question is open at a time, and none is passed without an answer', () => at('/setup/biome', async (page) => {
   await main(page).getByRole('heading', { level: 1, name: 'Set up your Biome' }).waitFor();
@@ -248,7 +139,7 @@ test('the last resorts are switches, all on Never at the start and Never in the 
   await main(page).getByRole('switch', { name: '3D' }).click();
   assert.equal(await never.count(), 4);
   await next(page).click();
-  await said(page, 'Never: Cinema recordings, burned-in subtitles, upscaled by AI, badly made copies');
+  await said(page, 'Never: Cinema recordings, burned-in subtitles, AI enhanced, badly made copies');
 }));
 
 test('a reload goes on at the open question with the answers kept', () => at('/setup/biome', async (page) => {
@@ -661,50 +552,27 @@ test('reverting Your screen before saving restores Sharpness and Color picks and
   });
 });
 
-for (const colorScheme of ['light', 'dark'] as const) {
-  for (const width of [1280, 390]) {
-    test(`by keyboard alone, with a clean accessibility check in every state: ${colorScheme}, ${width} wide`, () => at('/setup/biome', async (page) => {
-      const look = async (name: string) => {
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        assert.deepEqual(violations.map((v) => `${v.id}: ${v.nodes[0]?.target}`), [], name);
-        const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-        assert.ok(over <= 0, `${name}: ${over}px too wide`);
-        if (shots) await page.screenshot({ path: path.join(shots, `${name}-${colorScheme}-${width}.png`), fullPage: true });
-      };
-      /** Tab to the control whose words start so, see its focus ring, and press it. */
-      const key = async (words: string, how = 'Space') => {
-        for (let i = 0; i < 40; i++) {
-          await page.keyboard.press('Tab');
-          const f = await page.evaluate(() => {
-            const e = document.activeElement, s = getComputedStyle(e);
-            return { words: (e.getAttribute('aria-label') ?? e.textContent).trim(), ring: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2 };
-          });
-          if (!f.words.startsWith(words)) continue;
-          assert.ok(f.ring, `${words} has a focus ring`);
-          return page.keyboard.press(how);
-        }
-        assert.fail(`Tab never reached "${words}"`);
-      };
-      const keys = [['4K', 'Dolby Vision'], ['English', 'French', 'Original language', 'Dubs'], ['4K', '1080p'], ['Remux', 'Streaming', 'Netflix'], ['Dolby Vision with HDR'], ['Hybrid', 'IMAX'],
-        ['Set a limit'], ['3D'], ['Let Codename: Kaiju']];
-      await main(page).locator('h2 button').first().focus();
-      for (let i = 0; i < 9; i++) {
-        assert.ok((await focused(page)).includes(ASKED[i]), `the keyboard is on "${ASKED[i]}"`);
-        for (const words of keys[i]) await key(words);
-        if (i === 6) {
-          await key('The most a file may be', 'ArrowLeft');
-          await main(page).getByText(/^Remux copies are usually bigger/).waitFor();
-        }
-        await look(`q${i + 1}`);
-        await key('Next', 'Enter');
-      }
-      assert.equal(await focused(page), 'Next step');
-      await look('ready');
-      await page.keyboard.press('Enter');
-      await main(page).getByRole('heading', { level: 1, name: 'Poke the Beast and install' }).waitFor();
-      await page.goto(world.base + '/biomes/default');
-      await main(page).getByRole('heading', { level: 1, name: 'King of the Kaiju' }).waitFor();
-      await look('later');
-    }, { colorScheme, viewport: { width, height: 900 } }));
-  }
-}
+test('on a 320 px phone every pick in a Level is named on one line, with its controls inside its card', async () => {
+  const key = await answered('Pocket', {
+    languages: [['en'], ['es-419']], sharpness: [['4k'], ['1080p'], ['720p']], color: [['dvHdr'], ['dv'], ['hdr']],
+  });
+  await at(`/biomes/${key}`, async (page) => {
+    for (const [name, picks] of [['Language', 2], ['Sharpness', 3], ['Color', 3]] as const) {
+      await line(page, name).click();
+      const cards = main(page).getByRole('list', { name: 'Your order' }).getByRole('group');
+      await cards.first().waitFor();
+      const drawn = await cards.evaluateAll((all: any[]) => all.map((card) => {
+        const words = document.createRange(), box = card.getBoundingClientRect();
+        words.selectNodeContents(card.firstElementChild);
+        return {
+          pick: card.getAttribute('aria-label'),
+          lines: new Set([...words.getClientRects()].map((r: any) => Math.round(r.top))).size,
+          outside: [...card.querySelectorAll('button')].filter((b: any) => { const r = b.getBoundingClientRect(); return r.left < box.left || r.right > box.right || r.bottom > box.bottom; }).length,
+        };
+      }));
+      assert.equal(drawn.length, picks, name);
+      for (const { pick, lines, outside } of drawn) assert.deepEqual({ pick, lines, outside }, { pick, lines: 1, outside: 0 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${name}: nothing sideways`);
+    }
+  }, { viewport: { width: 320, height: 844 } });
+});

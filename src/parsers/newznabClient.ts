@@ -155,10 +155,12 @@ export function capsOfReply(parsed: any): IndexerCaps | undefined {
 /**
  * Fetch indexer capabilities via the Newznab ?t=caps endpoint.
  * Parses the <searching> block to discover supported params for movie-search and tv-search.
+ * `local`: the indexer is one the owner added at a local address (src/indexers/indexerPlace.ts).
  */
 export async function fetchIndexerCaps(
   url: string,
   apiKey: string,
+  local = false,
 ): Promise<IndexerCaps> {
   const ua = userAgent();
 
@@ -166,7 +168,7 @@ export async function fetchIndexerCaps(
     params: { t: 'caps', apikey: apiKey },
     timeout: 10000,
     headers: { 'User-Agent': ua },
-    ...indexerAxiosOptions(url),
+    ...indexerAxiosOptions(url, local),
   });
 
   const parsed = await parseStringPromise(response.data);

@@ -17,7 +17,7 @@ const __dirname = path.dirname(__filename);
 import { logPrepareStart } from './streamCache.js';
 import { remember, recall, sourcesOf } from './sourceMemory.js';
 import { devSwitchOn, logPlayFailed, logStep } from '../utils/stepTiming.js';
-import { grabRelease, markSourceAlone, refusedBy, linkGone } from './releaseGrab.js';
+import { grabRelease, indexersLeft, markSourceAlone, refusedBy, linkGone } from './releaseGrab.js';
 import { mergeLate, placesOf, shiftPlaces } from './lateSources.js';
 import { getActiveBackend, PrepareCancelledError, type Backend, type BackendSource } from '../backends/index.js';
 import { isBadGrab, LinkGoneError } from '../backends/nzbGrab.js';
@@ -407,7 +407,7 @@ interface SourceRun {
  * The Play entry's Walk for a play (its play context): the Ambush's, or a press's that walks on its own. `more`: the
  * whole list's candidates, when the list went out before a slower indexer answered. Until it comes the Walk is
  * open; then the candidates it does not hold join it, the sure ones after what it reached, each in the whole list's
- * order and before the maybes it has not, the maybes last; a candidate it holds takes the late one's fields but its mark (a Release with its late
+ * order and before the maybes it has not, the maybes after those, the unsure odd names last; a candidate it holds takes the late one's fields but its mark (a Release with its late
  * Sources). The late ones get no library pre-check.
  * A late sure Source the viewer's sort puts first does not start the Walk again: played side by side on 9 titles, that
  * made the median start 7.8 s instead of 1.6 s, for the same resolution each time.
@@ -487,6 +487,7 @@ export async function playEntryFromCandidates(
       hits: new Map([...hits].map(([index, data]) => [index, data.videoPath])),
       open: more !== undefined,
       isMaybe: index => list[index].flow === 'maybe',
+      isUnsureName: index => list[index].nameCheck === 'unsure',
       isGemini: (ready, above) => isGemini(list[ready], list[above], biome),
       isListedLast: index => list[index].listedLast === true,
       backups: backups !== undefined,
@@ -579,8 +580,10 @@ export async function playEntryFromCandidates(
         console.log(`${logPrefix}❌ Failed: ${(err as Error).message}`);
         console.log(`${tag} ❌ Prepare failed for ${named(name(index))}`);
         logPlayFailed(c.title, c.indexerName, err);
-        failedFor(play, c);
-        post({ type: 'prepareFailed', index, badSource: isSourceFailure(err) });
+        // The NZB was asked for again, and this indexer's link is gone by now: its Source alone is dead.
+        const left = err instanceof LinkGoneError ? markSourceAlone(list[index], c, play, err) : undefined;
+        if (!left?.length) failedFor(play, c);
+        post({ type: 'prepareFailed', index, badSource: isSourceFailure(err), ...(left ? { left } : {}) });
       }
     };
 
@@ -642,7 +645,7 @@ export async function playEntryFromCandidates(
               if (controller.signal.aborted) return;
               runOf(d.index).grabError = err;
               console.log(`${tag} ❌ Grab failed for ${named(name(d.index))}: ${err.message}`);
-              post({ type: 'grabFailed', index: d.index, badSource: isSourceFailure(err), refused: refusedBy(err), linkGone: linkGone(err) });
+              post({ type: 'grabFailed', index: d.index, badSource: isSourceFailure(err), refused: refusedBy(err), linkGone: linkGone(err), left: indexersLeft(c, play) });
             });
           return;
         }
@@ -745,11 +748,18 @@ export async function playEntryFromCandidates(
       const place = placesOf(ordered);
       const fresh = mergeLate(list, ordered);
       for (const c of fresh) lookUpIn(c); // their odd names' lookups start as they join
-      // A late copy of a Release the Walk grabbed joined its Sources (here, or already in the list's Regeneration group,
-      // whose candidates these are): one whose links were all gone is grabbed again.
-      for (const [index, r] of runs) {
-        if (r.grabbedOf !== undefined && sourcesOf(list[index]).length > r.grabbedOf) post({ type: 'joined', index });
-      }
+      // A late copy of a Release the Walk came to joined its Sources (here, or already in the list's Regeneration group,
+      // whose candidates these are), on an indexer that has not refused: one the Walk has no verdict on is grabbed
+      // again, one it passed by entered. The sure ones before the late sure Sources, the maybes after them.
+      const comeBack = (maybes: boolean) => {
+        const indexes = list.slice(0, walk.reached).flatMap((c, index) => {
+          const r = runs.get(index);
+          if ((c.flow === 'maybe') !== maybes || (r && !(r.grabbedOf !== undefined && sourcesOf(c).length > r.grabbedOf))) return [];
+          return indexersLeft(c, play).some(i => !walk.skips(i)) ? [index] : [];
+        });
+        if (indexes.length > 0) post({ type: 'joined', indexes });
+      };
+      comeBack(false);
       // The sure ones, a run at a time: those that go before the same Source of the list are put in together.
       const sure = fresh.filter(c => c.flow !== 'maybe');
       for (let from = walk.reached; sure.length > 0;) {
@@ -760,7 +770,13 @@ export async function playEntryFromCandidates(
         insert(from, run);
         from += run.length;
       }
-      insert(list.length, fresh.filter(c => c.flow === 'maybe'));
+      // The maybes: before the unsure odd names the Walk has not reached, which go last.
+      const maybes = fresh.filter(c => c.flow === 'maybe');
+      const unsure = (c: RegenerationCandidate) => c.nameCheck === 'unsure';
+      const firstUnsure = list.findIndex((c, i) => i >= walk.reached && c.flow === 'maybe' && unsure(c));
+      insert(firstUnsure < 0 ? list.length : firstUnsure, maybes.filter(c => !unsure(c)));
+      insert(list.length, maybes.filter(unsure));
+      comeBack(true);
       if (fresh.length > 0) console.log(`${tag} ➕ ${fresh.length} late Source(s) from ${from} joined the Walk`);
     };
 

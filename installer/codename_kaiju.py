@@ -461,7 +461,9 @@ def settings_in(folder):
 # container (config/; in an older Version as root, and AltMount's altmount/), can write. So it opens each folder down from the home
 # folder without following a link, and swaps each file in whole: a link planted there is replaced, never written through.
 class folder_fd:
-    """An open descriptor of <top>/<names...>, opened without following a link at any of the names. With `make`
+    """An open descriptor of <top>/<names...>, opened without following a link at any of the names. `top` itself is
+    opened as the computer has it, so it is the home folder (on some computers a link to another disk) or one of the
+    computer's own folders, never a folder the user can replace: ~/codename-kaiju and all in it go in `names`. With `make`
     (laptop, owner), a missing folder is made and given to the user; folders already there are left as they are."""
 
     def __init__(self, top, names, make=None):
@@ -554,8 +556,11 @@ def copy_settings(laptop, owner, tag):
                    'Nothing was changed: Codename: Kaiju is not installed over settings it could not copy.') from e
     print(f'Copied your settings to {os.path.join(place, name)}')
     to = copy_to_go_back_to(names, name, tag[1:])
-    with folder_fd(place, (to,)) as copy:
-        words = way_back_words(owner.folder, to, settings_in(copy))
+    try:
+        with folder_fd(owner.home, (FOLDER, COPIES, to)) as copy:
+            words = way_back_words(owner.folder, to, settings_in(copy))
+    except OSError as e:
+        raise NotAFolder(os.path.join(place, to)) from e
     return words if len(names) == 1 else f'{words}\nOther copies, each with its own {WAY_BACK_FILE}, are in {place}'
 
 
@@ -2223,7 +2228,7 @@ def way_back(laptop, folder):
     if not by_hand({'from': now, 'to': before}):
         return None, None
     name = copy_before(laptop)
-    with contextlib.suppress(OSError), folder_fd(folder, (COPIES, name or '')) as copy:
+    with contextlib.suppress(OSError), folder_fd(*in_folder(folder, COPIES, name or '')) as copy:
         for settings in SETTINGS if had_altmount(laptop) else ('config',):
             with open_entry(copy, settings, os.O_DIRECTORY):
                 pass
@@ -2383,7 +2388,7 @@ class Update:
         where = (COPIES, copy, 'config') if copy else ('config',)
         for what, name, rows in (('settings', SETTINGS_FILE, 'indexers'), ('login', LOGIN_FILE, 'users')):
             try:
-                with folder_fd(self.folder, where) as config, open_entry(config, name) as fd:
+                with folder_fd(*in_folder(self.folder, *where)) as config, open_entry(config, name) as fd:
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         raise ValueError
                     with open(fd, 'rb', closefd=False) as f:
@@ -2588,7 +2593,7 @@ class Update:
         if not isinstance(name, str) or not COPY_NAME.fullmatch(name):
             return False
         try:
-            with folder_fd(self.folder, (COPIES,)) as copies:
+            with folder_fd(*in_folder(self.folder, COPIES)) as copies:
                 with contextlib.suppress(OSError):
                     take_away(copies, f'.{name}.part')
                 with open_entry(copies, name, os.O_DIRECTORY):
@@ -2638,7 +2643,7 @@ class Update:
         copy goes: one that lacks config, the first to move, was cut off in this. An altmount/ the copy does not have stays."""
         lefts = (PUT_BACK, *(f'.{settings}.old' for settings in SETTINGS))
         with self.step(f'Putting the settings back from {COPIES}/{name}', COPY_LIMIT) as moved, \
-                users_folder(self.laptop, self.owner, FOLDER) as folder, folder_fd(self.folder, (COPIES,)) as copies, \
+                users_folder(self.laptop, self.owner, FOLDER) as folder, open_entry(folder, COPIES, os.O_DIRECTORY) as copies, \
                 open_entry(copies, name, os.O_DIRECTORY) as copy:
             for left in lefts:
                 take_away(folder, left)
@@ -2820,10 +2825,15 @@ def iso(seconds):
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(seconds))
 
 
+def in_folder(folder, *names):
+    """folder_fd's (top, names) for <folder>/<names...>, with ~/codename-kaiju as `folder`: down from the home folder, so
+    that no link is followed at the folder's own name either. The folder is the user's, and the helper runs as root."""
+    return os.path.dirname(folder), (os.path.basename(folder), *names)
+
+
 def settings_folder(folder):
-    """Codename: Kaiju's settings folder (<folder>/config), opened without following a link at the folder or in it: the
-    folder is the user's, and the helper runs as root."""
-    return folder_fd(os.path.dirname(folder), (os.path.basename(folder), 'config'))
+    """Codename: Kaiju's settings folder (<folder>/config), opened without following a link at the folder or in it."""
+    return folder_fd(*in_folder(folder, 'config'))
 
 
 def tell_codename_kaiju(laptop, folder, name, told):

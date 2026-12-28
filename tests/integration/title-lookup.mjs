@@ -356,7 +356,8 @@ const scenarios = [
       try { await w.list('series', `${show}:1:1`); ms = Date.now() - at; } finally { w.cinemeta.source.hold(0); w.tvdb.holdSearch(0); }
       assert.ok(ms < LIMIT_MS + SEARCH_MS, `the list took ${ms} ms with TVDB's search by name held 3 s`);
       await new Promise(r => setTimeout(r, 3000 - (Date.now() - at) + 500)); // the search's late answer
-      const listed = (await w.list('series', `${show}:1:2`)).map(s => JSON.stringify(s));
+      // With its late searches in: one still on its way would count as the next scenario's first.
+      const listed = (await listAndLate(w, 'series', `${show}:1:2`)).map(s => JSON.stringify(s));
       assert.ok(listed.some(s => s.includes('CKRM2A')), `this version's episode is listed: ${JSON.stringify(listed)}`);
       assert.ok(!listed.some(s => s.includes('CKRM2B')), `the 1994 version's episode is left out: ${JSON.stringify(listed)}`);
       return { ms, next: listed.length };

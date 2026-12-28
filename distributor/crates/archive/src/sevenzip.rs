@@ -612,7 +612,9 @@ fn streams(c: &mut Cur) -> Result<Streams, Error> {
                 }
             }
             id::UNPACK_INFO => unpack_info(c, &mut s.folders)?,
-            id::SUBSTREAMS => substreams = Some(substreams_info(c, &s.folders)?),
+            id::SUBSTREAMS if substreams.is_none() => {
+                substreams = Some(substreams_info(c, &s.folders)?);
+            }
             _ => return Err(c.corrupt("unknown streams property")),
         }
     }
@@ -749,10 +751,12 @@ fn substreams_info(c: &mut Cur, folders: &[Folder]) -> Result<Vec<Vec<Substream>
     if explicit {
         prop = c.number()?;
     }
+    let mut digests_read = false;
     loop {
         match prop {
             id::END => return Ok(sizes),
-            id::CRC => {
+            id::CRC if !digests_read => {
+                digests_read = true;
                 let missing = sizes
                     .iter()
                     .flatten()
@@ -805,6 +809,7 @@ fn files_info(c: &mut Cur) -> Result<Vec<FileInfo>, Error> {
         3 * size_of::<bool>() + size_of::<String>() + size_of::<FileInfo>() + size_of::<Entry>(),
     )?;
     let mut empty_stream = vec![false; n];
+    let mut empty_streams = 0;
     let mut empty_file = Vec::new();
     let mut names = vec![String::new(); n];
     let mut dir_attr = vec![false; n];
@@ -820,10 +825,11 @@ fn files_info(c: &mut Cur) -> Result<Vec<FileInfo>, Error> {
             budget: 0,
         };
         match prop {
-            id::EMPTY_STREAM => empty_stream = bits(&mut p, n)?,
-            id::EMPTY_FILE => {
-                empty_file = bits(&mut p, empty_stream.iter().filter(|&&e| e).count())?;
+            id::EMPTY_STREAM => {
+                empty_stream = bits(&mut p, n)?;
+                empty_streams = empty_stream.iter().filter(|&&e| e).count();
             }
+            id::EMPTY_FILE => empty_file = bits(&mut p, empty_streams)?,
             id::NAME => {
                 if p.byte()? != 0 {
                     return Err(p.corrupt("external names"));
@@ -872,14 +878,18 @@ fn entries(s: &Streams, files: Vec<FileInfo>, c: &Cur) -> Result<Vec<Entry>, Err
     let base = START_HEADER.checked_add(s.pack_pos).ok_or_else(overflow)?;
     let mut streams: Vec<Stream> = Vec::with_capacity(s.substreams.iter().map(Vec::len).sum());
     let mut pack_index = 0;
+    // Where the packed streams before `summed` end.
+    let (mut summed, mut pack_end) = (0, base);
     for (f, subs) in s.folders.iter().zip(&s.substreams) {
-        let mut start = s
+        pack_end = s
             .pack_sizes
-            .get(..pack_index)
+            .get(summed..pack_index)
             .ok_or_else(|| c.corrupt("pack streams"))?
             .iter()
-            .try_fold(base, |acc, &n| acc.checked_add(n))
+            .try_fold(pack_end, |acc, &n| acc.checked_add(n))
             .ok_or_else(overflow)?;
+        summed = pack_index;
+        let mut start = pack_end;
         let first_pack = pack_index;
         pack_index += f.packed_streams;
         let encrypted = f.coders.iter().any(|c| c.id == AES);

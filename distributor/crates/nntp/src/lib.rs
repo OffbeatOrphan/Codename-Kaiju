@@ -46,7 +46,9 @@ pub use connection::{
 };
 pub use downloads::{Blocker, Demand, Downloads, FollowGuard};
 pub use io_runtime::{IoRuntime, IoRuntimeConfig, IoRuntimeStats, PrimaryHooks};
-pub use pool::{Completion, DialFailure, DialProblem, Goodbye, LoginRefused, Pool, PoolConfig};
+pub use pool::{
+    Completion, DialFailure, DialProblem, Goodbye, LoginRefused, Place, Pool, PoolConfig,
+};
 pub use socks::Proxy;
 pub use stats::{
     LATENCY_BUCKETS, PauseKind, Paused, ProviderStats, Rescue, Workload, WorkloadStats,

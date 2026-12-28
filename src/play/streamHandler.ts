@@ -26,7 +26,7 @@ import { episodeOf, episodeForTile, playContextOfTile, playManifestKey, sessionO
 import { blockedCheckFailure, claimSession, getSessionPromise, getSessionBackups, isHealthyCheck, playEntryFromCandidates, runBackendCheck, SourceOnlyCheckError, walkFoundNothing, type PlayBackupStream } from './playEntry.js';
 import { hasBigHole, preparedAgain } from './playingFile.js';
 import { WalkLimits, WALK_MAX_GRABS } from './walk.js';
-import { grabRelease, markSourceAlone, refusedBy } from './releaseGrab.js';
+import { grabRelease, indexersLeft, markSourceAlone, refusedBy, ReleaseGrabError } from './releaseGrab.js';
 import { linkedSource, linkRefsOf } from './streamLinks.js';
 import { encodeTileEnvelope, parseTilePayload } from './redirectHelpers.js';
 import { serveVideo } from './delivery.js';
@@ -34,6 +34,7 @@ import { keepAlive } from './keepAlive.js';
 import { resolveBaseUrl } from '../utils/urlHelpers.js';
 import { tuningInt } from '../config/tuning.js';
 import { lookUpOdd, TITLE_LOOKUP_CAP_MS } from '../lookups/nameLookup.js';
+import { LinkGoneError } from '../backends/nzbGrab.js';
 import type { StreamData, RegenerationCandidate, RegenerationGroup, ReleaseSource } from './types.js';
 import { named } from '../utils/appLog.js';
 
@@ -256,12 +257,21 @@ async function grabForWalk(release: PlaySource, walk: WalkLimits | undefined, pl
   }
 }
 
+/** A failure that says nothing of the Release: its indexers refused, its links were gone, or an indexer's NZB had a hole. */
+const isNoVerdict = (err: unknown): boolean =>
+  (err instanceof WalkLimitError && !err.ceiling) || err instanceof SourceOnlyCheckError
+  || (err instanceof ReleaseGrabError && (!err.isBadSource || err.linkGone));
+
+/** Whether an indexer that has not refused in this walk has a Source of the Release that is not dead. */
+const canBeFetched = (release: PlaySource, walk: WalkLimits, play: PlayContext | undefined): boolean =>
+  indexersLeft(release, play).some(i => !walk.skips(i));
+
 /**
  * Complete stream preparation pipeline:
  * 0. Already prepared on the Backend, or remembered ready (and its first byte still served)?
  * 1. The grab, under the walk's limits (`walk`, a clicked list entry's walk-on)
  * 2. Play-time check: only a healthy Source goes on (one indexer's NZB at fault alone: back to 1 for another indexer's)
- * 3. Hand the Source to the Backend and wait for its video
+ * 3. Hand the Source to the Backend and wait for its video (its NZB asked for again and gone: back to 1 too)
  * 4. Probe the first byte
  */
 export async function prepareStream(playSource: PlaySource, play?: PlayContext, logPrefix = '', walk?: WalkLimits): Promise<StreamData> {
@@ -309,8 +319,16 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
   // The grab sorts the indexer's answer as the Play entry's Walk does; the check and the Backend use its NZB.
   // A Release: the Source whose NZB was fetched is the one checked and handed over.
   let fetched: BackendSource;
+  let video: StreamData;
   for (;;) {
-    const grabbed = await grabForWalk(playSource, walk, play, logPrefix);
+    let grabbed: ReleaseSource;
+    try {
+      grabbed = await grabForWalk(playSource, walk, play, logPrefix);
+    } catch (err) {
+      // A copy on another indexer joined the Release during the grab: that one is fetched.
+      if (walk && isNoVerdict(err) && canBeFetched(playSource, walk, play)) continue;
+      throw err;
+    }
     fetched = { ...source, nzbUrl: grabbed.nzbUrl, indexerName: grabbed.indexerName };
     // Play-time check: a Source is checked before the Backend gets it, never handed over unchecked.
     // It is the only health check, so it runs whatever the Regeneration setting.
@@ -323,8 +341,11 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
         throw result.sourceOnly ? new SourceOnlyCheckError(failure) : failure;
       }
       console.log(`${logPrefix}✅ Play-time check: healthy (${result.message})`);
+      video = await backend.prepare(fetched, { logPrefix });
       break;
-    } catch (err) {
+    } catch (thrown) {
+      // The prepare asked for the NZB again, and the link is gone by now: that indexer's Source alone is at fault too.
+      const err = thrown instanceof LinkGoneError ? new SourceOnlyCheckError(thrown) : thrown;
       if (!(err instanceof SourceOnlyCheckError)) throw err;
       // This indexer's NZB alone is at fault: its Source is dead, and the Release is grabbed from another indexer.
       const left = markSourceAlone(playSource, grabbed, play, err.failure);
@@ -333,7 +354,6 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
     }
   }
 
-  const video = await backend.prepare(fetched, { logPrefix });
   // Step 4: Verify the video is actually servable (first byte).
   try {
     await backend.probe(video, { logPrefix, title, source: fetched.indexerName });
@@ -477,7 +497,7 @@ function inAnsweredOrder(group: RegenerationGroup): RegenerationGroup {
  * A clicked entry's hunt order: from the clicked Source down the list to its end, then from the top to the Source
  * above it (all the list's Sources after `sentinel` when the clicked one is not in the list). The backups asked when
  * every sure Source failed: their Sources, once they joined the list (`backupsFrom`), go after the order's last
- * sure Source, never before the clicked one, and their maybes last. `askAt`: where the hunt asks them, before they have.
+ * sure Source, never before the clicked one, and their maybes after the list's, the unsure odd names of both last. `askAt`: where the hunt asks them, before they have.
  * `reached`: what the hunt has already come past, which keeps its places.
  */
 function walkOnOrder(whole: RegenerationGroup, clicked: { nzbUrl: string; title: string }, sentinel?: RegenerationCandidate, reached: RegenerationCandidate[] = []): { order: RegenerationCandidate[]; askAt: number } {
@@ -501,8 +521,12 @@ function walkOnOrder(whole: RegenerationGroup, clicked: { nzbUrl: string; title:
   const sure = (c: RegenerationCandidate) => c.flow !== 'maybe';
   let askAt = rotation.length;
   while (askAt > 1 && !sure(rotation[askAt - 1])) askAt--;
+  const unsure = (c: RegenerationCandidate) => c.flow === 'maybe' && c.nameCheck === 'unsure';
+  const tail = rotation.slice(askAt), cameTo = tail.filter(c => past.has(sourceKey(c)));
+  const maybes = [...tail.filter(c => !past.has(sourceKey(c))), ...left.filter(c => !sure(c))];
   return {
-    order: [...rotation.slice(0, askAt), ...left.filter(sure), ...rotation.slice(askAt), ...left.filter(c => !sure(c))],
+    order: [...rotation.slice(0, askAt), ...left.filter(sure), ...cameTo,
+      ...(left.length > 0 ? [...maybes.filter(c => !unsure(c)), ...maybes.filter(unsure)] : maybes)],
     askAt,
   };
 }
@@ -682,8 +706,10 @@ export async function handleStream(
   const redirectCount = safeNum(tPackRc) ?? 0;
   // The time this request may keep the player waiting, and its self-redirect.
   const keep = keepAlive(req, redirectCount, streamStartTime);
+  // The list's end is a place to resume at too, once this play's hunt came through all of it: only what comes back is left.
+  const cameThrough = candidates.length > 0 ? walkOns.get(dedupKey(backend, candidates[0], play, routeKey))?.reached?.length ?? 0 : 0;
   const candidateStart = maxCandidates > 0
-    ? Math.min(Math.max(0, safeNum(tPackCi) ?? 0), maxCandidates - 1)
+    ? Math.min(Math.max(0, safeNum(tPackCi) ?? 0), cameThrough === maxCandidates ? maxCandidates : maxCandidates - 1)
     : 0;
   // The Status page's play: this request's press, the one open for its title or a new one.
   const press = pressOf({
@@ -886,9 +912,45 @@ export async function handleStream(
     console.log(`🎯 User-pick attempt: sk=${sessionKey || 'none'}, fbg=${regenerationGroupId || 'none'}`);
   }
   const candidateOrder: number[] = [];
+
+  // A failed list entry walks on as a Walk: its limits go on across the play's self-redirects
+  // and end with it any other way (served, the failure video, the lobby, the player gone).
+  const profileKey = routeKey || playManifestKey(play);
+  const walk = candidates.length > 0 ? walkOnOf(dedupKey(backend, candidates[0], play, routeKey), profileKey) : undefined;
+
+  // The Releases above `end` the hunt came past with no verdict (`noVerdict`), for which a copy on another indexer has
+  // joined since: tried again, once a request.
+  const cameBack = new Set<string>();
+  const isMaybe = (i: number) => candidates[i].flow === 'maybe';
+  const comeBack = (end: number): number[] => {
+    if (!walk || !userPick) return [];
+    return candidates.slice(0, end).flatMap((c, i) =>
+      (walk.noVerdict.has(sourceKey(c)) && !cameBack.has(sourceKey(c)) && canBeFetched(c, walk, play) ? [i] : []));
+  };
+  /** Prepare a Source for this hunt, and note whether the hunt has a verdict on it: here and not in the prepare, which
+   *  another hunt may have begun. An indexer that refused it there is one this hunt skips too. */
+  const prepareFor = (candidate: RegenerationCandidate): Promise<StreamData> => {
+    const prepared = getOrCreateStream(candidate, play, { verbose, walk });
+    prepared.catch(err => {
+      if (isNoVerdict(err)) walk?.noVerdict.add(sourceKey(candidate));
+      else walk?.noVerdict.delete(sourceKey(candidate));
+      for (const indexer of refusedBy(err)) walk?.refused(indexer);
+    });
+    return prepared;
+  };
+  const takeUp = (back: number[]): number[] => { for (const i of back) cameBack.add(sourceKey(candidates[i])); return back; };
+  /** The clicked entry's hunt from `start` on: what came back goes before the rest of its kind, sure or maybe. A maybe
+   *  waits while the backups are still to be asked, as their sure Sources go before it. */
+  const orderFrom = (start: number): number[] => {
+    const back = takeUp(comeBack(start).filter(i => backupsAt === undefined || !isMaybe(i)));
+    const onward = Array.from({ length: Math.max(0, maxCandidates - start) }, (_, k) => start + k);
+    const firstMaybe = onward.findIndex(isMaybe), at = firstMaybe < 0 ? onward.length : firstMaybe;
+    return [...back.filter(i => !isMaybe(i)), ...onward.slice(0, at), ...back.filter(isMaybe), ...onward.slice(at)];
+  };
+
   if (userPick) {
     // Walk results from clicked through end. Skip the vetted-backup-priority branch.
-    for (let i = candidateStart; i < maxCandidates; i++) candidateOrder.push(i);
+    candidateOrder.push(...orderFrom(candidateStart));
   } else if (sessionBackups?.backupUrls?.size && candidates.length > 0) {
     for (let i = candidateStart; i < maxCandidates; i++) {
       if (sessionBackups.backupUrls.has(candidates[i].nzbUrl)) candidateOrder.push(i);
@@ -932,10 +994,6 @@ export async function handleStream(
   // The first Source the first-Source switch left preparing, to go back to if every later one fails.
   let warming: number | undefined;
 
-  // A failed list entry walks on as a Walk: its limits go on across the play's self-redirects
-  // and end with it any other way (served, the failure video, the lobby, the player gone).
-  const profileKey = routeKey || playManifestKey(play);
-  const walk = candidates.length > 0 ? walkOnOf(dedupKey(backend, candidates[0], play, routeKey), profileKey) : undefined;
   let walkGoesOn = false;
   const selfRedirect = (i: number) => {
     walkGoesOn = true;
@@ -958,7 +1016,7 @@ export async function handleStream(
     wentBack = true;
     console.log(`↩️ ${why}: back to the first Source, still usable [1/${maxCandidates}]: ${named(first.title)}`);
     try {
-      const waited = await keep.wait(getOrCreateStream(first, play, { verbose, walk }));
+      const waited = await keep.wait(prepareFor(first));
       if (!waited.done) {
         if (!req.socket.destroyed) selfRedirect(0);
         return 'stopped';
@@ -975,36 +1033,51 @@ export async function handleStream(
   };
 
   // The backups asked when no sure Source is left, before the maybes: their Sources join the list's group and this
-  // hunt's order from here on. A sure first Source still warming has not failed: the hunt goes back to it first, and
-  // asks only if it fails. True when the hunt goes on in this request (else it played or self-redirected).
-  const askBackupsAt = async (i: number): Promise<boolean> => {
+  // hunt's order from here on, and their copies of the Releases it has no verdict on are tried. A sure first Source
+  // still warming has not failed: the hunt goes back to it first, and asks only if it fails. 'stopped' when it played or
+  // self-redirected, 'joined' when the order was made anew from here on, 'same' when there was nobody to ask.
+  const askBackupsAt = async (i: number): Promise<'stopped' | 'joined' | 'same'> => {
     backupsAt = undefined;
     const ask = play ? backupsOf(play.sessionKey) : undefined;
-    if (!ask || !regenerationGroupId || !groupForRoute(regenerationGroupId)) return true;
-    if (i > 0 && candidates[0] && candidates[0].flow !== 'maybe' && await goBack('No sure Source left but the first, still warming') === 'stopped') return false;
+    if (!ask || !regenerationGroupId || !groupForRoute(regenerationGroupId)) return 'same';
+    if (i > 0 && candidates[0] && candidates[0].flow !== 'maybe' && await goBack('No sure Source left but the first, still warming') === 'stopped') return 'stopped';
     console.log(`🛟 No sure Source left [${i + 1}/${maxCandidates}]: asking the backup indexers before the maybes`);
     const waited = await keep.wait(ask());
     if (!waited.done) {
       if (!req.socket.destroyed) selfRedirect(i);
-      return false;
+      return 'stopped';
     }
     addToRegenerationGroup(regenerationGroupId, waited.value, { backups: true });
     const group = groupForRoute(regenerationGroupId);
     if (group) candidates.splice(0, candidates.length, ...orderOf(group, candidates.slice(0, i)).order);
     console.log(`🛟 ${candidates.length - maxCandidates} Source(s) from the backup indexers joined the hunt`);
     maxCandidates = candidates.length;
-    candidateOrder.splice(0, candidateOrder.length);
-    for (let next = i; next < maxCandidates; next++) candidateOrder.push(next);
-    return true;
+    candidateOrder.splice(0, candidateOrder.length, ...orderFrom(i));
+    if (candidateOrder[0] < i) console.log(`🛟 ${candidateOrder.filter(c => c < i).length} Release(s) no indexer had handed over are tried again: another indexer has a copy`);
+    return 'joined';
   };
 
+  /** Where a self-redirect from `candidateOrder[k]` takes the hunt up again: the first place of the order still to be
+   *  tried, else the list's end, so that nothing is tried twice. What came back is found again by its note (`noVerdict`). */
+  const resumeAt = (k: number): number => candidateOrder.slice(k).find(i => !cameBack.has(sourceKey(candidates[i]))) ?? maxCandidates;
+
   const firstOfHunt = candidateOrder[0];
-  for (let k = 0; k <= candidateOrder.length; k++) {
+  for (let k = 0; ; k++) {
     // The order's end: the backups may still be asked there, when the last Source is sure.
     const i = k < candidateOrder.length ? candidateOrder[k] : maxCandidates;
+    if (i === backupsAt || k >= candidateOrder.length) {
+      // A slower indexer's copy of a Release no indexer had handed over goes first: before the backups, the sure ones.
+      const back = takeUp(comeBack(i).filter(c => i !== backupsAt || !isMaybe(c)));
+      if (back.length > 0) {
+        candidateOrder.splice(k--, 0, ...back);
+        continue;
+      }
+    }
     if (i === backupsAt) {
-      if (!await askBackupsAt(i)) return;
-      if (candidateOrder[0] === i) k = 0;
+      const asked = await askBackupsAt(i);
+      if (asked === 'stopped') return;
+      k = asked === 'joined' ? -1 : k - 1;
+      continue;
     }
     if (k >= candidateOrder.length) break;
 
@@ -1018,7 +1091,10 @@ export async function handleStream(
     if (!isAllowedForPlay(play, candidate)) continue;
 
     // Skip candidates already known to be dead.
-    if (recall(candidate, play).dead) {
+    const remembered = recall(candidate, play);
+    if (remembered.dead) {
+      // Dead on its indexers only (another hunt, or an earlier press, found it so): no verdict on the Release.
+      if (remembered.onIndexersOnly) walk?.noVerdict.add(sourceKey(candidate));
       if (logDeadSkips) console.log(`\u23ED\uFE0F Source memory (dead, skipped) [${i + 1}/${maxCandidates}]: ${named(candidate.title)}`);
       continue;
     }
@@ -1031,9 +1107,9 @@ export async function handleStream(
     if (keep.timeUp() && !req.socket.destroyed) {
       // An unsure odd name is not started before its lookup: the resumed request looks it up first.
       if (!isPreparing(candidate, play) && candidate.nameCheck !== 'unsure') {
-        getOrCreateStream(candidate, play, { verbose, walk }).catch(() => {});
+        prepareFor(candidate).catch(() => {});
       }
-      selfRedirect(i);
+      selfRedirect(resumeAt(k));
       return;
     }
 
@@ -1058,14 +1134,14 @@ export async function handleStream(
       // firstSourceSwitchMs, then the next is tried; the first keeps preparing in the stream cache.
       // Only the hunt's own first Source: not the first of the order the backups' Sources rebuilt.
       const switchMs = firstSourceSwitchMs();
-      const switchAtMs = redirectCount === 0 && switchMs > 0 && i === firstOfHunt && candidateOrder.length > 1
+      const switchAtMs = redirectCount === 0 && switchMs > 0 && i === firstOfHunt && !cameBack.has(sourceKey(candidate)) && candidateOrder.length > 1
         ? Math.max(0, switchMs - (Date.now() - streamStartTime))
         : undefined;
-      const waited = await keep.wait(getOrCreateStream(candidate, play, { verbose, walk }), switchAtMs);
+      const waited = await keep.wait(prepareFor(candidate), switchAtMs);
       if (!waited.done) {
         if (waited.timeUp) {
           // Still preparing when this request's time is up: a self-redirect resumes at this Source.
-          if (!req.socket.destroyed) selfRedirect(i);
+          if (!req.socket.destroyed) selfRedirect(resumeAt(k));
           return;
         }
         // Not a failure: leave it warming, don't mark it dead, try the next.

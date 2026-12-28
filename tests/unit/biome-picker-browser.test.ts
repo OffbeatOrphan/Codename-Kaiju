@@ -250,6 +250,20 @@ test('all of it by keyboard: focus follows the pick that moved', () =>
     assert.equal(await focused(page), '4K: up');
   }));
 
+for (const [ask, first, second] of [['sharpness', '4K', '1080p'], ['languages', 'English', 'Spanish']] as const) {
+  test(`Equal to above that leaves one Level keeps the keyboard in the picker: ${ask}`, () =>
+    withPicker(ask, async (page) => {
+      await press(page, first, second);
+      if (ask === 'sharpness') await button(page, 'Put them in order').click();
+      await button(page, `${second}: equal to above (${first})`).focus();
+      await page.keyboard.press('Enter');
+      await button(page, 'Put them in order').waitFor();
+      assert.equal(await focused(page), 'Put them in order', 'where Make them all equal leaves it too');
+      await page.keyboard.press('Enter');
+      assert.equal((await answer(page)).length, 2, 'and the next press goes on from there');
+    }));
+}
+
 test('a screen reader hears what is picked, on which level, and where a pick went', () =>
   withPicker('sharpness', async (page) => {
     await threeInOrder(page);

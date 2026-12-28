@@ -78,6 +78,8 @@ export interface KitsuImdbEntry {
   title?: string;
   fromSeason?: number;
   fromEpisode?: number;
+  /** Each of its episodes' number in the season, in order, when they do not follow each other from `fromEpisode`. */
+  imdbEpisodes?: number[];
   nonImdbEpisodes?: number[];
 }
 

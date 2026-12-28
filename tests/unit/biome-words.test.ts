@@ -21,7 +21,7 @@ const read = (answers: BiomeDraft) => {
 const steps = (answers: Partial<BiomePicks>) => read({ ...ANY, ...answers }).slice(2, -1);
 const INTRO = 'Your choices first. Codename: Kaiju finds the backups by itself.';
 const ORIGINAL = 'In the original language, with subtitles in English.';
-const NEVER_LINE = 'Never Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies, dubs';
+const NEVER_LINE = 'Never Cinema recordings, 3D, burned-in subtitles, AI enhanced, badly made copies, dubs';
 
 test('nothing picked: the panel says it fills in', () => {
   assert.deepEqual(read(notSetUp()), ['This fills in as you go.']);
@@ -55,14 +55,14 @@ test('screen limits keep blocked sharpness and color out of the positive steps a
     'Not there? Then 720p, HDR without Dolby Vision',
     'And so on, down to 720p, normal color',
     'Still nothing? Anything else that plays',
-    'Never 1440p, 4K, Dolby Vision without HDR, Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies, dubs',
+    'Never 1440p, 4K, Dolby Vision without HDR, Cinema recordings, 3D, burned-in subtitles, AI enhanced, badly made copies, dubs',
   ]);
   assert.deepEqual(read({ ...ANY, screenSharpness: '720p', screenColor: 'sdr', sharpness: [['720p']], color: [['sdr']] }), [
     INTRO,
     ORIGINAL,
     'First 720p, normal color',
     'Still nothing? Anything else that plays',
-    'Never 1080p, 1440p, 4K, Dolby Vision, HDR, Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies, dubs',
+    'Never 1080p, 1440p, 4K, Dolby Vision, HDR, Cinema recordings, 3D, burned-in subtitles, AI enhanced, badly made copies, dubs',
   ]);
   assert.deepEqual(read({ ...ANY, screenSharpness: 'notSure', screenColor: 'notSure', sharpness: [['1080p']] }), [
     INTRO,
@@ -183,7 +183,7 @@ test('a service is said where streaming comes, not of a disc', () => {
 test('dubbed: in the person’s languages, and dubs are not among what never plays', () => {
   const lines = read({ ...ANY, languages: [['en'], ['es-419', 'es']], foreign: 'dubbed', sharpness: [['4k']] });
   assert.equal(lines[1], 'In English, or else Latin American Spanish or Spanish, dubbed when it’s from another country.');
-  assert.equal(lines[lines.length - 1], 'Never Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies');
+  assert.equal(lines[lines.length - 1], 'Never Cinema recordings, 3D, burned-in subtitles, AI enhanced, badly made copies');
 });
 
 test('never a dub, or one only when there is nothing else', () => {
@@ -225,14 +225,14 @@ test('each folded question says its answer in one line', () => {
   assert.equal(foldedAnswer('color', a), 'Dolby Vision with HDR, then normal color');
   assert.equal(foldedAnswer('extras', a), 'Hybrid and Atmos sound, then longer cut');
   assert.equal(foldedAnswer('maxGbPerHour', a), 'Films up to about 24 GB, episodes up to about 9 GB');
-  assert.equal(foldedAnswer('lastResort', a), 'Never: 3D, burned-in subtitles, upscaled by AI, badly made copies');
+  assert.equal(foldedAnswer('lastResort', a), 'Never: 3D, burned-in subtitles, AI enhanced, badly made copies');
   assert.equal(foldedAnswer('holdOn', a), 'Let Codename: Kaiju find the best pick');
 });
 
 test('a folded "any", no limit and nothing on Never are answers; one not given is empty', () => {
   assert.deepEqual((['sharpness', 'source', 'color', 'extras', 'maxGbPerHour'] as const).map((q) => foldedAnswer(q, ANY)), ['Any', 'Any', 'Any', 'Nothing else', 'No limit']);
   assert.equal(foldedAnswer('lastResort', { lastResort: { cinema: true, threeD: true, burnedIn: true, aiUpscale: true, badlyMade: true } }), 'Never: nothing');
-  assert.equal(foldedAnswer('lastResort', notSetUp()), 'Never: Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies');
+  assert.equal(foldedAnswer('lastResort', notSetUp()), 'Never: Cinema recordings, 3D, burned-in subtitles, AI enhanced, badly made copies');
   for (const q of ['screenSharpness', 'languages', 'sharpness', 'source', 'color', 'extras', 'maxGbPerHour', 'holdOn'] as const) assert.equal(foldedAnswer(q, notSetUp()), '', q);
   assert.equal(sizeWords(3), 'Films up to about 6 GB, episodes up to about 2.3 GB');
 });

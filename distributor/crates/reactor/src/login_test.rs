@@ -1,12 +1,23 @@
 //! `POST /v1/login-test`: tries a provider's login, saved or not.
 
+use std::time::Duration;
+
 use axum::Json;
 use axum::extract::{Request, State};
-use infinidysk_nntp::{Connection, Error};
+use infinidysk_nntp::{Connection, Endpoint, Error};
 
 use crate::config::{check_login, endpoint};
 use crate::state::AppState;
 use crate::types::{ApiError, LoginTest, MAX_BODY_BYTES, ProviderLogin, read_json};
+
+/// How long a login test waits for a place in its account's plan: as long as the pool's own test waits for one.
+const PLACE_WAIT: Duration = Duration::from_secs(5);
+/// How long it waits before it tries again, each time the provider says the account has no free connection.
+const AGAIN: [Duration; 3] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+];
 
 pub async fn post_login_test(
     State(app): State<AppState>,
@@ -15,12 +26,12 @@ pub async fn post_login_test(
     let login: ProviderLogin = read_json(request, MAX_BODY_BYTES).await?;
     check_login(&login).map_err(ApiError::bad_request)?;
     // A saved login is tried by its own pool, so the new connection it makes counts in the plan.
-    let saved = app
-        .config()
-        .providers
-        .iter()
-        .find(|p| p.login == login)
-        .map(|p| p.id.clone());
+    let config = app.config();
+    let id_of = |same: fn(&ProviderLogin, &ProviderLogin) -> bool| {
+        let found = config.providers.iter().find(|p| same(&p.login, &login));
+        found.map(|p| p.id.clone())
+    };
+    let saved = id_of(|saved, login| saved == login);
     if let Some(id) = saved
         && let Some(tried) = app.usenet.client().retry(&id).await
     {
@@ -37,13 +48,31 @@ pub async fn post_login_test(
             },
         }));
     }
+    // A saved account with another password, port or TLS setting has the same plan: its test takes a place of it,
+    // held until its connection has closed. Any other login is another account, with a plan of its own.
+    let place = match id_of(same_account) {
+        Some(id) => match app.usenet.client().place(&id, PLACE_WAIT).await {
+            Some(None) => {
+                return Ok(Json(LoginTest {
+                    ok: false,
+                    code: None,
+                    message: Some(
+                        "Every connection of this account is in use. Try again in a moment.".into(),
+                    ),
+                }));
+            }
+            place => place.flatten(),
+        },
+        None => None,
+    };
     let tried = match endpoint(&login) {
-        Ok(endpoint) => match Connection::connect(&endpoint).await {
+        Ok(endpoint) => match connect(&endpoint, place.is_some()).await {
             Ok(connection) => ask_once(connection, login.username.is_empty()).await,
             Err(error) => Err(error),
         },
         Err(error) => Err(error),
     };
+    drop(place);
     Ok(Json(match tried {
         Ok(()) => LoginTest {
             ok: true,
@@ -56,6 +85,25 @@ pub async fn post_login_test(
             message: Some(hide(error.connect_problem(), &login)),
         },
     }))
+}
+
+/// The same server and the same name, however the rest differs. A server's name is the same in capitals.
+fn same_account(saved: &ProviderLogin, login: &ProviderLogin) -> bool {
+    saved.host.trim().eq_ignore_ascii_case(login.host.trim()) && saved.username == login.username
+}
+
+/// A new connection. `in_place`: it is made in the place of one of the account's that has just closed, which the
+/// provider may count a while longer, so "no free connection" is tried again a few times.
+async fn connect(endpoint: &Endpoint, in_place: bool) -> Result<Connection, Error> {
+    let mut again = AGAIN.iter().filter(|_| in_place);
+    loop {
+        match Connection::connect(endpoint).await {
+            Err(Error::ConnectionLimit { .. }) if let Some(wait) = again.next() => {
+                tokio::time::sleep(*wait).await;
+            }
+            tried => return tried,
+        }
+    }
 }
 
 /// Without a username nothing was sent yet, and a server may ask for a login only at the first question: one is asked then.

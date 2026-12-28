@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFakeNntp } from './fake-nntp.mjs';
 import { findReactorBinary } from './reactor-binary.mjs';
+import { saveLocalIndexer } from './local-indexer.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
@@ -104,6 +105,16 @@ export async function createKaijuReactorWorld(opts = {}) {
 
   const { config, configData } = await loadApp('config/index');
   configData.healthChecks = { ...config.healthChecks, enabled: true, providers: [provider] };
+  saveLocalIndexer(configData); // the Sources' NZBs are on loopback
+  /** A Source a suite hands the Reactor without an indexer's name is that local indexer's, as a played one is. */
+  const named = (backend) => {
+    for (const ask of ['prepare', 'check']) {
+      if (typeof backend[ask] !== 'function') continue;
+      const real = backend[ask].bind(backend);
+      backend[ask] = (source, ...rest) => real({ indexerName: 'Parity', ...source }, ...rest);
+    }
+    return backend;
+  };
 
   const { createKaijuBackend, setKaijuBackendForTests } = await loadApp('backends/index');
   const { linkRefsOf } = await loadApp('play/streamLinks');
@@ -117,14 +128,14 @@ export async function createKaijuReactorWorld(opts = {}) {
     ...(opts.settings ?? {}),
   };
 
-  let reactor = createKaijuBackend({
+  let reactor = named(createKaijuBackend({
     binPath,
     dataDir,
     cacheDir,
     getProviders: () => [provider],
     getVerifyTls: () => false,
     getSettings: () => settings,
-  });
+  }));
 
   const startAndConfigure = async () => {
     reactor.start();
@@ -203,14 +214,14 @@ export async function createKaijuReactorWorld(opts = {}) {
     /** Stop the Rust child process and boot a fresh one over the same `-data` and `-cache` folders. */
     async restartReactor() {
       await reactor.stop();
-      reactor = createKaijuBackend({
+      reactor = named(createKaijuBackend({
         binPath,
         dataDir,
         cacheDir,
         getProviders: () => [provider],
         getVerifyTls: () => false,
         getSettings: () => settings,
-      });
+      }));
       await startAndConfigure();
     },
     async close() {

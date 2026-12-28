@@ -13,6 +13,7 @@ import { config } from '../config/index.js';
 import { SEARCH_SWITCHES } from '../config/searchSwitches.js';
 import { userAgent } from '../userAgent.js';
 import { indexerAxiosOptions, indexerLimitWords } from '../indexerFetch.js';
+import { indexerIsLocal } from '../indexers/indexerPlace.js';
 import { parseNewznabXmlWithMeta, NewznabErrorReply } from './newznabClient.js';
 import { stripDiacritics, tagSeasonPack, normalizeTitle, extractTitleFromRelease, buildSeriesPackPaginationMaxPages, buildSeasonPackPaginationMaxPages, extractSeasonTokens } from './titleMatching.js';
 import { slog, withSubBuffer } from './searchLogger.js';
@@ -144,12 +145,13 @@ export class UsenetSearcher {
       slog(`   Query: "${named(query)}", Category: ${category || 'all'}`);
 
       const ua = userAgent();
+      const local = await indexerIsLocal(this.indexer);
 
       const response = await timeIndexerPage(this.indexer.name, 1, () => axios.get(effectiveUrl, {
         params,
         timeout: this.getTimeoutMs(),
         headers: { 'User-Agent': ua },
-        ...indexerAxiosOptions(this.indexer.url),
+        ...indexerAxiosOptions(this.indexer.url, local),
       }));
 
       slog(`✅ Response received (${response.status}), parsing...`);
@@ -170,7 +172,7 @@ export class UsenetSearcher {
               params: { ...params, offset: currentOffset },
               timeout: this.getTimeoutMs(),
               headers: { 'User-Agent': ua },
-              ...indexerAxiosOptions(this.indexer.url),
+              ...indexerAxiosOptions(this.indexer.url, local),
             }));
 
             const pageData = await this.parseReply(pageResponse.data);
@@ -257,12 +259,13 @@ export class UsenetSearcher {
       slog(`🔍 Searching ${this.indexer.name}: ${effectiveUrl}`);
 
       const ua = userAgent();
+      const local = await indexerIsLocal(this.indexer);
 
       const response = await timeIndexerPage(this.indexer.name, 1, () => axios.get(effectiveUrl, {
         params,
         timeout: this.getTimeoutMs(),
         headers: { 'User-Agent': ua },
-        ...indexerAxiosOptions(this.indexer.url),
+        ...indexerAxiosOptions(this.indexer.url, local),
       }));
 
       slog(`✅ Response received (${response.status}), parsing...`);
@@ -283,7 +286,7 @@ export class UsenetSearcher {
               params: { ...params, offset: currentOffset },
               timeout: this.getTimeoutMs(),
               headers: { 'User-Agent': ua },
-              ...indexerAxiosOptions(this.indexer.url),
+              ...indexerAxiosOptions(this.indexer.url, local),
             }));
 
             const pageData = await this.parseReply(pageResponse.data);
@@ -537,6 +540,7 @@ export class UsenetSearcher {
       slog(`🔍 Searching ${this.indexer.name}: ${effectiveUrl}`);
 
       const ua = userAgent();
+      const local = await indexerIsLocal(this.indexer);
 
       // Absorb timeout on the main request so the outer flow still reaches the
       // season-pack block below. A season-pack query is semantically a different
@@ -550,7 +554,7 @@ export class UsenetSearcher {
           params,
           timeout: this.getTimeoutMs(),
           headers: { 'User-Agent': ua },
-          ...indexerAxiosOptions(this.indexer.url),
+          ...indexerAxiosOptions(this.indexer.url, local),
         }));
 
         slog(`✅ Response received (${response.status}), parsing...`);
@@ -581,7 +585,7 @@ export class UsenetSearcher {
               params: { ...params, offset: currentOffset },
               timeout: this.getTimeoutMs(),
               headers: { 'User-Agent': ua },
-              ...indexerAxiosOptions(this.indexer.url),
+              ...indexerAxiosOptions(this.indexer.url, local),
             }));
 
             const pageData = await this.parseReply(pageResponse.data);

@@ -10,6 +10,7 @@ import { createFakeReactor } from './parity/fake-reactor.mjs';
 import { assertBytes } from './parity/bytes.mjs';
 import { linkContents } from './parity/links.mjs';
 import { useFakeNews } from './parity/fake-nntp.mjs';
+import { saveLocalIndexer } from './parity/local-indexer.mjs';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
@@ -23,6 +24,7 @@ try {
   const reactor = await createFakeReactor(listen);
   // The config loads before the play modules (which read the ready cache written below).
   const { config, configData } = await load('config/index');
+  saveLocalIndexer(configData, 'Switch'); // the Sources' NZBs are on loopback
   // Every Source is checked when it is played: the fake news server holds their articles.
   reactor.useNews(await useFakeNews(configData, config));
   await reactor.connect(load);
@@ -72,7 +74,7 @@ try {
 
   // 3. Re-preparing reuses the Reactor's entry: nothing is asked of it again.
   const asked = reactor.prepares.length;
-  const again = await prepareStream({ nzbUrl: old.nzb, title: old.title });
+  const again = await prepareStream({ nzbUrl: old.nzb, title: old.title, indexerName: 'Switch' });
   assert.equal(again.videoPath, findReadyStream(old.nzb, old.title).videoPath);
   assert.deepEqual([reactor.prepares.length, reactor.grabs.length], [asked, 3], 'reuse must not prepare or fetch again');
   Object.assign(report, { status: 'pass' });

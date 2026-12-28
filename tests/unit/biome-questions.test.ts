@@ -69,7 +69,7 @@ test('folded, each question says its answer', () => {
     'English, or else French or German. Foreign ones in the original language, never a dub',
     '4K or 1080p, then 720p', 'Remux, then streaming. Netflix', 'Any', 'IMAX and trusted group, then longer cut',
     'Films up to about 40 GB, episodes up to about 15 GB',
-    'Never: Cinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies', 'Let Codename: Kaiju find the best pick',
+    'Never: Cinema recordings, 3D, burned-in subtitles, AI enhanced, badly made copies', 'Let Codename: Kaiju find the best pick',
   ]);
   const other = said({ ...full, foreign: 'dubbed', extras: [], maxGbPerHour: null, lastResort: { cinema: true, threeD: true, burnedIn: true, aiUpscale: true, badlyMade: true } });
   assert.deepEqual([other[1], other[5], other[6], other[7]], ['English, or else French or German. Foreign ones dubbed', 'Nothing else', 'No limit', 'Never: nothing']);

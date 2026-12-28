@@ -72,7 +72,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await steps.first().waitFor();
       assert.match(await steps.first().innerText(), /^First\n4K, Remux, Dolby Vision with HDR, Hybrid, and IMAX if possible$/);
       const never = steps.last();
-      assert.equal(await never.innerText(), 'Never\nCinema recordings, 3D, burned-in subtitles, upscaled by AI, badly made copies, dubs');
+      assert.equal(await never.innerText(), 'Never\nCinema recordings, 3D, burned-in subtitles, AI enhanced, badly made copies, dubs');
       const word = never.getByText('Never', { exact: true });
       const [shown, danger] = await word.evaluate((el: any) => {
         const probe = document.body.appendChild(document.createElement('i'));

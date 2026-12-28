@@ -9,6 +9,7 @@ import http from 'node:http';
 import { createFakeReactor } from './parity/fake-reactor.mjs';
 import { runParity } from './parity/scenarios.mjs';
 import { useFakeNews } from './parity/fake-nntp.mjs';
+import { saveLocalIndexer } from './parity/local-indexer.mjs';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
 assert.match(root, /codename-kaiju-a4-[^/]+\/positive\/work$/);
@@ -20,6 +21,7 @@ const listen = async handler => { const s = http.createServer(handler); await ne
 try {
   const backend = await createFakeReactor(listen);
   const { config, configData } = await load('config/index');
+  saveLocalIndexer(configData); // the Sources' NZBs are on loopback
   const news = await useFakeNews(configData, config);
   backend.useNews(news);
   await backend.connect(load);

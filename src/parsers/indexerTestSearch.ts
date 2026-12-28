@@ -3,12 +3,13 @@
  * indexer from the settings app runs it first and saves the indexer only when it passes.
  *
  * A Newznab indexer refuses a wrong key with an `<error code=… description=…/>` reply, usually sent with HTTP 200, so
- * the reply's body is read, not only its status.
+ * the reply's body is read, not only its status. `local`: the address typed is a local one (src/localAddress.ts), so
+ * the search may be followed to local addresses.
  */
 
 import { BodyTooLargeError, limits } from '../limits.js';
 
-export type FetchLike = (url: string, options?: { headers?: Record<string, string>; signal?: AbortSignal; maxBytes?: number })
+export type FetchLike = (url: string, options?: { headers?: Record<string, string>; signal?: AbortSignal; maxBytes?: number; local?: boolean })
   => Promise<{ ok: boolean; status: number; statusText: string; text: () => Promise<string> }>;
 
 export interface TestSearch { ok: boolean; message: string; results?: number }
@@ -19,11 +20,11 @@ const host = (url: string) => {
 
 const unescapeXml = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
-export async function runTestSearch(fetchFn: FetchLike, url: string, apiKey: string, userAgent: string): Promise<TestSearch> {
+export async function runTestSearch(fetchFn: FetchLike, url: string, apiKey: string, userAgent: string, local = false): Promise<TestSearch> {
   const searchUrl = `${url}?t=search&apikey=${encodeURIComponent(apiKey)}&q=test&limit=10`;
   let status: number, statusText: string, body: string;
   try {
-    const r = await fetchFn(searchUrl, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(15_000), maxBytes: limits.indexerAnswerBytes });
+    const r = await fetchFn(searchUrl, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(15_000), maxBytes: limits.indexerAnswerBytes, local });
     ({ status, statusText } = r);
     body = await r.text();
   } catch (e) {

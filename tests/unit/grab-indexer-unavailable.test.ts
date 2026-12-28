@@ -11,6 +11,8 @@ import { grabNzb } from '../../src/backends/nzbGrab.ts';
 import { isIndexerUnavailableMessage, pruneIndexerUnavailableMarks } from '../../src/play/utils.ts';
 import { captureLogs } from './capture-logs.ts';
 import { isSourceFailure } from '../../src/backends/types.ts';
+import { savedAsLocal } from './local-indexers.ts';
+savedAsLocal('FakeIndexer'); // the stand-in indexers here are on loopback: indexers added at a local address
 
 const VALID_NZB = `<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="&quot;a.mkv&quot;"><segments><segment bytes="1" number="1">a@fake</segment></segments></file></nzb>`;
 
