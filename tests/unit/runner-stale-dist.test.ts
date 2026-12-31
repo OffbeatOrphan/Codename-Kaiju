@@ -55,15 +55,17 @@ for (const runner of RUNNERS) {
 
 test('the integration runner refuses a ui/dist/ older than the modules the settings app shares with the server', () => {
   const uiBuilt = new Date('2025-01-01T00:00:00Z');
-  const run = (sharedTime: Date) => runIn(RUNNERS[0], NEW, OLD, (dir) => {
-    for (const [file, time] of [['ui/dist/index.html', uiBuilt], ['ui/src/main.tsx', OLD], ['ui/index.html', OLD], ['src/biome/picks.ts', sharedTime]] as const) {
+  const run = (shared: string, sharedTime: Date) => runIn(RUNNERS[0], NEW, OLD, (dir) => {
+    for (const [file, time] of [['ui/dist/index.html', uiBuilt], ['ui/src/main.tsx', OLD], ['ui/index.html', OLD], [shared, sharedTime]] as const) {
       mkdirSync(join(dir, file, '..'), { recursive: true });
       writeFileSync(join(dir, file), '\n');
       utimesSync(join(dir, file), time, time);
     }
   });
-  assert.match(run(OLD).out, /SUDO-REACHED/);
-  const stale = run(new Date('2025-06-01T00:00:00Z'));
-  assert.equal(stale.status, 18, stale.out);
-  assert.match(stale.out, /STALE-UI/);
+  for (const shared of ['src/biome/picks.ts', 'src/indexers/rateLimits.ts', 'src/config/fixedValues.ts']) {
+    assert.match(run(shared, OLD).out, /SUDO-REACHED/, shared);
+    const stale = run(shared, new Date('2025-06-01T00:00:00Z'));
+    assert.equal(stale.status, 18, shared + stale.out);
+    assert.match(stale.out, /STALE-UI/, shared);
+  }
 });

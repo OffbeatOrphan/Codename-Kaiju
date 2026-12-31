@@ -13,6 +13,7 @@ import { validateEntryStyle } from './entryStyle.js';
 
 function applySettings(settings: {
   detailedLog?: boolean;
+  survey?: boolean;
   searchConfig?: SearchConfig;
   /** The default Biome's answers, checked by the caller (deviceProfiles.ts), kept beside its three old settings. */
   picks?: BiomePicks;
@@ -29,6 +30,7 @@ function applySettings(settings: {
   // Before anything is changed: a style Codename: Kaiju doesn't have is refused.
   const { entryStyle } = settings;
   if (entryStyle !== undefined) validateEntryStyle(entryStyle);
+  if (settings.survey !== undefined) configData.survey = settings.survey;
   if (settings.detailedLog !== undefined) configData.detailedLog = settings.detailedLog;
   if (settings.searchConfig !== undefined) {
     // A changed TVDB key or PIN: the kept token belongs to the old one, so it is dropped and a new one fetched at once

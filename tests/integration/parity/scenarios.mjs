@@ -269,7 +269,7 @@ const failureScenarios = [
     // gets the failure video, but the Source is NOT dead and nothing reached the
     // Backend; once the indexer answers again the same Source plays.
     id: 'indexer-unavailable-not-dead',
-    async run({ kaiju, backend, playsEnded }) {
+    async run({ kaiju, backend, playsEnded, noneRests }) {
       const media = mediaFor('ratelimited');
       const title = 'Codename.Kaiju.Parity.RateLimited.2026.1080p.WEB-DL.H264';
       const nzb = backend.addMovie('ratelimited', title, media);
@@ -282,6 +282,7 @@ const failureScenarios = [
         }
         assert.equal(backend.preparesFor('ratelimited'), 0, `nothing should reach the Backend without an NZB (indexer ${status})`);
         await playsEnded(); // a click before that joins this play's Walk, which skips the indexer that refused
+        await noneRests();
       }
       const r = await play(streamUrl(kaiju, nzb, title));
       assert.equal(r.status, 200, 'the Source should play once the indexer answers again');
@@ -321,12 +322,12 @@ const failureScenarios = [
 scenarios.push(...failureScenarios);
 
 /** Run every scenario against one fake Backend. Returns per-scenario results. */
-export async function runParity({ kaiju, backend, playsEnded }) {
+export async function runParity({ kaiju, backend, playsEnded, noneRests }) {
   const results = [];
   for (const s of scenarios) {
     const before = backend.calls.length;
     try {
-      await s.run({ kaiju, backend, playsEnded });
+      await s.run({ kaiju, backend, playsEnded, noneRests });
       results.push({ id: s.id, status: 'pass' });
     } catch (e) {
       results.push({ id: s.id, status: 'fail', error: String(e), calls: backend.calls.slice(before).slice(-15) });

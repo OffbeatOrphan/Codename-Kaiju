@@ -422,6 +422,7 @@ const scenarios = [
       w.tvdb.addShow(show, name, tvdb.map(([season, episode, absolute], i) => ({ season, episode, absolute, aired: `2026-08-${String(i + 1).padStart(2, '0')}` })));
       const own = await searched(w, 'series', `${show}:2:2`);
       assert.ok(own.names.includes(`${name} E07`) && !own.names.includes(`${name} E05`), `asked by TVDB's own number: ${JSON.stringify(own.names)}`);
+      w.forgetAnswers(); // both episodes are asked by the number 7
       const counted = await searched(w, 'series', `${show}:2:3`);
       assert.ok(counted.names.includes(`${name} E07`) && !counted.names.includes(`${name} E06`), `asked by TVDB's count: ${JSON.stringify(counted.names)}`);
       return { own: own.names, counted: counted.names };
@@ -1053,11 +1054,13 @@ const scenarios = [
     // that nothing is found for. Attack on Titan S04E19 (77 + 1 counted straight through, episode 3 of "The Final Season
     // Part 2"), asked by name: in its season and counted straight through by its main name and 3 other names (8), by its
     // own cour's name (1), its season pack and the series pack from season 1 (2), then each other name again in its
-    // season with its 2 packs (9): 20 name queries, beside its ID searches.
-    name: 'an anime episode that finds nothing asks the name queries the allowance charges a title',
+    // season with its 2 packs (9): 20 name queries, beside its ID searches. The 3 other names in its season are the
+    // same searches as before, answered from the kept answers: 17 reach the indexer, none of them twice.
+    name: 'an anime episode that finds nothing asks the name queries the allowance charges a title, none of them twice',
     run: async w => {
       const seen = await searched(w, 'series', 'tt2560140:4:19');
-      assert.equal(seen.names.length, 20, `the name queries the allowance counts: ${JSON.stringify(seen.names)}`);
+      assert.equal(seen.names.length, 17, `the name queries the allowance counts, less the 3 asked before: ${JSON.stringify(seen.names)}`);
+      assert.equal(new Set(seen.names).size, 17, `none is sent twice: ${JSON.stringify(seen.names)}`);
       return seen;
     },
   },
@@ -1184,6 +1187,7 @@ const scenarios = [
       assert.equal(w.indexer.searches.length, saved, 'the saved list is served again');
       // Its next search (the list no longer saved: an indexer more or less searches a title anew) asks by the ID kept.
       w.configData.indexers = [first];
+      w.forgetAnswers();
       await listAndLate(w, 'movie', film);
       const next = idsSince(w.indexer, saved);
       assert.deepEqual(next, ['imdbid=0211915', 'tvdbid=863'], 'the next search asks by the late ID');
@@ -1279,6 +1283,7 @@ const scenarios = [
       for (const end = Date.now() + 10_000; episodesAsked() === 0 && Date.now() < end;) await new Promise(r => setTimeout(r, 25));
       await new Promise(r => setTimeout(r, 300));
       assert.deepEqual([w.tvdb.logins.length - logins, episodesAsked()], [1, 1], 'TVDB kept running: one login, one episode list');
+      w.forgetAnswers();
       const next = await timed(w, 'series', id);
       assert.ok(next.ms < SEARCH_MS, `the next list took ${next.ms} ms`);
       assert.ok(next.names.includes(`${title} S02E05`), `the same episode is searched again: ${JSON.stringify(next.names)}`);
@@ -1507,6 +1512,7 @@ try {
   const w = await createPlayTimeWorld({ root, listen, anime: [...Object.values(NO_IMDB), ...courEntries] });
   const results = [];
   for (const s of scenarios) {
+    w.forgetAnswers(); // another scenario may have searched the same title
     try { results.push({ name: s.name, status: 'pass', seen: await s.run(w) }); } catch (e) { results.push({ name: s.name, status: 'fail', error: String(e?.stack || e) }); }
   }
   Object.assign(report, { status: results.every(r => r.status === 'pass') ? 'pass' : 'fail', results });

@@ -2,6 +2,7 @@
 // without its wrapper), and that an answer nobody reads is let go of: an NZB grab that is refused stops reading at once
 // and gives its connection back.
 // Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/indexer-fetch-bodies.test.ts
+import './own-config.ts';
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -11,7 +12,7 @@ import { fetchFromIndexer } from '../../src/indexerFetch.ts';
 import { grabNzb } from '../../src/backends/nzbGrab.ts';
 import { runTestSearch } from '../../src/parsers/indexerTestSearch.ts';
 import { captureLogs } from './capture-logs.ts';
-import { savedAsLocal } from './local-indexers.ts';
+import { noneRests, savedAsLocal } from './local-indexers.ts';
 
 const NZB = '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="x"><segments><segment bytes="1" number="1">a@b</segment></segments></file></nzb>';
 const RSS = '<?xml version="1.0"?><rss version="2.0"><channel><title>x</title><item><title>Synthetic.Film.2026.1080p.WEB-DL.H264-GRP</title></item></channel></rss>';
@@ -60,7 +61,7 @@ for (const how of ['empty-gzip', 'empty-deflate']) {
     assert.deepEqual(await read(`/rss/${how}/200`), { status: 200, text: '' });
     assert.deepEqual(await read(`/rss/${how}/404`), { status: 404, text: '' });
     // The settings' test search then says what the indexer answered, not that it could not be reached.
-    const tested = await runTestSearch(fetchFromIndexer, `${base}/rss/${how}/401`, 'k', 'ua', true);
+    const tested = await runTestSearch(fetchFromIndexer, `${base}/rss/${how}/401`, 'k', 'ua', { local: true });
     assert.equal(tested.message, 'Test search failed: the indexer answered 401 Unauthorized.');
   });
 }
@@ -69,7 +70,7 @@ for (const how of ['raw-deflate', 'deflate']) {
   test(`an answer packed with deflate, ${how === 'deflate' ? 'with' : 'without'} its wrapper, is unpacked`, async () => {
     assert.deepEqual(await read(`/rss/${how}/200`), { status: 200, text: RSS });
     let nzb = '';
-    await captureLogs(async () => { nzb = await grabNzb(`${base}/nzb/${how}/200`, `Deflate ${how}`, undefined, '', 'FakeIndexer'); });
+    await captureLogs(async () => { nzb = await grabNzb(`${base}/nzb/${how}/200`, `Deflate ${how}`, { indexerName: 'FakeIndexer' }); });
     assert.equal(nzb, NZB);
   });
 
@@ -81,10 +82,11 @@ for (const how of ['raw-deflate', 'deflate']) {
 
 for (const status of [404, 429, 500]) {
   test(`an NZB grab answered ${status} stops reading at once and gives its connection back`, SOON, async () => {
+    noneRests();
     const path = `/nzb/trickle/${status}`;
     let err: Error | undefined;
     await captureLogs(async () => {
-      try { await grabNzb(base + path, `Refused ${status}`, undefined, '', 'FakeIndexer'); } catch (e) { err = e as Error; }
+      try { await grabNzb(base + path, `Refused ${status}`, { indexerName: 'FakeIndexer' }); } catch (e) { err = e as Error; }
     });
     assert.match(err?.message ?? '', new RegExp(`Failed to download NZB from FakeIndexer: ${status}`));
     await trickles.get(path)!.closed;

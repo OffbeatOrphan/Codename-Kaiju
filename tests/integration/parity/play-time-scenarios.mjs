@@ -1817,7 +1817,7 @@ export const playTimeFailureScenarios = [
   },
   {
     // A clicked list entry whose check cannot answer (the indexer does not hand out the NZB): the failure video,
-    // nothing is handed over, and the Source is not dead, so it plays once the indexer answers.
+    // nothing is handed over, and the Source is not dead, so it plays once the indexer's rest is over and it answers.
     id: 'list-entry-check-that-cannot-answer-is-not-dead',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'unanswered-a' }, { tag: 'unanswered-b' }]);
@@ -1830,6 +1830,7 @@ export const playTimeFailureScenarios = [
         w.backend.setIndexerDown(0);
       }
       assert.equal(w.backend.handed.length, before, 'nothing is handed over');
+      await w.noneRests();
       const again = await w.list('movie', id);
       const entry = again.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
       assert.ok(entry, 'the Source is still offered');
@@ -1949,14 +1950,15 @@ export const playTimeFailureScenarios = [
       const specs = [1, 2, 3, 4, 5].map(i => ({ tag: `below-gone-${i}`, kind: 'gone' })).concat([{ tag: 'below-ok-6' }, { tag: 'below-ok-7' }]);
       const { id, sources } = offerMovie(w, specs);
       const before = w.backend.handed.length;
-      const streams = await w.list('movie', id);
-      const { result: r, lines } = await withLogs(() => play(streams[0].url));
+      const { result: r, lines } = await withLogs(async () => play((await w.list('movie', id))[0].url));
       assert.equal(r.status, 200, 'The Play entry plays');
       assertBytes(r.body, sources[5].media, 'The Play entry plays the first Healthy Source, below the gone ones');
       assert.deepEqual(w.backend.handed.slice(before), ['below-ok-6'], 'only the played Source is handed over');
       const gone = w.backend.grabs.filter(g => g.tag.startsWith('below-gone-')).map(g => g.tag);
       assert.deepEqual([...gone].sort(), specs.slice(0, 5).map(s => s.tag).sort(), 'each gone Source grabbed once');
-      assert.ok(lines.some(l => /\b5 dead\b/.test(l)), 'the Walk reports the five failed grabs');
+      // The Ambush may end at its 3 downloads just before the press, whose hunt then goes on: two reports for one showing.
+      const dead = lines.filter(l => l.includes(id)).reduce((n, l) => n + Number(/\b(\d+) dead\b/.exec(l)?.[1] ?? 0), 0);
+      assert.equal(dead, 5, 'the showing reports the five failed grabs');
     },
   },
   {
@@ -2813,6 +2815,7 @@ export async function runPlayTimeParity(w, scenarios = playTimeScenarios) {
     const before = w.backend.calls.length;
     const start = Date.now();
     try {
+      await w.noneRests(); // an indexer that refused in the scenario before
       const out = await s.run(w);
       // A scenario's captured log lines (`capture`) ride in its result.
       results.push({ id: s.id, status: 'pass', ms: Date.now() - start, ...(out?.capture ? { capture: out.capture } : {}) });

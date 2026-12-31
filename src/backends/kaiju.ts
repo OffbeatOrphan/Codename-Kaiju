@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { KAIJU_CAPABILITIES } from './capabilities.js';
 import { passwordOf } from './nzbPassword.js';
 import { grabSourceNzb } from './sourceNzb.js';
+import { dropCachedNzb } from '../health/nzbContentCache.js';
 import {
   GoesLastError,
   PrepareCancelledError,
@@ -58,6 +59,8 @@ const CANCEL_TIMEOUT_MS = 5_000;
 /** A press on a job the Reactor does not know yet, for it still reads the request: it is raised again after this. */
 const RAISE_AGAIN_MS = 50;
 const CLEAR_TIMEOUT_MS = 30_000;
+/** The Reactor's disk cache in its `-cache` folder (`FOLDER` in distributor/crates/reactor/src/stream.rs). */
+const REACTOR_CACHE_FOLDER = /^articles-\d+$/;
 const DEFAULT_PREPARE_TIMEOUT_MS = 300_000;
 const CONFIG_RETRY_MS = { first: 1_000, most: 30_000 };
 const NOTICES_RETRY_MS = { first: 250, most: 10_000 };
@@ -211,6 +214,7 @@ export interface KaijuBackend extends Backend {
     verifyTlsCertificates?: boolean;
   }): Promise<LoginTestResult>;
   clearCache(scope: CacheClearScope): Promise<CacheClearResult>;
+  cacheBytes(): Promise<number>;
   onNotice(listener: (n: DistributorNotice) => void): () => void;
   /** A player's stream of this video opened: keeps its showing alive until all streams close. Returns an idempotent end callback. */
   streamOpened(videoPath: string): () => void;
@@ -772,6 +776,33 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     };
   }
 
+  /**
+   * The video on disk, counted here in the Reactor's cache folder: it does not say its size itself. One file after the
+   * other, so that a full cache (thousands of small files) never holds up the app's other reads. What the Reactor has in
+   * memory alone is not in it, so a clearing can free more.
+   */
+  async function cacheBytes(): Promise<number> {
+    const sizeOf = async (dir: string): Promise<number> => {
+      let bytes = 0;
+      for (const entry of await fs.promises.readdir(dir, { withFileTypes: true }).catch(gone)) {
+        const at = path.join(dir, entry.name);
+        if (entry.isDirectory()) bytes += await sizeOf(at);
+        else if (entry.isFile()) bytes += (await fs.promises.lstat(at).catch(() => null))?.size ?? 0;
+      }
+      return bytes;
+    };
+    /** A folder not made yet, or deleted by the Reactor meanwhile, holds nothing. */
+    const gone = (err: NodeJS.ErrnoException): fs.Dirent[] => {
+      if (err.code === 'ENOENT') return [];
+      throw err;
+    };
+    let bytes = 0;
+    for (const entry of await fs.promises.readdir(cacheDir(), { withFileTypes: true }).catch(gone)) {
+      if (entry.isDirectory() && REACTOR_CACHE_FOLDER.test(entry.name)) bytes += await sizeOf(path.join(cacheDir(), entry.name));
+    }
+    return bytes;
+  }
+
   async function cancel(jobId: string): Promise<void> {
     if (!ready.path || !jobId) return;
     await socketCall(ready.path, 'DELETE', `/v1/jobs/${encodeURIComponent(jobId)}`, undefined, CANCEL_TIMEOUT_MS).catch(() => {});
@@ -938,7 +969,12 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
       void cancel(jobId);
       throw new PrepareCancelledError();
     }
-    if (!worked(reply)) throwRefusal(reply, password);
+    if (!worked(reply)) {
+      const refusal = parseApiError(reply);
+      // A bad NZB is not kept; one that lacks only this episode still serves the others.
+      if (refusal.isBadSource && !refusal.episodeOnly) dropCachedNzb(source.nzbUrl);
+      throwRefusal(reply, password);
+    }
     const prepared = parsePrepared(reply.body);
     if (!prepared) throw new Error('the Yamata Reactor returned an invalid prepare reply');
     noteLength(prepared);
@@ -950,7 +986,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     const { stop, logPrefix, lane, pressed } = opts;
     let nzb: string;
     try {
-      nzb = await grabSourceNzb(source, { logPrefix, stop, untimed: true });
+      nzb = await grabSourceNzb(source, { logPrefix, stop, untimed: true, who: opts });
     } catch (err) {
       if (stop?.aborted) throw new PrepareCancelledError();
       throw err;
@@ -971,7 +1007,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
 
     let nzb: string;
     try {
-      nzb = await grabSourceNzb(source, { logPrefix, stop });
+      nzb = await grabSourceNzb(source, { logPrefix, stop, who: opts });
     } catch (err) {
       if (isCancelled()) throw new PrepareCancelledError();
       throw err;
@@ -1127,6 +1163,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     live,
     loginTest,
     clearCache,
+    cacheBytes,
     onNotice,
     streamOpened,
     hasBigHole,

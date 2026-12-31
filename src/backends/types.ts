@@ -188,6 +188,9 @@ export interface Backend {
   /** Wipe cached video bytes (`cache`) or both cache and prepared catalog (`all`). Optional. */
   clearCache?(scope: CacheClearScope): Promise<CacheClearResult>;
 
+  /** The bytes of cached video on disk now, for a Backend with a `clearCache`. Optional. */
+  cacheBytes?(): Promise<number>;
+
   /** Test a Usenet provider login through the Backend's shared pool. Optional. */
   loginTest?(provider: {
     host: string;

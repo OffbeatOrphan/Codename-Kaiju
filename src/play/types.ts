@@ -62,4 +62,6 @@ export interface RegenerationGroup {
   /** What a play of this list is for, made once when the list was built. */
   context: PlayContext;
   createdAt: number;
+  /** Built while Survey was on: pressing an entry from this list always leads to the Survey video. */
+  forSurvey?: true;
 }

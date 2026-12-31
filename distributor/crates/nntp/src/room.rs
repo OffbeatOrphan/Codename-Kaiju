@@ -65,10 +65,31 @@ impl Room {
         self.downloads.max(self.questions)
     }
 
+    /// Places already held by an optional popped `head` request plus those still in `sent`.
+    fn taken(self, head: Option<Command>, sent: &VecDeque<Request>) -> usize {
+        head.map_or(0, |command| self.cost(command))
+            + sent.iter().map(|r| self.cost(r.command)).sum::<usize>()
+    }
+
     /// Whether `next` may be sent while the answers to `sent` are still to come.
     pub(crate) fn fits(self, sent: &VecDeque<Request>, next: Command) -> bool {
-        let taken: usize = sent.iter().map(|r| self.cost(r.command)).sum();
-        taken + self.cost(next) <= self.places()
+        self.taken(None, sent) + self.cost(next) <= self.places()
+    }
+
+    /// Whether `next` fits alongside an optional popped `head` request and those still in `sent`.
+    pub(crate) fn fits_more(
+        self,
+        head: Option<Command>,
+        sent: &VecDeque<Request>,
+        next: Command,
+    ) -> bool {
+        self.taken(head, sent) + self.cost(next) <= self.places()
+    }
+
+    /// Whether at least one more request could fit alongside `head` and `sent`.
+    pub(crate) fn has_room(self, head: Option<Command>, sent: &VecDeque<Request>) -> bool {
+        let smallest = self.cost(Command::Body).min(self.cost(Command::Stat));
+        self.taken(head, sent) + smallest <= self.places()
     }
 }
 

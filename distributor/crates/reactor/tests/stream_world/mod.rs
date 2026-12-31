@@ -350,6 +350,15 @@ impl Provider {
         }
     }
 
+    /// Every `BODY` and `STAT` request received so far, in wire arrival order (before the per-connection `far_away`
+    /// reply delay). Only a provider that is [`Provider::far_away`] records them.
+    pub fn came(&self) -> Vec<String> {
+        lock(&self.came)
+            .iter()
+            .map(|(line, _)| line.clone())
+            .collect()
+    }
+
     /// Of each request whose article's name starts with `name`: how many for an article of `other` waited before it on
     /// its connection when it came. Only a provider that is [`Provider::far_away`] counts them.
     pub fn stood_behind(&self, name: &str, other: &str) -> Vec<usize> {
@@ -728,6 +737,15 @@ pub struct World {
     pub cache_dir: PathBuf,
     folder: Arc<tempfile::TempDir>,
     socket: PathBuf,
+    server: tokio::task::AbortHandle,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.app.stop.cancel();
+        self.app.usenet.client().retire([]);
+        self.server.abort();
+    }
 }
 
 impl World {
@@ -785,7 +803,8 @@ impl World {
         let socket = folder.path().join(socket);
         let listener = UnixListener::bind(&socket).expect("a socket");
         let routes = server::router(app.clone());
-        tokio::spawn(async move { axum::serve(listener, routes).await });
+        let server =
+            tokio::spawn(async move { axum::serve(listener, routes).await }).abort_handle();
         Self {
             app,
             provider,
@@ -794,6 +813,7 @@ impl World {
             cache_dir,
             folder,
             socket,
+            server,
         }
     }
 

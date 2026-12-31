@@ -16,7 +16,7 @@ import { remember, recall, keyOf, isRemembered, expireRemembered, memoryStats, t
 import { named } from '../utils/appLog.js';
 
 export {
-  saveCacheToDisk, evictReadyByVideoPath, clearTimeoutEntries, clearReadyCache, forgetDeadSources,
+  saveCacheToDisk, evictReadyByVideoPath, clearReadyCache, forgetDeadSources,
   getCacheEntries,
 } from './sourceMemory.js';
 

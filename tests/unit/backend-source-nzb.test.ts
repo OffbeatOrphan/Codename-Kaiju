@@ -1,18 +1,20 @@
 // The shared grab step (src/backends/sourceNzb.ts), through the Backend that calls it: the Yamata Reactor gets the NZB as the
 // indexer sent it, a Scrambled RAR set's too, and the season and episode the pattern asks for.
+import './own-config.ts';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createKaijuBackend } from '../../src/backends/index.ts';
 import { grabSourceNzb } from '../../src/backends/sourceNzb.ts';
 import { seasonEpisodeOf } from '../../src/backends/types.ts';
-import { cacheNzbContent } from '../../src/health/nzbContentCache.ts';
+import { cacheNzbContent, hasCachedNzb } from '../../src/health/nzbContentCache.ts';
 import { buildDateEpisodePattern, buildEpisodePattern } from '../../src/play/utils.ts';
 import { parseStepLine } from '../../src/utils/stepTiming.ts';
 import { captureLogs } from './capture-logs.ts';
-import { standInReactor, type PrepareAsked } from './stand-in-reactor.ts';
+import { badSource, standInReactor, type PrepareAnswer, type PrepareAsked } from './stand-in-reactor.ts';
 
 const asked: (PrepareAsked & { nzb?: string })[] = [];
-const reactor = await standInReactor(a => { asked.push(a); return {}; });
+let answer: PrepareAnswer = {};
+const reactor = await standInReactor(a => { asked.push(a); return answer; });
 const backend = createKaijuBackend({ socketPath: reactor.socketPath, getProviders: () => [] });
 after(async () => { await backend.stop(); reactor.close(); });
 
@@ -41,6 +43,21 @@ test('the Play-time check grabs the same NZB, and leaves the timing to its own s
   const logs = await captureLogs(() => backend.check!(s, { lane: 'blocking' }));
   assert.equal(Buffer.from(asked.at(-1)!.nzb!, 'base64').toString('utf8'), NZB);
   assert.deepEqual(steps(logs), []);
+});
+
+test('an NZB the Reactor finds bad is not kept; one that lacks only this episode, or that it could not judge, is', async () => {
+  const busy: PrepareAnswer = { status: 503, body: { error: 'busy', isBadSource: false, sourceOnly: false, episodeOnly: false, reason: 'busy' } };
+  for (const [said, stays] of [[badSource('missing_articles'), false], [badSource('nzb_hole', { sourceOnly: true }), false],
+    [badSource('no_video', { episodeOnly: true }), true], [busy, true]] as const) {
+    for (const ask of ['check', 'prepare'] as const) {
+      const s = source();
+      answer = said;
+      try {
+        await captureLogs(() => assert.rejects(ask === 'check' ? backend.check!(s, { lane: 'blocking' }) : backend.prepare(s, { lane: 'blocking', timeoutMs: 60_000 })));
+      } finally { answer = {}; }
+      assert.equal(hasCachedNzb(s.nzbUrl), stays, `${ask}: ${JSON.stringify(said)}`);
+    }
+  }
 });
 
 test('a stop before the grab ends it: nothing is asked of the indexer or the Backend', async () => {

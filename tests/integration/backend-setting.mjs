@@ -66,9 +66,9 @@ try {
 
   // The settings API holds the reduced settings shape: it never sends the browser hidden
   // credentials (an older Version's for AltMount among them) or the old card order.
-  await check('the config the UI reads holds only the three old settings and what the pages show: the Ambush, the Field Notes and the Playback page\'s name check and clicked entry', async () => {
+  await check('the config the UI reads holds only the three old settings and what the pages show: the Ambush, the Field Notes, the Survey and the Playback page\'s name check and clicked entry', async () => {
     const { json } = await call('GET', '/api/config');
-    assert.deepEqual(Object.keys(json).sort(), ['detailedLog', 'entryStyle', 'filters', 'headStartDownloads', 'play']);
+    assert.deepEqual(Object.keys(json).sort(), ['detailedLog', 'entryStyle', 'filters', 'headStartDownloads', 'play', 'survey']);
     assert.deepEqual(Object.keys(json.play), ['whenToResolve', 'oddNamesLookedUp', 'clickedFails', 'slowClickSeconds']);
   });
 

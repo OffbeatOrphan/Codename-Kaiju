@@ -97,6 +97,8 @@ export async function startReactorServer(signal: AbortSignal, login: Record<stri
     log: () => log,
     /** The settings file as it is now. */
     saved: () => JSON.parse(fs.readFileSync(at('config/config.json'), 'utf8')) as Record<string, any>,
+    /** What indexer-state.json keeps of the indexers now. */
+    indexerState: () => JSON.parse(fs.readFileSync(at('config/indexer-state.json'), 'utf8')) as Record<string, any>,
     startupCheck: () => JSON.parse(fs.readFileSync(at('config/startup-check.json'), 'utf8')),
     signUp: async () => { token = (await api('POST', '/api/auth/setup', { username: 'viewer', password: 'synthetic-password' })).token; },
     /** Waits for a line of the server's log. */

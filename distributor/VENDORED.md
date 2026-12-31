@@ -121,6 +121,26 @@ What differs from upstream, all of it:
     background work until promoted in place via `Demand::block()`, and `Demand::wait_connected` hears when a connection
     took it).
   - `src/room.rs`: `background_most`, how many connections of a plan such work may use. `src/lib.rs`: it is public.
+- `crates/nntp/`: newly arrived requests are flushed while a connection waits for a reply (including during an idle
+  `DATE` proof and across multi-chunk or bandwidth-paced `BODY` reads). Upstream's `run_loop` only checked `state.rx`
+  between replies, so any burst that split across the initial flush waited a full round trip and locked into
+  alternating partial waves. All of the change:
+  - `tests/pipeline_pumping.rs` is ours.
+  - `src/room.rs`: `Room::taken`, `Room::fits_more`, and `Room::has_room` count an optional popped head request
+    alongside `in_flight`; `Room::fits` delegates to `Room::taken`.
+  - `src/connection.rs`: `Pipeline`, `NoopPipeline`, `Connection::flush_within`, `Connection::flush_bounded`,
+    `Connection::wait_for_read`, `Connection::wait_for_read_step`, `Connection::read_stat_pumping`,
+    `Connection::read_body_pumping`, `Connection::read_status_pumping`, `Connection::read_line_step`,
+    `Connection::prepare_proof`, `Connection::poll_proof_until` (replacing `read_proof`), and `bounded_with`;
+    `Connection::read_stat`, `Connection::flush`, `Connection::read_body_for`, `Connection::read_line_timeout`, and
+    `bounded` delegate to those helpers. `read_line_budget`, `poll_proof_until`, and `read_body_pumping` drain ready
+    requests non-blockingly before pacing or socket reads and flush newly arrived requests whenever
+    `DrainOutcome::NeedRead` blocks on TCP, keeping the `DRAIN_STALL` deadline across flushes and writes.
+  - `src/pool.rs`: `WorkerPipeline` (`pub(crate)`) implements `Pipeline` in `run_loop`, preserving owner boundaries
+    and parking any request that does not fit or belongs to another owner; `Slot::room` and `WorkerRun::owner` are
+    `pub(crate)` and `Idle::Check` counts `in_flight` on drop.
+  - `src/proof.rs`: `prove` drives `Connection::prepare_proof` / `poll_proof_until` with `WorkerPipeline` while
+    `!link.is_doubted()`.
 - `crates/stream/src/lib.rs`: `start_prewarm` opens at most `client.playback_most()` ahead of need.
 - `vendor/simd-yenc/`: its `Cargo.lock`, `fuzz/`, `CHANGELOG.md` and `rust-toolchain.toml` are left out.
 - The workspace's own `Cargo.toml` is ours. Its `Cargo.lock` began as upstream's, so shared packages have the versions upstream tests.

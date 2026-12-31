@@ -1,5 +1,5 @@
-// The Status page: the verdict strip with its one action, then Connections and Recent
-// plays in the main column, and Today and Codename: Kaiju in the rail, each rail block level with the main block beside
+// The Status page: the verdict strip with its one action, then Connections, Recent
+// plays and Caches in the main column, and Today and Codename: Kaiju in the rail, each rail block level with the main block beside
 // it. Below 1280px everything is one column (a phone opens on Status). Loading, signed out and error each say in words
 // what is going on.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -13,7 +13,8 @@ import { cn } from '@/lib/utils';
 import { TvLinkWarning } from '@/pages/install/AddressWarning';
 import { Dialog } from '@/components/Dialog';
 import { SavingSwitch } from '@/components/SavingSwitch';
-import { CallError, clearCache, clearHistory, getDetailedLog, getStatus, saveDetailedLog, type PlayRecord, type StatusData, type Verdict } from './api';
+import { getSurvey } from '@/pages/indexers/api';
+import { CallError, clearCache, clearHistory, getCaches, getDetailedLog, getStatus, saveDetailedLog, type CacheName, type CachesHeld, type PlayRecord, type StatusData, type Verdict } from './api';
 
 const primary =
   'inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm bg-accent px-3 text-[14px] font-semibold text-on-accent no-underline hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45';
@@ -22,6 +23,9 @@ const quiet =
 
 /** Main tables: a 128px label column, then the state, then the action at the right end. */
 const mainRow = cn(row, 'grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-[128px_minmax(0,1fr)_auto] sm:items-start');
+/** A cache's row: as a main row, but on a phone its button stands beside the name. */
+const cacheRow = cn(row, 'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 gap-y-1 sm:grid-cols-[128px_minmax(0,1fr)_auto]');
+const cacheWords = 'col-span-2 row-start-2 flex min-w-0 flex-col gap-0.5 sm:col-span-1 sm:col-start-2 sm:row-start-1';
 /** Rail rows: words on the left, the value or action at the right end. */
 const railRow = cn(row, 'flex items-start justify-between gap-4');
 const list = 'm-0 list-none p-0';
@@ -109,6 +113,25 @@ function Strip({ verdict, checking, onCheck }: { verdict: Verdict | 'loading' | 
   );
 }
 
+/** While the Survey is on: why nothing plays, and where it is switched off. Read again with each new status. */
+function SurveyLine({ data }: { data: StatusData | null }) {
+  const [on, setOn] = useState<boolean>();
+  useEffect(() => {
+    let here = true;
+    void getSurvey().then((v) => here && setOn(v));
+    return () => {
+      here = false;
+    };
+  }, [data]);
+  if (!on) return null;
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 rounded-md border border-l-4 border-border border-l-warn bg-warn-soft py-2.5 pr-3 pl-4">
+      <StateLine tone="warn">Survey is on: nothing plays or downloads.</StateLine>
+      <Link to="/indexers" state={{ searchTarget: 'survey' }} className={quiet}>Switch Survey off</Link>
+    </div>
+  );
+}
+
 function Two({ top, sub, tone }: { top: ReactNode; sub?: ReactNode; tone?: StateTone }) {
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
@@ -180,6 +203,9 @@ function playDetail(p: PlayRecord): string {
   return p.failedSources ? `${from}, after ${p.failedSources} ${p.failedSources === 1 ? 'Source' : 'Sources'} failed` : from;
 }
 
+/** Why a clearing failed; some of the words given end in a full stop already. */
+const notCleared = (e: unknown) => `Not cleared. ${(e as Error).message.replace(/\.$/, '')}.`;
+
 /** Clear history: asks first, then empties the saved plays; the plays on the page go when the answer comes. */
 function ClearHistory({ onCleared }: { onCleared: () => void }) {
   const opener = useRef<HTMLButtonElement>(null);
@@ -197,7 +223,7 @@ function ClearHistory({ onCleared }: { onCleared: () => void }) {
       setAsking(false);
       onCleared();
     } catch (e) {
-      setError(`Not cleared. ${(e as Error).message}.`);
+      setError(notCleared(e));
     }
     setBusy(false);
   };
@@ -328,39 +354,125 @@ function DetailedLog() {
   );
 }
 
-function ThisApp({ version, cachesVideo }: { version: string | null; cachesVideo: boolean }) {
-  const [clear, setClear] = useState<{ phase: 'idle' } | { phase: 'busy' } | { phase: 'done'; ok: boolean; text: string }>({ phase: 'idle' });
-  const run = async () => {
-    setClear({ phase: 'busy' });
+const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+/** A size in words: "980 KB", "1.2 GB". */
+function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  for (; bytes >= 1000 && i < units.length - 1; i++) bytes /= 1024;
+  return `${i === 0 || bytes >= 100 ? Math.round(bytes) : Number(bytes.toFixed(1))} ${units[i]}`;
+}
+
+/** The caches in the page's order: what each holds, in words, and what clearing it costs. */
+const CACHES: { [K in CacheName]: { name: string; holds: (c: NonNullable<CachesHeld[K]>) => string; cost: string } } = {
+  video: {
+    name: 'Video cache',
+    holds: (c) => (c.bytes === null ? 'Size not known' : c.bytes ? `${formatBytes(c.bytes)} on disk` : 'Empty'),
+    cost: 'Clearing it costs a new download of each video.',
+  },
+  search: {
+    name: 'Search cache',
+    holds: (c) => (c.titles || c.searches ? `${count(c.titles, 'title')}, ${count(c.searches, 'search', 'searches')}` : 'Empty'),
+    cost: 'Clearing it costs a new search for each title.',
+  },
+  nzb: {
+    name: 'NZB file cache',
+    holds: (c) => (c.files ? `${count(c.files, 'file')}, ${formatBytes(c.bytes)}` : 'Empty'),
+    cost: 'Clearing it costs a new indexer download for each title.',
+  },
+  sources: {
+    name: 'Source memory',
+    holds: (c) => (c.healthy || c.dead ? `${count(c.healthy, 'healthy Source')}, ${c.dead.toLocaleString('en-US')} dead` : 'Empty'),
+    cost: 'Clearing it costs a new check of each Source.',
+  },
+};
+const CACHE_NAMES = Object.keys(CACHES) as CacheName[];
+
+/** What is in each cache, each cleared by its own button, and all of them by one. Counted apart from the page's status,
+ *  which does not wait for it. */
+function Caches() {
+  const [held, setHeld] = useState<CachesHeld | null>(null);
+  const [unread, setUnread] = useState(false);
+  const [busy, setBusy] = useState<CacheName | 'all' | null>(null);
+  const [said, setSaid] = useState<{ of: CacheName | 'all'; ok: boolean; text: string } | null>(null);
+  const read = useCallback(async () => {
     try {
-      const r = await clearCache();
-      setClear({ phase: 'done', ok: true, text: r.message });
-    } catch (e) {
-      setClear({ phase: 'done', ok: false, text: `Not cleared. ${(e as Error).message}.` });
+      setHeld(await getCaches());
+      setUnread(false);
+    } catch {
+      setUnread(true);
     }
+  }, []);
+  useEffect(() => void read(), [read]);
+
+  const clear = async (which: CacheName | 'all') => {
+    if (busy) return;
+    setBusy(which);
+    setSaid(null);
+    try {
+      const r = await clearCache(which === 'all' ? undefined : which);
+      setHeld(r.caches);
+      setUnread(false);
+      setSaid({ of: which, ok: true, text: r.message });
+    } catch (e) {
+      setSaid({ of: which, ok: false, text: notCleared(e) });
+      await read(); // some of it may be gone
+    }
+    setBusy(null);
   };
+
+  const line = (which: CacheName | 'all', otherwise: string) => (
+    <span role="status" aria-live="polite" className="text-[13px] text-text-muted [overflow-wrap:anywhere]">
+      {busy === which ? (
+        <StateLine tone="checking" className="text-[13px]">Clearing…</StateLine>
+      ) : said?.of === which ? (
+        <StateLine tone={said.ok ? 'ok' : 'danger'} className="text-[13px]">{said.text}</StateLine>
+      ) : (
+        otherwise
+      )}
+    </span>
+  );
+  const button = (which: CacheName | 'all', label: string, name: string) => (
+    // Not `disabled` while one is cleared: the button pressed would lose the focus.
+    <button type="button" data-search-target={`clear-${which}`} aria-label={name} aria-disabled={busy !== null}
+      className={cn(quiet, 'col-start-2 row-start-1 justify-self-end aria-disabled:cursor-not-allowed aria-disabled:opacity-45 sm:col-start-3')} onClick={() => void clear(which)}>
+      {label}
+    </button>
+  );
+  const holds = <K extends CacheName>(which: K) => {
+    const c = held?.[which];
+    return c ? CACHES[which].holds(c as NonNullable<CachesHeld[K]>) : unread ? 'Could not be read' : 'Counting…';
+  };
+  return (
+    <Block title="Caches" note="Kept so that lists and plays start faster" className="xl:col-start-1 xl:row-start-3">
+      <ul className={list} aria-busy={!held && !unread}>
+        {CACHE_NAMES.filter((which) => which !== 'video' || !held || held.video).map((which) => (
+          <li key={which} className={cacheRow}>
+            <span className="font-semibold">{CACHES[which].name}</span>
+            <span className={cacheWords}>
+              <span className="tabular-nums">{holds(which)}</span>
+              {line(which, CACHES[which].cost)}
+            </span>
+            {button(which, 'Clear', `Clear ${CACHES[which].name}`)}
+          </li>
+        ))}
+        <li className={cacheRow}>
+          <span className="font-semibold">All of them</span>
+          <span className={cacheWords}>{line('all', 'Your settings, install links and play history stay.')}</span>
+          {button('all', 'Clear all', 'Clear all caches')}
+        </li>
+      </ul>
+    </Block>
+  );
+}
+
+function ThisApp({ version }: { version: string | null }) {
   return (
     <Block title="Codename: Kaiju" className="xl:col-start-2 xl:row-start-2">
       <ul className={list}>
         <li className={railRow}>
           <Two top={<>Version <span className="tabular-nums">{version ?? '…'}</span></>} />
-        </li>
-        <li className={railRow}>
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="font-semibold">Cache</span>
-            <span role="status" aria-live="polite" className="text-[13px] text-text-muted">
-              {clear.phase === 'busy' ? (
-                <StateLine tone="checking" className="text-[13px]">Clearing…</StateLine>
-              ) : clear.phase === 'done' ? (
-                <StateLine tone={clear.ok ? 'ok' : 'danger'} className="text-[13px]">{clear.text}</StateLine>
-              ) : (
-                `Saved searches, ${cachesVideo ? 'cached video, ' : ''}and which Sources played before. Settings stay.`
-              )}
-            </span>
-          </span>
-          <button type="button" data-search-target="clear-cache" className={quiet} onClick={run} disabled={clear.phase === 'busy'}>
-            Clear cache
-          </button>
         </li>
         <DetailedLog />
       </ul>
@@ -407,6 +519,7 @@ export function StatusPage() {
     <div className="flex flex-col gap-6">
       <PageHead title="Status" sub="Whether everything plays, at a glance." />
       <Strip verdict={verdict} checking={checking} onCheck={recheck} />
+      {status === 'authenticated' && <SurveyLine data={data} />}
       {status === 'authenticated' && <TvLinkWarning />}
       {load.phase === 'failed' && load.error.signedOut && status !== 'setup_required' && (
         <Block title="Sign in" note="The login made when Codename: Kaiju was set up" className="max-w-[640px]">
@@ -418,7 +531,8 @@ export function StatusPage() {
           <Connections data={data} now={now} checking={checking} onCheck={recheck} />
           <RecentPlays data={data} now={now} onCleared={() => void fetchStatus(false)} />
           <Today data={data} />
-          <ThisApp version={data?.version ?? null} cachesVideo={data?.cachesVideo === true} />
+          <Caches />
+          <ThisApp version={data?.version ?? null} />
         </div>
       )}
     </div>

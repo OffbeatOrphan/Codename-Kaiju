@@ -2,6 +2,7 @@
 // indexer goes straight to it, so a search and the grab that follows it always leave from the same place.
 // The server's start is a process of its own over a throwaway copy of src/, so the repo's config/ is never touched.
 // Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/indexer-proxy-removed.test.ts
+import './own-config.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -63,8 +64,8 @@ test('with HTTP_PROXY and HTTPS_PROXY set, a search, the capabilities, the test 
   await captureLogs(async () => {
     found = await new UsenetSearcher({ name: 'Mine', url: `${base}/api`, apiKey: 'k' } as any).search('anything');
     await fetchIndexerCaps(`${base}/caps`, 'k', true);
-    assert.equal((await runTestSearch(fetchFromIndexer, `${base}/api`, 'k', 'ua', true)).ok, true);
-    await grabNzb(`${base}/nzb/grab`, 'Synthetic', undefined, '', 'Mine');
+    assert.equal((await runTestSearch(fetchFromIndexer, `${base}/api`, 'k', 'ua', { local: true })).ok, true);
+    await grabNzb(`${base}/nzb/grab`, 'Synthetic', { indexerName: 'Mine' });
   });
   assert.equal(found.length, 1);
   assert.deepEqual(viaProxy, [], 'nothing went through the proxy');

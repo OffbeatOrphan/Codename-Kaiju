@@ -4,13 +4,15 @@
  *
  * A check asks each one the cheapest question that proves it answers: the Yamata Reactor's health, a login to the
  * provider through it, each indexer's caps, TMDB's configuration and a TVDB login. An indexer's last real search counts too, when it
- * came after the check: a wrong key often still answers caps, but not a search. Checks are kept for CHECK_TTL_MS, so the
+ * came after the check: a wrong key often still answers caps, but not a search. One that rests or refused its key
+ * (cooldown.ts) is not asked at all: resting is no failure, a refused key is. Checks are kept for CHECK_TTL_MS, so the
  * page can be opened again and again without asking anyone; "Check again" asks at once.
  */
 import { config, getIndexers, appProvider } from '../config/index.js';
 import { NEEDS_A_LOGIN } from '../setup/loginResult.js';
 import { getActiveBackend } from '../backends/index.js';
 import { fetchIndexerCaps } from '../parsers/newznabClient.js';
+import { cooldown, type Standing } from '../indexers/cooldown.js';
 import { indexerIsLocal } from '../indexers/indexerPlace.js';
 import { getIndexerStats } from '../statsTracker.js';
 import { tvdbLoginBody } from '../lookups/keyTests.js';
@@ -25,10 +27,13 @@ export type Tone = 'ok' | 'warn' | 'danger' | 'off';
 
 export interface IndexerState {
   name: string;
-  tone: 'ok' | 'danger';
-  /** In words: "Answering", or why it fails. */
+  /** warn: it rests. */
+  tone: 'ok' | 'warn' | 'danger';
+  /** In words: "Answering", why it rests, or why it fails. */
   message: string;
   checkedAt: string;
+  /** As the Cooldown has it, without being asked. */
+  is: Standing['is'];
 }
 
 export interface Connections {
@@ -97,20 +102,36 @@ export function noteIndexerChanged(): void {
   last = null;
 }
 
+/** The state of an indexer that is not asked now, as it rests or refused its key; undefined when it may be. */
+export function heldBackState(name: string): IndexerState | undefined {
+  const s = cooldown.standing(name);
+  if (s.is === 'open') return undefined;
+  const checkedAt = new Date().toISOString();
+  return s.is === 'resting' ? { name, tone: 'warn', is: s.is, message: s.why, checkedAt }
+    : { name, tone: 'danger', is: s.is, message: `It refused the API key${s.words ? `: ${s.words}` : ''}`, checkedAt };
+}
+
 /** The indexer's answer to a request, in words: its error description, or the request's failure. */
 export async function checkIndexer(ix: { name: string; url: string; apiKey: string }): Promise<IndexerState> {
+  const heldBack = heldBackState(ix.name);
+  if (heldBack) return heldBack;
   const now = new Date().toISOString();
   let state: IndexerState;
   try {
-    await withTimeout(indexerIsLocal(ix).then(local => fetchIndexerCaps(ix.url, ix.apiKey, local)), LOOKUP_TIMEOUT_MS, ix.name);
-    state = { name: ix.name, tone: 'ok', message: 'Answering', checkedAt: now };
+    const local = await withTimeout(indexerIsLocal(ix), LOOKUP_TIMEOUT_MS, ix.name);
+    await fetchIndexerCaps(ix.url, ix.apiKey, local, { indexer: ix.name, wholeMs: LOOKUP_TIMEOUT_MS }).catch((err: Error) => {
+      throw err.name === 'TimeoutError' ? new Error(`${ix.name} did not answer in ${LOOKUP_TIMEOUT_MS / 1000} s`) : err;
+    });
+    state = { name: ix.name, tone: 'ok', is: 'open', message: 'Answering', checkedAt: now };
   } catch (err) {
-    state = { name: ix.name, tone: 'danger', message: indexerWords(words(err)), checkedAt: now };
+    const since = heldBackState(ix.name); // its answer to this check, or to a search meanwhile
+    if (since) return since;
+    state = { name: ix.name, tone: 'danger', is: 'open', message: indexerWords(words(err)), checkedAt: now };
   }
-  // A search after the check that failed says more than caps that answered.
+  // A search after the check that failed says more than caps that answered, but not one whose refusal began a rest that is over.
   const last = getIndexerStats(ix.name)?.queryHistory?.at(-1);
-  if (state.tone === 'ok' && last && !last.success && Date.parse(last.timestamp) > Date.now() - CHECK_TTL_MS * 10) {
-    state = { name: ix.name, tone: 'danger', message: indexerWords(last.errorMessage || 'its last search failed'), checkedAt: last.timestamp };
+  if (state.tone === 'ok' && last && !last.success && Date.parse(last.timestamp) > Math.max(Date.now() - CHECK_TTL_MS * 10, cooldown.restedUntil(ix.name) ?? 0)) {
+    state = { name: ix.name, tone: 'danger', is: 'open', message: indexerWords(last.errorMessage || 'its last search failed'), checkedAt: last.timestamp };
   }
   return state;
 }
@@ -119,6 +140,12 @@ export async function checkIndexer(ix: { name: string; url: string; apiKey: stri
 function indexerWords(message: string): string {
   const m = /answered error \d+: (.+)$/.exec(message);
   return (m ? m[1] : message).replace(/https?:\/\/\S+/g, '').trim() || 'Not answering';
+}
+
+/** Formats `"X answering, Y resting, Z failing, W off"` once for Status and the Indexers page. */
+export function indexerCountsSummary({ answering, resting, failing, off }: { answering: number; resting: number; failing: number; off: number }): string {
+  const parts = [`${answering} answering`, ...(resting ? [`${resting} resting`] : []), ...(failing ? [`${failing} failing`] : []), ...(off ? [`${off} off`] : [])];
+  return parts.join(', ');
 }
 
 async function checkIndexers(): Promise<Connections['indexers']> {
@@ -130,11 +157,12 @@ async function checkIndexers(): Promise<Connections['indexers']> {
   }
   const list = await Promise.all(on.map(checkIndexer));
   const failing = list.filter((i) => i.tone === 'danger');
-  const answering = list.length - failing.length;
-  const parts = [`${answering} answering`, ...(failing.length ? [`${failing.length} failing`] : []), ...(off ? [`${off} off`] : [])];
-  const tone: Tone = failing.length === 0 ? 'ok' : answering === 0 ? 'danger' : 'warn';
-  const detail = failing.length ? failing.map((f) => `${f.name}: ${f.message}`).join('; ') : undefined;
-  return { tone, state: parts.join(', '), detail, list, off };
+  const resting = list.filter((i) => i.tone === 'warn');
+  const answering = list.length - failing.length - resting.length;
+  const tone: Tone = failing.length === list.length ? 'danger' : answering === 0 || failing.length > 0 ? 'warn' : 'ok';
+  const said = [...failing, ...resting].map((f) => `${f.name}: ${f.message}`);
+  const detail = said.length ? said.join('; ') : undefined;
+  return { tone, state: indexerCountsSummary({ answering, resting: resting.length, failing: failing.length, off }), detail, list, off };
 }
 
 async function checkTmdb(key: string): Promise<{ ok: boolean; why?: string }> {
@@ -175,9 +203,9 @@ export async function checkLookups(): Promise<Connections['lookups']> {
 let last: { at: number; value: Connections } | null = null;
 let running: Promise<Connections> | null = null;
 
-/** The connections, checked now when `fresh` or when the last check is older than CHECK_TTL_MS. One check at a time. */
+/** The connections, checked now when `fresh`, when the last check is older than CHECK_TTL_MS, or when an indexer began or ended a rest since. One check at a time. */
 export function getConnections({ fresh = false } = {}): Promise<Connections> {
-  if (!fresh && last && Date.now() - last.at < CHECK_TTL_MS) return Promise.resolve(last.value);
+  if (!fresh && last && Date.now() - last.at < CHECK_TTL_MS && last.value.indexers.list.every(i => cooldown.standing(i.name).is === i.is)) return Promise.resolve(last.value);
   if (running) return running;
   running = (async () => {
     const [reactor, provider, indexers, lookups] = await Promise.all([checkBackend(), checkProvider(), checkIndexers(), checkLookups()]);

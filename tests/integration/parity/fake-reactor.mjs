@@ -456,6 +456,8 @@ process.on('SIGTERM', () => process.exit(0));
     handedFor: tag => handed.filter(t => t === tag).length,
     /** How often the Reactor was asked to prepare this Source, by a check or to play it, whatever came of it. */
     preparesFor: tag => prepares.filter(p => p.tag === tag).length,
+    /** Nothing is prepared any more, as after its own store was emptied. */
+    forgetPrepared: () => catalog.clear(),
     /** The NZBs it was given to prepare this Source, as they came. */
     nzbsFor: tag => given.get(tag) ?? [],
     close() { server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); },

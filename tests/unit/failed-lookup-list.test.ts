@@ -13,6 +13,7 @@ import { until } from './stand-in-reactor.ts';
 const redirected = redirectConfigDir('ck-failed-lookup-');
 const { config, configData } = await import('../../src/config/index.ts');
 const { streamsFor, clearSearchCache } = await import('../../src/addon/index.ts');
+const { clearKeptSearches } = await import('../../src/indexers/searchCache.ts');
 const { requestContext } = await import('../../src/requestContext.ts');
 const { clearTvdbToken } = await import('../../src/idResolver.ts');
 const { decodeTileEnvelope } = await import('../../src/play/redirectHelpers.ts');
@@ -80,8 +81,8 @@ for (const kind of ['log', 'warn', 'error'] as const) mock.method(console, kind,
 let clock = 0;
 const now = Date.now;
 mock.method(Date, 'now', () => now() + clock);
-/** Move the app's clock on. */
-const pass = (minutes: number) => { clock += minutes * 60_000 + 1000; };
+/** Move the app's clock on. The indexer's kept answers go at once: a list searched again within 30 minutes takes them, and is seen here by asking. */
+const pass = (minutes: number) => { clock += minutes * 60_000 + 1000; clearKeptSearches(); };
 beforeEach(() => { Object.assign(says, usual); clearTvdbToken(); clearSearchCache(); });
 after(() => { mock.restoreAll(); axios.interceptors.request.eject(interceptor); server.closeAllConnections(); server.close(); Object.assign(configData, saved); redirected.restore(); });
 

@@ -193,6 +193,12 @@ try {
         assert.deepEqual(marksIn(fs.readFileSync(full, 'utf8'), SECRETS), [], `no saved key or password is in config/${file}`);
       }
     }
+    const nzbs = fs.readdirSync(`${root}/config/nzb-cache`);
+    assert.ok(nzbs.length > 0, 'NZBs were kept');
+    for (const file of nzbs) {
+      assert.match(file, /^[0-9a-f]{64}\.nzb(\.\d+\.tmp)?$/);
+      assert.deepEqual(marksIn(fs.readFileSync(`${root}/config/nzb-cache/${file}`, 'utf8'), SECRETS), [], 'no saved key or password is in a kept NZB');
+    }
   };
   const noName = (log) => { for (const n of NAMES) assert.deepEqual(linesWith(log, n).slice(0, 12), [], `"${n}" is not in the log`); };
 
@@ -237,6 +243,10 @@ try {
     assert.ok(steps.some((s) => s.step === 'indexer_page' && s.source === 'Release indexer'), 'a page asked of the indexer, by its name');
     const hosts = [...said().matchAll(/Downloading NZB from indexer: (\S+)/g)].map((m) => new URL(m[1]).hostname);
     assert.ok(hosts.length > 0 && hosts.every((h) => h === '127.0.0.1'), `each NZB's site: ${hosts}`);
+    // What a refusal said, whose words repeat the title and the key: the search's and a download's.
+    const refused = said().split('\n').filter((l) => l.includes('🚧'));
+    assert.ok(refused.some((l) => /Repeating indexer answered a search request with status 200, error 900, "Nothing here for /.test(l)), refused.join('\n'));
+    assert.ok(refused.some((l) => /Release indexer answered a grab request with status 200, error 300, "No such item for /.test(l)), refused.join('\n'));
   });
 
   await check('"Lost both?" leaves its code only in its file, which only the app\'s user can read', async () => {

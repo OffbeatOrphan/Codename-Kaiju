@@ -16,13 +16,13 @@ export { linkRefsOf } from './streamLinks.js';
 export { remember, recall } from './sourceMemory.js';
 
 // Stream cache & cache utilities
-export { clearTimeoutEntries, clearReadyCache, forgetDeadSources, saveCacheToDisk } from './streamCache.js';
+export { clearReadyCache, forgetDeadSources, saveCacheToDisk } from './streamCache.js';
 
 // The Play entry: its sessions and the adapter that runs its Walk
 export { headStart, listAsked, clearResolvedSessions } from './playEntry.js';
 
 // The backups asked when every sure Source fails
-export { offerBackups, clearBackupAsks } from './backupAsk.js';
+export { offerBackups, clearBackupAsks, type AskOffered } from './backupAsk.js';
 
 // Shared utilities
 export { isPlayEntryActive } from './utils.js';

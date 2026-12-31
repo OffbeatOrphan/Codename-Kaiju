@@ -36,8 +36,8 @@ for (const on of [false, true]) {
 
   test(`a URL query parameter value is taken out when echoed standalone (Field Notes ${on ? 'on' : 'off'})`, () => {
     withDetailed(on);
-    keepOutOfLog(() => ({ settings: { indexerUrl: 'https://idx.example/api?key=secretqueryval' } }));
-    assert.equal(cleanLog('upstream refused secretqueryval'), 'upstream refused ***');
+    keepOutOfLog(() => ({ settings: { indexerUrl: 'https://idx.example/api?key=secretqueryval&sig=AbCdEf+GhIj/KlMn==' } }));
+    assert.equal(cleanLog('upstream refused secretqueryval and AbCdEf+GhIj/KlMn=='), 'upstream refused *** and ***');
   });
 
   test(`a URL username with a password is hidden only with Field Notes off (Field Notes ${on ? 'on' : 'off'})`, () => {

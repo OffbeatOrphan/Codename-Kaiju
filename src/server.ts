@@ -10,11 +10,11 @@ import './utils/envFile.js';
 import './utils/appLogFirst.js';
 import './utils/noEnvProxy.js';
 import express from 'express';
-import { clearSearchCache, addonManifest, streamsFor } from './addon/index.js';
+import { clearSearchCache, searchCacheCount, addonManifest, streamsFor } from './addon/index.js';
 import { mountPlayerLinks } from './addon/stremioRoutes.js';
 import { config, getIndexers, addIndexer, updateSettings, getProviders, addProvider, updateProvider } from './config/index.js';
 import { handleStream, clearProfileStreamState } from './play/index.js';
-import { fetchFromIndexer } from './indexerFetch.js';
+import { fetchThroughDoor } from './indexers/door.js';
 import { fetchIndexerCaps } from './parsers/newznabClient.js';
 import { prefetchIndexerCaps } from './addon/searchOrchestrator.js';
 import { settleSavedIndexers } from './indexers/indexerPlace.js';
@@ -23,7 +23,8 @@ import * as login from './auth/auth.js';
 import { createRecovery } from './auth/recovery.js';
 import { createGuesses } from './auth/guesses.js';
 import { refuseWhileFileUnreadable, requireAuth, unreadableFile, validateManifestKey, cutOpenRequests } from './auth/authMiddleware.js';
-import { endProfileSessions } from './play/playEntry.js';
+import { endProfileSessions, stopUnpressed } from './play/playEntry.js';
+import { surveyBegan } from './indexers/door.js';
 import { createProfileRoutes } from './routes/profiles.js';
 import { profilesOf, addProfile, newProfileName, saveProfilePicks, changeProfile, deleteProfile, renewProfileLink, linksOf, rememberPlayerAddress, profileNameOf } from './config/deviceProfiles.js';
 import { bindDetailedLog } from './utils/appLog.js';
@@ -50,7 +51,7 @@ import { noSavedSecretsInWords } from './config/savedSecrets.js';
 import { configData, configUnreadable, saveConfigFile, changeConfig, CONFIG_FILE, HELPER_FILE, NEWEST_VERSION_FILE, appProvider } from './config/index.js';
 import { createStatusRoutes } from './routes/status.js';
 import { createHealthHandler } from './routes/health.js';
-import { clearCacheWith } from './status/clearCache.js';
+import { cachesOf } from './status/caches.js';
 import { createSetupRoutes } from './routes/setup.js';
 import { createUsenetProviderRoutes } from './routes/usenetProvider.js';
 import { createTitleLookupRoutes } from './routes/titleLookups.js';
@@ -152,17 +153,20 @@ app.use('/api', createAccountRoutes({ ...login, guesses }));
 // --- Protected API routes ---
 
 // The Indexers page's calls first: their paths are not indexer names.
-app.use('/api/indexers', createIndexerTableRoutes({ fetchFromIndexer }));
+app.use('/api/indexers', createIndexerTableRoutes({ fetchFromIndexer: fetchThroughDoor }));
 app.use('/api/indexers', createIndexerRoutes({
   getIndexers,
   addIndexer,
   fetchIndexerCaps,
-  fetchFromIndexer,
+  fetchFromIndexer: fetchThroughDoor,
 }));
 
 app.use('/api', createSettingsRoutes({
   config,
-  updateSettings,
+  updateSettings: (settings) => {
+    updateSettings(settings);
+    if (settings.survey === true) { stopUnpressed(); surveyBegan(); }
+  },
 }));
 
 app.use('/api/distributor-settings', createDistributorSettingsRoutes({
@@ -263,10 +267,10 @@ app.use('/api/lookups', createTitleLookupRoutes({
   testTvdb: testTvdbKey,
 }));
 
-// The Status page. Its Clear cache forgets saved searches, remembered Sources and the Backend's cached video.
+// The Status page, with what is in each cache and the clearing of them.
 app.use('/api/status', createStatusRoutes({
   version: CODENAME_KAIJU_VERSION,
-  clearCache: clearCacheWith(clearSearchCache),
+  caches: cachesOf({ count: searchCacheCount, clear: clearSearchCache }),
   profileNameOf,
 }));
 

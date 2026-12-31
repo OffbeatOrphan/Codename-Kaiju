@@ -29,8 +29,23 @@ export function replaceFile(file: string, text: string | Buffer, mode = 0o600): 
   }
 }
 
+/** replaceFile for a large file: the same, without holding up the app while the disk works. */
+export async function replaceFileAsync(file: string, data: string | Buffer, mode = 0o600): Promise<void> {
+  const part = `${file}.${process.pid}.tmp`;
+  const owner = await fs.promises.stat(file).catch(() => fs.promises.stat(path.dirname(file))).catch(() => undefined);
+  try {
+    await fs.promises.rm(part, { force: true });
+    await fs.promises.writeFile(part, data, { encoding: 'utf-8', mode });
+    if (owner) keepOwner(file, owner, part);
+    await fs.promises.rename(part, file);
+  } catch (error) {
+    await fs.promises.unlink(part).catch(() => { /* best-effort cleanup */ });
+    throw error;
+  }
+}
+
 /** Gives `part` the uid/gid of the file it replaces (or its parent folder), when they differ. Never throws. */
-function keepOwner(file: string, owner: fs.Stats, part: string): void {
+export function keepOwner(file: string, owner: fs.Stats, part: string): void {
   try {
     const made = fs.statSync(part);
     if (owner.uid !== made.uid || owner.gid !== made.gid) fs.chownSync(part, owner.uid, owner.gid);

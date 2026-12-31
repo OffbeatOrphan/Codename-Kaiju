@@ -38,6 +38,7 @@ interface SerializedRegenerationGroup {
   candidates: RegenerationCandidate[];
   context: PlayContext;
   createdAt: number;
+  forSurvey?: true;
 }
 
 function boundedCandidate(candidate: RegenerationCandidate): RegenerationCandidate {
@@ -85,7 +86,7 @@ function saveRegenerationGroupsToDisk(): void {
 loadRegenerationGroupsFromDisk();
 
 /** Store a list's Regeneration group with its play context: one disk write. */
-export function createRegenerationGroup(id: string, candidates: RegenerationCandidate[], context: PlayContext): void {
+export function createRegenerationGroup(id: string, candidates: RegenerationCandidate[], context: PlayContext, forSurvey = false): void {
   // Clean up expired groups opportunistically
   const now = Date.now();
   for (const [key, group] of regenerationGroups.entries()) {
@@ -94,7 +95,7 @@ export function createRegenerationGroup(id: string, candidates: RegenerationCand
     }
   }
 
-  regenerationGroups.set(id, { candidates, context, createdAt: now });
+  regenerationGroups.set(id, { candidates, context, createdAt: now, ...(forSurvey ? { forSurvey: true as const } : {}) });
   saveRegenerationGroupsToDisk();
 }
 

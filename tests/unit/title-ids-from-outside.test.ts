@@ -367,6 +367,7 @@ test('accepted movie and series requests with tmdb:, tvdb:, and tt ids work thro
   assert.ok((imdbMovie.json.streams?.length ?? 0) > 0);
 
   asked.length = 0;
+  clearSearchCache(); // the tmdb: episode above is the same one: its answers are kept
   const imdbEp = await requestStream('series/tt9300102:1:2');
   assert.equal(imdbEp.status, 200);
   assert.ok(asked.some(u => u.includes(`http://${INDEXER_HOST}/api`)));

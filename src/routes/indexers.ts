@@ -39,7 +39,7 @@ export function normalizeNewznabUrl(raw: string): string {
 
 /** An indexer as a page may see it: never its key, only whether it has one. */
 const view = (i: UsenetIndexer) => ({
-  name: i.name, url: shownAddress(i.url), hasKey: !!i.apiKey, enabled: i.enabled, backup: i.backup, caps: i.caps,
+  name: i.name, url: shownAddress(i.url), hasKey: !!i.apiKey, enabled: i.enabled, backup: i.backup, backupLevel: i.backupLevel, caps: i.caps,
   pagination: i.pagination, maxPages: i.maxPages,
 });
 
@@ -158,7 +158,7 @@ export function createIndexerRoutes(deps: IndexerDeps): Router {
     // Whether the address typed is a local one is settled here, and saved with the indexer. A name with no address
     // counts as one on the internet: the test search then says it cannot be reached.
     const local = await addressIsLocal(url).catch(() => false);
-    const tested = await runTestSearch(fetchFromIndexer, url, apiKey, userAgent(), local);
+    const tested = await runTestSearch(fetchFromIndexer, url, apiKey, userAgent(), { local });
     if (!tested.ok) return res.status(422).json({ ok: false, message: tested.message });
 
     // What the indexer can search by; when its caps don't answer now, the search fetches them later.

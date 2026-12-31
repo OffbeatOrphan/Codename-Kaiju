@@ -6,12 +6,16 @@
  *
  * - It is over once a press ended: its video was delivered, it got the failure video, or the player left. An Ambush
  *   that found nothing is not over: the press on its list goes on with its limits.
+ * - Until its first press an Ambush downloads at most so many NZBs from each indexer (`ambushGrabsOf`). A press lifts
+ *   that at once; what was downloaded counts in the 30.
  * - Only a new press (no self-redirect, no video that went) after that begins a new one, its limits new. They are made
  *   new when it first asks for anything, not when it only gets the video that is ready.
  * - What its checks found healthy outlives it, as long as the title's session may.
  */
 
-import { SEARCH_CACHE_TTL_SECONDS } from '../config/fixedValues.js';
+import { config as globalConfig } from '../config/index.js';
+import { AMBUSH_GRABS, SEARCH_CACHE_TTL_SECONDS } from '../config/fixedValues.js';
+import { rateLimitsOf } from '../indexers/rateLimits.js';
 import { WalkLimits } from './walk.js';
 import type { ReleaseSource } from './types.js';
 
@@ -20,6 +24,12 @@ const FOLLOW_MS = 10 * 60_000;
 
 /** A Source as the hunts tell them apart: its first NZB link and its name. */
 export const sourceKey = (c: { nzbUrl: string; title: string }): string => `${c.nzbUrl}\u0000${c.title}`;
+
+/** The most NZBs an Ambush downloads from this indexer before a press: its own number (0: no limit), else AMBUSH_GRABS. */
+export function ambushGrabsOf(indexer: string): number {
+  const own = rateLimitsOf((globalConfig.indexers ?? []).find(i => i.name === indexer)?.rateLimits).ambushGrabs ?? AMBUSH_GRABS;
+  return own === 0 ? Infinity : own;
+}
 
 export class Showing {
   readonly limits = new WalkLimits();
@@ -35,6 +45,8 @@ export class Showing {
   /** The hunt a press waited on found nothing: not begun again for the same press, whose player follows a self-redirect. */
   nothing = false;
   private known = false;
+  /** A press came since it began: an Ambush of it is held to no number. */
+  private pressed = false;
   /** What it delivered last, and at which `ci`: a request with a higher one says that video broke. */
   private delivered?: { source: string; ci: number };
   private over = false;
@@ -49,6 +61,8 @@ export class Showing {
   opened(request: object, { fresh, ci, clicked }: { fresh: boolean; ci: number; clicked?: string }): void {
     if (!this.known && ci > 0 && clicked) this.leftOut.add(clicked);
     this.known = true;
+    this.pressed = true;
+    this.limits.lift();
     if (this.strayed) this.over = true;
     if (!fresh) this.renew = false;
     else if (this.over) this.renew = true;
@@ -78,9 +92,10 @@ export class Showing {
       this.over = true;
       this.redirectedAt = undefined;
     }
-    if (this.over) this.renew = true;
+    if (this.over) { this.renew = true; this.pressed = false; }
     this.over = false;
     this.begin();
+    if (!this.pressed) this.limits.hold(ambushGrabsOf);
   }
 
   /** The request answers with a self-redirect: its player comes back. */

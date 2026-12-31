@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::article::{Body, Expect};
 use crate::breaker::{Attempt, Breaker, Outcome as BreakerOutcome};
 use crate::client::{BodySink, HedgeHint};
-use crate::connection::{ConnectionStats, Link, Phase, Timing, validate_message_id};
+use crate::connection::{ConnectionStats, Link, Phase, Pipeline, Timing, validate_message_id};
 use crate::downloads::{self, Demand, Downloads, Lane, Permit};
 use crate::io_runtime::{IoRuntime, ShardContext, ShardLease};
 use crate::proof::{CHECK_EVERY, Proofs, UNPROVEN, prove};
@@ -4490,7 +4490,7 @@ pub(crate) struct Slot {
     farewell: Farewell,
     pub(crate) wall: WallClock,
     /// [`Pool::room`].
-    room: Room,
+    pub(crate) room: Room,
 }
 
 impl Slot {
@@ -4839,7 +4839,7 @@ pub(crate) struct WorkerRun {
     pub(crate) config: PoolConfig,
     usage: Option<Arc<Usage>>,
     pub(crate) host: String,
-    owner: Owner,
+    pub(crate) owner: Owner,
     placed: watch::Receiver<Attribution>,
     detached: bool,
     pub(crate) in_flight: VecDeque<Request>,
@@ -5026,7 +5026,7 @@ async fn run_loop(mut state: WorkerRun) {
                             alive = prove(&mut state, sent).await;
                         }
                         if let Err(error) = alive {
-                            dropped(&state.host, &error, state.rx.len());
+                            dropped(&state.host, &error, state.in_flight.len() + state.rx.len());
                             bury(state);
                             return;
                         }
@@ -5156,17 +5156,35 @@ async fn run_loop(mut state: WorkerRun) {
         let mut reply_wait = None;
         let (result, cut) = {
             let (command, tag) = (&request.command, &request.tag);
+            let mut pipeline = WorkerPipeline::new(
+                &mut state.rx,
+                &mut state.in_flight,
+                &mut state.parked,
+                state.owner,
+                state.slot.room,
+                Some(*command),
+            );
             let read = async {
                 match command {
                     Command::Body => state
                         .conn
-                        .read_body_for(tag.workload, tag.progress.as_ref(), tag.expect, |wait| {
-                            reply_wait = Some(wait);
-                            tag.step(Step::Receiving { provider });
-                        })
+                        .read_body_pumping(
+                            tag.workload,
+                            tag.progress.as_ref(),
+                            tag.expect,
+                            |wait| {
+                                reply_wait = Some(wait);
+                                tag.step(Step::Receiving { provider });
+                            },
+                            &mut pipeline,
+                        )
                         .await
                         .map(Some),
-                    Command::Stat => state.conn.read_stat().await.map(|()| None),
+                    Command::Stat => state
+                        .conn
+                        .read_stat_pumping(&mut pipeline)
+                        .await
+                        .map(|()| None),
                 }
             };
             let mut read = pin!(read);
@@ -5275,6 +5293,98 @@ async fn run_loop(mut state: WorkerRun) {
 /// Expected now and then (provider resets, stalls); the requests are re-dispatched.
 fn dropped(host: &str, error: &Error, requeued: usize) {
     tracing::debug!(host, reason = %error, requeued, "provider connection dropped");
+}
+
+pub(crate) struct WorkerPipeline<'a> {
+    rx: &'a mut mpsc::Receiver<Request>,
+    in_flight: &'a mut VecDeque<Request>,
+    parked: &'a mut Option<Request>,
+    owner: Owner,
+    room: Room,
+    head: Option<Command>,
+    rx_closed: bool,
+}
+
+impl<'a> WorkerPipeline<'a> {
+    pub(crate) const fn new(
+        rx: &'a mut mpsc::Receiver<Request>,
+        in_flight: &'a mut VecDeque<Request>,
+        parked: &'a mut Option<Request>,
+        owner: Owner,
+        room: Room,
+        head: Option<Command>,
+    ) -> Self {
+        Self {
+            rx,
+            in_flight,
+            parked,
+            owner,
+            room,
+            head,
+            rx_closed: false,
+        }
+    }
+}
+
+impl Pipeline for WorkerPipeline<'_> {
+    type Item = Request;
+
+    fn wants_more(&self) -> bool {
+        !self.rx_closed && self.parked.is_none() && self.room.has_room(self.head, self.in_flight)
+    }
+
+    async fn recv(&mut self) -> Option<Request> {
+        self.rx.recv().await
+    }
+
+    fn try_enqueue_ready(&mut self, conn: &mut Connection) -> bool {
+        if !self.wants_more() {
+            return false;
+        }
+        match self.rx.try_recv() {
+            Ok(req) => self.enqueue_ready(conn, Some(req)),
+            Err(mpsc::error::TryRecvError::Empty) => false,
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+                self.rx_closed = true;
+                false
+            }
+        }
+    }
+
+    fn enqueue_ready(&mut self, conn: &mut Connection, first: Option<Request>) -> bool {
+        let Some(first) = first else {
+            self.rx_closed = true;
+            return false;
+        };
+        let before = conn.pending();
+        let mut next = Some(first);
+        while let Some(request) = next {
+            if request.left() {
+                // Caller left while queued: drop without parking or flushing.
+            } else if request.owner() == self.owner
+                && self
+                    .room
+                    .fits_more(self.head, self.in_flight, request.command)
+            {
+                enqueue(conn, self.in_flight, request);
+            } else {
+                *self.parked = Some(request);
+                break;
+            }
+            if !self.room.has_room(self.head, self.in_flight) {
+                break;
+            }
+            next = match self.rx.try_recv() {
+                Ok(req) => Some(req),
+                Err(mpsc::error::TryRecvError::Empty) => None,
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    self.rx_closed = true;
+                    None
+                }
+            };
+        }
+        conn.pending() > before
+    }
 }
 
 fn enqueue(conn: &mut Connection, in_flight: &mut VecDeque<Request>, mut request: Request) {

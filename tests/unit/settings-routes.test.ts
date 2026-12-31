@@ -48,6 +48,16 @@ test('PUT /api/settings saves the slow-click time, whole seconds from 0 to 50, a
   });
 });
 
+test('PUT /api/settings toggles Survey and refuses non-boolean values', async () => {
+  await withRoutes(async (ask, saves) => {
+    assert.equal(await ask('PUT', { survey: true }), 200);
+    assert.equal(await ask('PUT', { survey: false }), 200);
+    assert.deepEqual(saves, [{ survey: true }, { survey: false }]);
+    for (const bad of ['yes', 1, null, {}]) assert.equal(await ask('PUT', { survey: bad }), 400, String(bad));
+    assert.equal(saves.length, 2);
+  });
+});
+
 test('POST /api/settings is not a route: nothing is saved', async () => {
   await withRoutes(async (ask, saves) => {
     assert.equal(await ask('POST', { play: { whenToResolve: 'on-tile-selection' } }), 404);

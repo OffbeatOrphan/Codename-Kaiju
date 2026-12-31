@@ -2,6 +2,7 @@
 // grab (src/indexerFetch.ts's fetchFromIndexer), and the searches, the capabilities and the
 // settings' test search. Each limit is tested at four points: nothing, one under, exactly at, and one over.
 // Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/indexer-fetch-limits.test.ts
+import './own-config.ts';
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -91,7 +92,7 @@ let n = 0;
 async function grab(url: string): Promise<{ nzb?: string; err?: Error }> {
   let nzb: string | undefined, err: Error | undefined;
   await captureLogs(async () => {
-    try { nzb = await grabNzb(`${url}?n=${++n}`, `Limit Test ${n}`, undefined, '', 'FakeIndexer'); } catch (e) { err = e as Error; }
+    try { nzb = await grabNzb(`${url}?n=${++n}`, `Limit Test ${n}`, { indexerName: 'FakeIndexer' }); } catch (e) { err = e as Error; }
   });
   return { nzb, err };
 }
@@ -134,7 +135,7 @@ for (const sending of SENDINGS) {
     });
 
     test(`the settings' test search with an answer of ${bytes} bytes (limit ${CAP}, sent ${sending})`, async () => {
-      const r = await runTestSearch(fetchFromIndexer, `${base}/rss/${bytes}/${sending}`, 'k', 'ua', true);
+      const r = await runTestSearch(fetchFromIndexer, `${base}/rss/${bytes}/${sending}`, 'k', 'ua', { local: true });
       if (bytes === CAP + 1) { assert.equal(r.ok, false); assert.match(r.message, /larger than the app reads/); }
       else if (bytes === 0) { assert.equal(r.ok, false); assert.match(r.message, /didn't answer as a Newznab indexer/); }
       else { assert.equal(r.ok, true, r.message); assert.equal(r.results, 1); }
@@ -180,7 +181,7 @@ for (const hops of [0, 4, 5, 6]) {
   });
 
   test(`the settings' test search behind ${hops} redirects ${followed ? 'passes' : 'fails'}`, async () => {
-    const r = await runTestSearch(fetchFromIndexer, hopsTo(hops, 'rss/1000/with-length'), 'k', 'ua', true);
+    const r = await runTestSearch(fetchFromIndexer, hopsTo(hops, 'rss/1000/with-length'), 'k', 'ua', { local: true });
     assert.equal(r.ok, followed, r.message);
   });
 
@@ -307,7 +308,7 @@ test('a redirect logs only the origin, leaving out its path even when Field Note
   const to = `${base}/to/${encodeURIComponent(secretPath)}`;
   let result: Awaited<ReturnType<typeof runTestSearch>> | undefined;
   const logs = await captureLogs(async () => {
-    result = await runTestSearch(fetchFromIndexer, to, 'UNSAVED-KEY-987654321', 'ua', true);
+    result = await runTestSearch(fetchFromIndexer, to, 'UNSAVED-KEY-987654321', 'ua', { local: true });
   });
   assert.equal(result?.ok, true, result?.message);
   assert.match(logs, new RegExp(`Redirect 302 → ${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));

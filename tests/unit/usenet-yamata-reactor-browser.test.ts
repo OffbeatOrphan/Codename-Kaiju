@@ -320,12 +320,12 @@ test('Usenet page with active Yamata Reactor: rail, tuning save/reset/undo prese
     await railRegion().getByRole('button', { name: 'Check again' }).click();
     await railRegion().getByText('Running, built in').waitFor();
 
-    // 9. Status page with Yamata Reactor active labels the backend "Yamata Reactor" and shows "cached video".
+    // 9. Status page with Yamata Reactor active labels the backend "Yamata Reactor" and has a Video cache.
     await page.goto(`${base}/status`);
     await page.locator('main h1').filter({ hasText: 'Status' }).waitFor();
     await page.getByRole('region', { name: 'Connections' }).getByText('Yamata Reactor', { exact: true }).waitFor();
     assert.equal(await page.getByRole('region', { name: 'Connections' }).getByText('AltMount').count(), 0);
-    await page.getByRole('region', { name: 'Codename: Kaiju' }).getByText(/cached video/).waitFor();
+    await page.getByRole('region', { name: 'Caches' }).getByText('Video cache', { exact: true }).waitFor();
 
     // The Playback page's Yamata Reactor section shows the same numbers, none of AltMount's, and saves them.
     const playbackForm = () => page.locator('[data-search-target="distributor-tuning"]');

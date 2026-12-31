@@ -25,6 +25,12 @@
  *   rest of the Walk, said once: its other Sources are passed by unless a library hit, which needs no grab.
  *   (A dropped line is no refusal: the grab itself waits for it, src/indexers/lineDown.ts.)
  *   The grabs already under way when it refuses still reach it, so it is asked at most `inFlight` (candidateCount) times.
+ * - Before a press an indexer gives so many downloads and no more (`hold`). One at its number is passed by, but it has
+ *   not refused: a Release that only waits for it (`isHeld`) has not been tried and has not failed. So the backups are
+ *   not asked while a sure one waits, nothing plays that goes after it (a maybe after a sure one, a Source clearly too
+ *   short), and with nothing else to do the hunt ends `held`, which is no failure. A press lifts the number (`lift`),
+ *   and a hunt still under way goes on with those Releases (`pressed`), in their list places: they are grabbed before a
+ *   library hit that goes after them plays.
  * - A list still growing: when the list went out before a slower indexer answered, the Walk is `open` and its
  *   late Sources join it (`more`, put after what the Walk reached) until the list is whole (`closed`). A Release the
  *   Walk has no verdict on, as its indexers refused, their links were gone or an indexer's NZB had a hole, is grabbed
@@ -34,8 +40,8 @@
  *   Source still to come goes first. A healthy maybe leaves its place in the Walk to a sure Source, never to another maybe, and an unsure odd name to
  *   either. The sure Sources entered are handed over before the maybes, the unsure odd names last, each in list order.
  * - The backups asked when every sure Source fails: when the title's backup indexers were not needed (`backups`),
- *   a Walk with no sure Source left (none walked, none still to reach) and none still to come asks them once
- *   (`askBackups`) and is open until their Sources have joined it (`more`, then `closed`), as a slower indexer's do.
+ *   a Walk with no sure Source left (none walked, none still to reach) and none still to come asks them, one step
+ *   of them each time while some are left (`askBackups`), and is open until their Sources have joined it (`more`, then `closed`), as a slower indexer's do.
  * - Each Source of the list is a Release: one grab, one check, one dead mark, whichever of its
  *   indexers' NZBs the grab fetched (releaseGrab.ts), but for a hole in that NZB (below).
  *   A Release is passed by for refusals only when every indexer that
@@ -101,12 +107,44 @@ export class WalkLimits {
   private grabs = 0;
   private atCeiling = false;
   private readonly refusing = new Set<string>();
+  /** The NZBs downloaded from each indexer, whether they came or not. */
+  private readonly downloaded = new Map<string, number>();
+  /** Before a press: the most NZBs downloaded from an indexer. */
+  private most?: (indexer: string) => number;
 
   /** A new showing of the title: none made, no indexer refused. */
   renew(): void {
     this.grabs = 0;
     this.atCeiling = false;
     this.refusing.clear();
+    this.downloaded.clear();
+  }
+
+  /** Nobody pressed yet: at most `most` downloads from each indexer (Infinity: no limit), until `lift`. */
+  hold(most: (indexer: string) => number): void { this.most = most; }
+
+  /** A press: every indexer may be asked again. What was downloaded still counts in the WALK_MAX_GRABS. */
+  lift(): void { this.most = undefined; }
+
+  /** Nobody pressed yet (`hold`). */
+  get holds(): boolean { return this.most !== undefined; }
+
+  /** The indexer gave all it may before a press: it is passed by until then. */
+  isFull(indexer: string): boolean {
+    return this.most !== undefined && (this.downloaded.get(indexer) ?? 0) >= this.most(indexer);
+  }
+
+  /** An NZB is asked of the indexer now. True when it is the last one before a press (say it once). */
+  downloads(indexer: string): boolean {
+    const wasFull = this.isFull(indexer);
+    this.downloaded.set(indexer, (this.downloaded.get(indexer) ?? 0) + 1);
+    return !wasFull && this.isFull(indexer);
+  }
+
+  /** The NZB just counted (`downloads`) was never asked of the indexer: it is no download. */
+  notAsked(indexer: string): void {
+    const count = this.downloaded.get(indexer) ?? 0;
+    if (count > 0) this.downloaded.set(indexer, count - 1);
   }
 
   /** Grabs the Walk made. */
@@ -126,6 +164,12 @@ export class WalkLimits {
     return 'grab';
   }
 
+  /** The grab last counted asked no indexer, as each was at its number: it was no download. */
+  giveBack(): void {
+    if (this.grabs > 0) this.grabs--;
+    this.atCeiling = false;
+  }
+
   /** An indexer that refused a grab: its Sources are passed by for the rest of the Walk. */
   skips(indexer: string): boolean { return this.refusing.has(indexer); }
 
@@ -142,8 +186,9 @@ export type WalkEvent =
   | { type: 'grabbed'; index: number; refused?: readonly string[] }
   /** `badSource`: every indexer says the link is gone, or its NZB is bad. `refused`: the indexers that refused.
    *  `linkGone`: every link was gone, each Source already marked dead on its own: a late copy may still play (`joined`).
-   *  `left`: the indexers whose Sources of the Release are not dead: a copy that joined it during the grab is one. */
-  | { type: 'grabFailed'; index: number; badSource: boolean; refused: readonly string[]; linkGone?: boolean; left?: readonly string[] }
+   *  `left`: the indexers whose Sources of the Release are not dead: a copy that joined it during the grab is one.
+   *  `held`: no indexer was asked, as the ones left are at their number of downloads before a press. */
+  | { type: 'grabFailed'; index: number; badSource: boolean; refused: readonly string[]; linkGone?: boolean; left?: readonly string[]; held?: boolean }
   /** The Source's NZB was asked for NZB_WAIT_MS ago: a ready Source below it waits no longer. */
   | { type: 'slow'; index: number }
   /** The clicked Source is slow, and its own press waits on it: the hunt waits for it no longer, and plays another. */
@@ -167,13 +212,17 @@ export type WalkEvent =
   /** A late copy of each of these Releases joined its Sources: grabbed again when no verdict on it is known
    *  (`ownFaults`), entered when the Walk had passed it by. All at once, so they go in list order. */
   | { type: 'joined'; indexes: readonly number[] }
-  /** The list is whole: no more Sources will come (the slower indexers', or the backups', have joined it). */
-  | { type: 'closed' }
+  /** A press came, and lifted the indexers' number (`WalkLimits.lift`): the Releases that waited for it may be grabbed. */
+  | { type: 'pressed' }
+  /** The list is whole: no more Sources will come (the slower indexers', or the backups', have joined it). `backups`, after
+   *  an ask of the backups: some are left to ask. */
+  | { type: 'closed'; backups?: boolean }
   /** The hunt ends: nothing more is started, and the copy being prepared is cancelled. `finish` (the player left): that
    *  copy finishes instead, and settles the hunt for the next showing. */
   | { type: 'stop'; finish?: boolean };
 
-export type WalkEnd = 'ran-out' | 'ceiling' | 'stopped';
+/** `held`: before a press, the Releases left wait for indexers at their number of downloads. No failure. */
+export type WalkEnd = 'ran-out' | 'ceiling' | 'stopped' | 'held';
 
 export type WalkDecision =
   | { type: 'grab'; index: number }
@@ -185,7 +234,7 @@ export type WalkDecision =
   | { type: 'park'; index: number }
   /** The Source to play: prepared by the Backend, or a library hit. */
   | { type: 'settle'; index: number; via: 'prepare' | 'library' }
-  /** No Source to play: the list ran out, the Walk hit its grabs, or it was stopped. */
+  /** No Source to play: the list ran out, the Walk hit its grabs, it was stopped, or what is left waits for a press. */
   | { type: 'settleNone'; end: WalkEnd }
   /** An indexer refused a grab: its Sources are passed by for the rest of the Walk (logged once). */
   | { type: 'skipIndexer'; indexer: string }
@@ -209,6 +258,9 @@ export interface WalkOptions {
   isDead: (index: number) => boolean;
   /** A Release whose NZB is here or being downloaded already: its grab is not counted. Asked when the Walk reaches it. */
   grabIsFree?: (index: number) => boolean;
+  /** A Release that could be grabbed but for its indexers' number of downloads before a press (heldBack, releaseGrab.ts).
+   *  Asked again whenever the Walk looks for its next Source. */
+  isHeld?: (index: number) => boolean;
   /** The indexers a Release has a Source on. */
   indexersOf: (index: number) => readonly string[];
   /** Cleaned-up release name (`huntReleaseKey`): re-uploads sharing it move behind unfailed releases after a blocked check. */
@@ -225,7 +277,7 @@ export interface WalkOptions {
   isGemini?: (ready: number, above: number) => boolean;
   /** A season pack the remake filter lists last (`listedLast`): it goes before no Source that is not. */
   isListedLast?: (index: number) => boolean;
-  /** The title's backup indexers were not needed: asked once, when no sure Source is left. */
+  /** Some of the title's backup indexers were not needed: asked when no sure Source is left. */
   backups?: boolean;
   /** The showing's limits, which a clicked entry's own grab counts in too. None: the Walk's own. */
   limits?: WalkLimits;
@@ -315,7 +367,14 @@ export class Walk {
     if (this.leaving && ['more', 'closed', 'joined', 'grabbed', 'madeSure'].includes(event.type)) return out;
     if (event.type === 'more' || event.type === 'closed') {
       if (event.type === 'more') this.insert(event.at, event.count);
-      else this.open = false;
+      else {
+        this.open = false;
+        if (event.backups) this.backupsLeft = true;
+      }
+      this.advance(out);
+      return out;
+    }
+    if (event.type === 'pressed') {
       this.advance(out);
       return out;
     }
@@ -336,6 +395,7 @@ export class Walk {
         break;
       case 'grabFailed':
         m.grab = 'failed';
+        if (event.held) this.limits.giveBack();
         for (const indexer of event.refused) this.skipIndexer(indexer, out);
         if (event.badSource && !event.linkGone) {
           delete m.ownFaults;
@@ -413,9 +473,6 @@ export class Walk {
 
   get grabCount(): number { return this.limits.grabCount; }
 
-  /** An indexer that refused a grab in this Walk: the Release grab passes its Sources by. */
-  skips(indexer: string): boolean { return this.limits.skips(indexer); }
-
   /** Sources of the list above `index` the Walk skipped: it gave up on them (their grab failed, their check did not
    *  pass, the Backend refused them) or passed them by (remembered dead, every indexer that has them refused, deferred
    *  behind unfailed releases after a blocked check, or put last as clearly too short). A maybe it has not reached, or
@@ -429,9 +486,10 @@ export class Walk {
     return n;
   }
 
-  /** Sources the Walk gave up on: no longer walked, and not because a stop cancelled their prepare (for the summary). */
+  /** Sources the Walk gave up on: no longer walked, and not because a stop cancelled their prepare, nor because they wait
+   *  for a press (for the summary). */
   get failedCount(): number {
-    return this.members.filter(m => this.finished(m) && m.prepare !== 'cancelled').length;
+    return this.members.filter(m => this.finished(m) && m.prepare !== 'cancelled' && !this.waitsForPress(m)).length;
   }
 
   /** A member no longer walked: its grab failed, its check did not pass, its prepare failed, or its press alone waits on it. */
@@ -456,16 +514,42 @@ export class Walk {
     while (this.room() && this.enter(out)) {
       if (this.settled()) return;
     }
+    if (this.limits.stopped) this.unpark(out); // one that waited for a Source no grab is left for
+    if (this.settled()) return;
     this.askBackups(out);
     this.handOver(out);
     if (this.settled()) return;
-    if (this.members.every(m => this.finished(m)) && !this.canEnter() && (!this.open || this.limits.stopped)) {
-      this.ended = this.limits.stopped ? 'ceiling' : 'ran-out';
-      out.push({ type: 'settleNone', end: this.ended });
-    }
+    if (this.open && !this.limits.stopped) return;
+    if (this.members.every(m => this.finished(m)) && !this.canEnter()) this.ended = this.limits.stopped ? 'ceiling' : this.heldTier() < Infinity ? 'held' : 'ran-out';
+    // What is found healthy, or held by the Backend, goes after a Release that waits for a press.
+    else if (this.heldTier() < Infinity && this.members.every(m => this.finished(m) || this.isReady(m))) this.ended = 'held';
+    if (this.ended) out.push({ type: 'settleNone', end: this.ended });
   }
 
-  /** No sure Source left and none to come: the backups not needed by the list are asked now, once, and the Walk
+  /** It could play now: found healthy and not handed over, or a library hit that waits. */
+  private isReady(m: WalkMember): boolean {
+    return m.library === 'parked' || (m.check === 'healthy' && m.prepare === 'idle');
+  }
+
+  /** A Release to grab again whose indexers are at their number: it waits for a press. */
+  waitsForPress(m: WalkMember): boolean { return m.again === true && this.isHeld(m.index); }
+
+  private isHeld(index: number): boolean {
+    return this.limits.holds && this.opts.isHeld?.(index) === true && !this.hits.has(index) && !this.opts.isDead(index);
+  }
+
+  /** The first tier (`tierOf`) with a Release that waits for a press; Infinity when none does, or no grab is left. What
+   *  comes after it in the hunt's order does not play before that press. */
+  private heldTier(): number {
+    if (!this.limits.holds || this.limits.stopped) return Infinity;
+    let tier = Infinity;
+    for (const m of this.members) if (this.waitsForPress(m)) tier = Math.min(tier, this.tierOfMember(m));
+    for (const i of this.deferred) if (this.isHeld(i)) tier = Math.min(tier, this.tierOf(i));
+    for (let i = this.next; i < this.size; i++) if (this.isHeld(i)) tier = Math.min(tier, this.tierOf(i));
+    return tier;
+  }
+
+  /** No sure Source left and none to come: the next backups not asked yet are asked now, and the Walk
    *  is open until their Sources have joined it, a healthy maybe held meanwhile. Not past the Walk's grabs. */
   private askBackups(out: WalkDecision[]): void {
     if (!this.backupsLeft || this.open || this.limits.stopped || !this.noSureLeft()) return;
@@ -475,15 +559,16 @@ export class Walk {
   }
 
   /** Every sure Source the Walk reached failed (a maybe its check proved sure counts as sure; a sure Release
-   *  to be grabbed again has not), and none of the list's Sources it has not entered (deferred or unreached) is sure. */
+   *  to be grabbed again has not), and none of the list's Sources it has not entered (deferred or unreached) is sure. One
+   *  that waits for a press is still to come. */
   private noSureLeft(): boolean {
     if (this.members.some(m => !m.maybe && (!this.finished(m) || m.again))) return false;
-    for (const i of this.deferred) if (!this.passedBy(i) && !this.opts.isMaybe?.(i)) return false;
-    for (let i = this.next; i < this.size; i++) if (!this.passedBy(i) && !this.opts.isMaybe?.(i)) return false;
+    for (const i of this.deferred) if (!this.isOut(i) && !this.opts.isMaybe?.(i)) return false;
+    for (let i = this.next; i < this.size; i++) if (!this.isOut(i) && !this.opts.isMaybe?.(i)) return false;
     return true;
   }
 
-  /** Room for one more Source: fewer than `inFlight` walked, or a healthy one that waits leaves its place to one of a
+  /** Room for one more Source: fewer than `inFlight` walked, or a ready one that waits leaves its place to one of a
    *  group that goes before its own. */
   private room(): boolean {
     const walked = this.members.filter(m => !this.finished(m) && !m.short);
@@ -491,7 +576,7 @@ export class Walk {
     const next = this.nextUp();
     if (next === null) return false;
     const group = typeof next === 'number' ? this.groupOf(next) : this.groupOfMember(next);
-    const leaves = (m: WalkMember) => m.check === 'healthy' && m.prepare === 'idle' && this.groupOfMember(m) > group;
+    const leaves = (m: WalkMember) => this.isReady(m) && this.groupOfMember(m) > group;
     return walked.filter(m => !leaves(m)).length < this.opts.inFlight;
   }
 
@@ -499,10 +584,16 @@ export class Walk {
     return !this.limits.stopped && this.nextUp() !== null;
   }
 
+  /** The tier (`tierOf`) of what enters next; Infinity when nothing can. */
+  private nextTier(): number {
+    const next = this.limits.stopped ? null : this.nextUp();
+    return next === null ? Infinity : typeof next === 'number' ? this.tierOf(next) : this.tierOfMember(next);
+  }
+
   /** What enters next: a Release to grab again (it keeps its place), or the index of an untried one of a group before. */
   private nextUp(): WalkMember | number | null {
     let again: WalkMember | undefined;
-    for (const m of this.members) if (m.again && (!again || this.groupOfMember(m) < this.groupOfMember(again))) again = m;
+    for (const m of this.members) if (m.again && !this.waitsForPress(m) && (!again || this.groupOfMember(m) < this.groupOfMember(again))) again = m;
     if (again && this.groupOfMember(again) === 0) return again;
     const next = this.pickNext();
     return again && (next === null || this.groupOfMember(again) <= this.groupOf(next)) ? again : next;
@@ -531,6 +622,11 @@ export class Walk {
   /** Priority tier: its group, and in it the ones not listed last before those that are. */
   private tierOf(index: number): number {
     return this.groupOf(index) * 2 + (this.opts.isListedLast?.(index) ? 1 : 0);
+  }
+
+  /** The tier of a Source the Walk reached: a maybe proved sure since is sure. */
+  private tierOfMember(m: WalkMember): number {
+    return this.groupOfMember(m) * 2 + (this.opts.isListedLast?.(m.index) ? 1 : 0);
   }
 
   /** Next untried index without mutating state. Until a check blocks a Release in this hunt, list order, one passed by
@@ -587,8 +683,11 @@ export class Walk {
     this.size += count;
   }
 
-  /** A Release the Walk does not reach: remembered dead, or not a library hit and every indexer that has it refused. */
-  private passedBy(index: number): boolean {
+  /** A Release the Walk does not reach now: out of it, or waiting for a press. */
+  private passedBy(index: number): boolean { return this.isOut(index) || this.isHeld(index); }
+
+  /** Remembered dead, or not a library hit and every indexer that has it refused. */
+  private isOut(index: number): boolean {
     const indexers = this.opts.indexersOf(index);
     return (!this.hits.has(index) && indexers.length > 0 && indexers.every(i => this.limits.skips(i))) || this.opts.isDead(index);
   }
@@ -652,9 +751,10 @@ export class Walk {
   }
 
   /** A library hit plays only once none is being prepared and it goes before every Source still grabbed above it; one
-   *  above that is checked, or found healthy, does not hold it. */
+   *  above that is checked, or found healthy, does not hold it. One that goes after a Release that waits for a press waits too, and once the press came
+   *  until that Release has entered. */
   private tryLibrary(m: WalkMember, out: WalkDecision[], entering: boolean): void {
-    const blocked = this.members.some(x => x.prepare === 'preparing' || (x.index < m.index && x.grab === 'grabbing' && !this.goesBefore(m, x)));
+    const blocked = this.tierOfMember(m) > Math.min(this.heldTier(), this.nextTier()) || this.members.some(x => x.prepare === 'preparing' || (x.index < m.index && x.grab === 'grabbing' && !this.goesBefore(m, x)));
     if (blocked) { if (entering) out.push({ type: 'park', index: m.index }); return; }
     this.settle(m, 'library', this.hits.get(m.index)!, out);
   }
@@ -672,11 +772,13 @@ export class Walk {
    *  one may still come). */
   private handOver(out: WalkDecision[]): void {
     if (this.members.some(m => m.prepare === 'preparing')) return;
+    const heldTier = this.heldTier();
     const above: WalkMember[] = [];
     for (const m of [0, 1, 2].flatMap(group => this.members.filter(x => this.groupOfMember(x) === group))) {
       if (this.finished(m) || m.short) continue;
       if (m.maybe && this.open) return;
       const ready = m.check === 'healthy' && m.prepare === 'idle';
+      if (ready && this.tierOfMember(m) > heldTier) continue; // a Release that goes before it waits for a press
       const before = ready ? above.flatMap(x => { const why = this.goesBefore(m, x); return why ? [{ index: x.index, why }] : []; }) : [];
       if (ready && before.length === above.length) {
         m.prepare = 'preparing';
@@ -686,7 +788,7 @@ export class Walk {
       above.push(m);
     }
     // Nothing else can play: the first short Source, in list order, plays.
-    if (above.length > 0 || this.canEnter() || (this.open && !this.limits.stopped)) return;
+    if (above.length > 0 || this.moreToCome()) return;
     const last = this.members.find(m => m.short && !this.finished(m) && m.check === 'healthy' && m.prepare === 'idle');
     if (last) {
       last.prepare = 'preparing';
@@ -704,7 +806,12 @@ export class Walk {
     if (!m) return false;
     const measured = { ...m, length };
     if (!this.underTitle(measured) || !this.longerThan(measured)) return false;
-    return this.members.some(x => x !== m && !x.short && !this.finished(x)) || this.canEnter() || (this.open && !this.limits.stopped);
+    return this.members.some(x => x !== m && !x.short && !this.finished(x)) || this.moreToCome();
+  }
+
+  /** Another Source may still be tried: one to enter now, one that waits for a press, or a late one. */
+  private moreToCome(): boolean {
+    return this.canEnter() || this.heldTier() < Infinity || (this.open && !this.limits.stopped);
   }
 
   /** Its video runs more than SHORT_BY under the title's length on TMDB. */

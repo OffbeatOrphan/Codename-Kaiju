@@ -97,7 +97,7 @@ try {
   /** Neither page warns (each page loaded in full first); with `only`, only that profile's link warns. */
   const neitherWarns = async (only) => {
     await open('/status', 'Status');
-    await page.getByText('Clear cache').waitFor();
+    await page.getByRole('button', { name: 'Clear all caches' }).waitFor();
     await page.getByRole('heading', { name: 'Connections' }).waitFor();
     await page.waitForLoadState('networkidle');
     const warnings = async () => {

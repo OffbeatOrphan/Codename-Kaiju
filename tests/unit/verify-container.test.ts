@@ -25,6 +25,7 @@ const REQUIRED_ASSETS = [
   'sw.js',
   'nzb_failure_video.mp4',
   'open_title_again_video.mp4',
+  'survey_on_video.mp4',
 ];
 
 interface FakeDockerOptions {

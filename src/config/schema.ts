@@ -48,6 +48,8 @@ export interface ConfigData {
   devDiagnostics?: boolean;
   /** Field Notes (Status page), off by default: the log names titles, releases and usernames (src/utils/appLog.ts). */
   detailedLog?: boolean;
+  /** The Survey (Indexers page), off by default: lists only, with as few searches as possible; nothing plays or downloads. */
+  survey?: boolean;
   indexers: UsenetIndexer[];
   /** The Yamata Reactor's numbers. */
   distributor?: { settings?: DistributorSettings };
@@ -103,6 +105,20 @@ function indexerNameOf(name: unknown): string {
   return '(unknown)';
 }
 
+/** Drops retired `rateLimits.searchesOnly` so it never writes back to config.json on save. */
+function withoutLegacySearchesOnly(entry: UsenetIndexer): UsenetIndexer {
+  const raw = entry.rateLimits as Record<string, unknown> | undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Object.hasOwn(raw, 'searchesOnly')) return entry;
+  const { searchesOnly: _dropped, ...rest } = raw;
+  void _dropped;
+  if (Object.keys(rest).length === 0) {
+    const { rateLimits: _rl, ...withoutLimits } = entry;
+    void _rl;
+    return withoutLimits;
+  }
+  return { ...entry, rateLimits: rest };
+}
+
 /** The file's settings, or why they are none. */
 function parseConfig(bytes: Buffer): ConfigData | string {
   const json = wholeJson(bytes);
@@ -113,7 +129,7 @@ function parseConfig(bytes: Buffer): ConfigData | string {
   if (indexers !== undefined && indexers !== null && !Array.isArray(indexers)) return 'its indexers are not a list';
   const normalized = (indexers ?? [])
     .filter((entry): entry is UsenetIndexer => Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry))
-    .map(entry => (typeof entry.name === 'string' ? entry : { ...entry, name: indexerNameOf(entry.name) }));
+    .map(entry => withoutLegacySearchesOnly(typeof entry.name === 'string' ? entry : { ...entry, name: indexerNameOf(entry.name) }));
   return { ...read, indexers: normalized };
 }
 
@@ -151,7 +167,8 @@ function loadConfigFile(): ConfigData {
 export function saveConfigFile(data: ConfigData): void {
   if (unreadable) throw new Error(unreadable); // never over a file that could not be read
   try {
-    replaceFile(CONFIG_FILE, JSON.stringify(data, null, 2), 0o600);
+    const cleaned = Array.isArray(data.indexers) ? { ...data, indexers: data.indexers.map(withoutLegacySearchesOnly) } : data;
+    replaceFile(CONFIG_FILE, JSON.stringify(cleaned, null, 2), 0o600);
   } catch (error) {
     console.error('Error saving config file:', error);
     throw new Error('Failed to save configuration');

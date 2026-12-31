@@ -2,6 +2,7 @@
 // network: not by a redirect, not by an NZB link, whether the host is written as an IP address (IPv6 forms too) or is a
 // name that resolves there. One added at a local address goes wherever it says.
 // Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/indexer-local-addresses.test.ts
+import './own-config.ts';
 import { test, after, before, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -81,7 +82,7 @@ let n = 0;
 async function grab(url: string, from: string | undefined): Promise<{ nzb?: string; err?: Error }> {
   let nzb: string | undefined, err: Error | undefined;
   await captureLogs(async () => {
-    try { nzb = await grabNzb(`${url}?n=${++n}`, `Local Address Test ${n}`, undefined, '', from); } catch (e) { err = e as Error; }
+    try { nzb = await grabNzb(`${url}?n=${++n}`, `Local Address Test ${n}`, { indexerName: from }); } catch (e) { err = e as Error; }
   });
   return { nzb, err };
 }
@@ -309,14 +310,14 @@ test('a name whose addresses are all on the internet is connected to', async () 
 
 test('the test search and the capabilities of an indexer on the internet are not followed to a local address either', async () => {
   const to = encodeURIComponent(`http://127.0.0.1:${localPort}/api`);
-  const tested = await runTestSearch(fetchFromIndexer, `http://indexer.test/to/${to}`, 'k', 'ua', false);
+  const tested = await runTestSearch(fetchFromIndexer, `http://indexer.test/to/${to}`, 'k', 'ua', { local: false });
   assert.equal(tested.ok, false);
   assert.match(tested.message, /on this computer or the home network/);
   await assert.rejects(() => captureLogs(() => fetchIndexerCaps(`http://indexer.test/to/${to}`, 'k', false)), /redirect/i);
   assert.deepEqual(reached, []);
   // And for one added at a local address both are.
   const home = `http://127.0.0.1:${indexerPort}/to/`;
-  assert.equal((await runTestSearch(fetchFromIndexer, home + to, 'k', 'ua', true)).ok, true);
+  assert.equal((await runTestSearch(fetchFromIndexer, home + to, 'k', 'ua', { local: true })).ok, true);
   await captureLogs(() => fetchIndexerCaps(home + encodeURIComponent(`http://127.0.0.1:${localPort}/caps`), 'k', true));
   assert.equal(reached.length, 2);
 });
@@ -527,7 +528,7 @@ async function lookedAt(from: string, there: string[], { stop, connectMs = 20 }:
   }) as typeof net.connect);
   try {
     let err: Error | undefined;
-    await captureLogs(async () => { await walkGrab(`http://nzbs.test/${++n}.nzb`, `Line ${n}`, '', from, stop?.signal).catch(e => { err = e; }); });
+    await captureLogs(async () => { await walkGrab(`http://nzbs.test/${++n}.nzb`, `Line ${n}`, { indexerName: from, stop: stop?.signal }).catch(e => { err = e; }); });
     return { err, looks };
   } finally {
     names.mock.restore();

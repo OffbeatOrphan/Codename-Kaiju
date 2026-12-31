@@ -1,8 +1,8 @@
 /**
  * Every request to an indexer: straight to it (never through a proxy, even one named in HTTP_PROXY: `proxy: false`), to
  * a web address only (http or https, the first address and every redirect), following at most MAX_REDIRECTS redirects,
- * and reading at most a set size (src/limits.ts). An NZB grab, a health check's NZB and the settings' test search use
- * fetchFromIndexer; the searches and the capabilities use axios with indexerAxiosOptions.
+ * and reading at most a set size (src/limits.ts). Only the door (src/indexers/door.ts) sends one: an NZB grab and the
+ * settings' test search with fetchFromIndexer; the searches and the capabilities by axios with indexerAxiosOptions.
  *
  * Each request says whether its indexer is local (`local`: the owner added it at an address on this computer or the
  * home network, src/indexers/indexerPlace.ts). A request that does not say, or says it is not, is never followed to a
@@ -37,9 +37,13 @@ export type IndexerAnswer = {
   ok: boolean;
   status: number;
   statusText: string;
+  /** The final URL reached after any redirects. */
+  url: string;
   text: () => Promise<string>;
   json: () => Promise<any>;
   headers: Map<string, string>;
+  /** The first `bytes` of a body that is not wanted whole, or what came of them in `ms`; then as `discard`. Never throws. */
+  start: (bytes: number, ms: number) => Promise<string>;
   /** Lets go of an answer whose body is not wanted: nothing more of it is read, and its connection is closed. */
   discard: () => void;
 };
@@ -68,6 +72,22 @@ async function readTextUpTo(body: Readable, headers: Map<string, string>, packed
     throw err;
   }
   return Buffer.concat(chunks).toString('utf-8');
+}
+
+/** The start of a body, up to `bytes` or as much as came in `ms`; then its connection is closed. */
+function readStart(body: Readable, bytes: number, ms: number): Promise<string> {
+  return new Promise(resolve => {
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    const end = () => {
+      clearTimeout(timer);
+      body.destroy();
+      resolve(Buffer.concat(chunks).subarray(0, bytes).toString('utf-8'));
+    };
+    const timer = setTimeout(end, ms);
+    body.on('data', (chunk: Uint8Array) => { chunks.push(chunk); if ((received += chunk.length) >= bytes) end(); });
+    body.on('end', end).on('close', end).on('error', end);
+  });
 }
 
 /** A request's failure as the callers know it: the stop's own reason, the refusal of a local address, or
@@ -110,7 +130,7 @@ export async function fetchFromIndexer(url: string, options: IndexerFetchOptions
     if (REDIRECT_STATUSES.has(res.status) && location) {
       res.data.destroy();
       if (redirects >= MAX_REDIRECTS) {
-        return { ok, status: res.status, statusText: res.statusText, text: async () => '', json: async () => ({}), headers: headersMap, discard: () => {} };
+        return { ok, status: res.status, statusText: res.statusText, url: current.href, text: async () => '', json: async () => ({}), headers: headersMap, start: async () => '', discard: () => {} };
       }
       current = requireWebAddress(new URL(location, current).toString());
       console.log(`  ↪️  Redirect ${res.status} → ${current.origin}`);
@@ -122,9 +142,10 @@ export async function fetchFromIndexer(url: string, options: IndexerFetchOptions
     let body: Promise<string> | undefined;
     const read = () => (body ??= readTextUpTo(res.data, headersMap, packed, maxBytes, signal));
     return {
-      ok, status: res.status, statusText: res.statusText, headers: headersMap,
+      ok, status: res.status, statusText: res.statusText, url: current.href, headers: headersMap,
       text: read,
       json: async () => JSON.parse(await read()),
+      start: (bytes, ms) => (body ??= readStart(res.data, bytes, ms)),
       discard: () => { if (!body) res.data.destroy(); },
     };
   }

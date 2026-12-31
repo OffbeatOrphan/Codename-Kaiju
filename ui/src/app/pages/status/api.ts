@@ -41,15 +41,22 @@ export interface StatusData {
     checkedAt: string;
     reactor: Connection;
     provider: Connection;
-    indexers: Connection & { list: { name: string; tone: 'ok' | 'danger'; message: string }[]; off: number };
+    indexers: Connection & { list: { name: string; tone: 'ok' | 'warn' | 'danger'; message: string }[]; off: number };
     lookups: Connection & { tmdb: Tone; tvdb: Tone };
   };
   plays: PlayRecord[];
   today: { plays: number; failed: number; medianSeconds: number | null };
   version: string;
-  /** Whether the Backend keeps video here, which Clear cache then empties. */
-  cachesVideo?: boolean;
 }
+
+/** What is in each cache (src/status/caches.ts); no `video` when the Backend keeps none. */
+export interface CachesHeld {
+  video?: { bytes: number | null };
+  search: { titles: number; searches: number };
+  nzb: { files: number; bytes: number };
+  sources: { healthy: number; dead: number };
+}
+export type CacheName = keyof CachesHeld;
 
 /** Why a call failed, in words; `signedOut` when the server wants a sign-in. */
 export class CallError extends Error {
@@ -58,8 +65,8 @@ export class CallError extends Error {
   }
 }
 
-async function call<T>(path: string, method = 'GET'): Promise<T> {
-  const r = await api<T & { error?: string; message?: string }>(path, { method });
+async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const r = await api<T & { error?: string; message?: string }>(path, { method, ...(body === undefined ? {} : { body }) });
   if (r.status === 401) throw new CallError('Your sign-in has ended', true);
   if (r.status === 0) throw new CallError(r.body.message ?? "Codename: Kaiju didn't answer. Check it is running, then try again.");
   if (r.status < 200 || r.status >= 300) throw new CallError(r.body.error ? `Codename: Kaiju said: ${r.body.error}` : `Codename: Kaiju answered ${r.status}`);
@@ -68,7 +75,11 @@ async function call<T>(path: string, method = 'GET'): Promise<T> {
 
 export const getStatus = (fresh = false) => call<StatusData>(`/api/status${fresh ? '?fresh=1' : ''}`);
 
-export const clearCache = () => call<{ message: string }>('/api/status/clear-cache', 'POST');
+export const getCaches = () => call<CachesHeld>('/api/status/caches');
+
+/** Clears one cache, or all without a name; `caches` is what is in each after it. */
+export const clearCache = (cache?: CacheName) =>
+  call<{ message: string; caches: CachesHeld }>('/api/status/clear-cache', 'POST', cache ? { cache } : {});
 
 export const clearHistory = () => call<{ message: string }>('/api/status/clear-history', 'POST');
 

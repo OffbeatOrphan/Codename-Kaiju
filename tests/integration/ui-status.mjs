@@ -1,7 +1,7 @@
 // The Status page through a real browser: the real Codename: Kaiju server serves the built UI
 // with its fakes on loopback (ui-world/world.mjs), plus one more indexer of this suite's own that refuses every request
 // as a wrong API key does. Headless Chromium, signed in, reads the verdict and its one action, the connections, real
-// plays made through the play route (one that plays, one that does not), Today, Clear cache and Clear history.
+// plays made through the play route (one that plays, one that does not), Today, the caches and Clear history.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -163,16 +163,62 @@ try {
     await ctx.close();
   });
 
-  await check('Clear cache says what it cleared, and a second press finds no search and no Source left', async () => {
+  await check('Caches shows what is in each; one cleared says what went and leaves the others; Clear all empties them', async () => {
     const { ctx, page } = await open();
     await page.goto(base + '/status');
-    const rail = page.getByRole('region', { name: 'Codename: Kaiju' });
-    await rail.getByRole('button', { name: 'Clear cache' }).click();
-    // The play above left its Source remembered ready.
-    await rail.getByText(/^Cleared \d+ saved search(es)?, what it remembered of [1-9]\d* Sources?, and [\d.]+ MB of cached video\. Settings stay\.$/).waitFor();
-    await rail.getByRole('button', { name: 'Clear cache' }).click();
+    const caches = page.getByRole('region', { name: 'Caches' });
+    const line = (name) => caches.getByRole('listitem').filter({ hasText: name });
+    const clear = (name) => caches.getByRole('button', { name: `Clear ${name}`, exact: true });
+    // The plays above left their Sources remembered healthy, or dead, and their NZBs on disk.
+    await line('NZB file cache').getByText(/^[1-9]\d* files?, [\d.]+ (B|KB|MB)$/).waitFor();
+    await line('Source memory').getByText(/^[1-9]\d* healthy Sources?, [1-9]\d* dead$/).waitFor();
+    await line('Search cache').getByText(/costs a new search/).waitFor();
+
+    await clear('NZB file cache').click();
+    await line('NZB file cache').getByText(/^Cleared [1-9]\d* NZB files?\.$/).waitFor();
+    await line('NZB file cache').getByText('Empty', { exact: true }).waitFor();
+    assert.equal(await clear('NZB file cache').evaluate((e) => e === document.activeElement), true, 'the focus stays on the button');
+    await line('Source memory').getByText(/^[1-9]\d* healthy Sources?, [1-9]\d* dead$/).waitFor();
+
+    await clear('Video cache').click();
     // The fake Yamata Reactor says it freed 1 MB at every press.
-    await rail.getByText(/^Cleared [\d.]+ MB of cached video\. Settings stay\.$/).waitFor();
+    await line('Video cache').getByText(/^Cleared [\d.]+ MB of video\.$/).waitFor();
+    await line('Source memory').getByText(/^[1-9]\d* healthy Sources?, [1-9]\d* dead$/).waitFor();
+
+    await clear('all caches').click();
+    await line('All of them').getByText(/^Cleared [\d.]+ MB of video.* healthy and [1-9]\d* dead Sources?\. Settings stay\.$/).waitFor();
+    for (const name of ['Search cache', 'NZB file cache', 'Source memory']) await line(name).getByText('Empty', { exact: true }).waitFor();
+    await page.reload();
+    await line('Source memory').getByText('Empty', { exact: true }).waitFor();
+    await ctx.close();
+  });
+
+  await check('a page whose caches are still being counted shows its status all the same', async () => {
+    const { ctx, page } = await open();
+    let answer;
+    const asked = new Promise((r) => { answer = r; });
+    await page.route('**/api/status/caches', async (r) => { await asked; await r.continue(); });
+    await page.goto(base + '/status');
+    await verdict(page).getByText('Everything plays. One indexer is failing.').waitFor({ timeout: 30_000 });
+    const caches = page.getByRole('region', { name: 'Caches' });
+    assert.equal(await caches.getByText('Counting…').count(), 4);
+    answer();
+    await caches.getByText('Counting…').first().waitFor({ state: 'detached' });
+    await ctx.close();
+  });
+
+  await check('a clearing that gets no answer says so in whole sentences, with one full stop', async () => {
+    const { ctx, page } = await open();
+    await page.route('**/api/status/clear-*', (r) => r.abort());
+    await page.goto(base + '/status');
+    const failed = (within) => within.getByText(/^Not cleared\. /).textContent({ timeout: 10_000 });
+    const caches = page.getByRole('region', { name: 'Caches' });
+    await caches.getByRole('button', { name: 'Clear all caches', exact: true }).click();
+    assert.match(await failed(caches), /[^.]\.$/);
+    await page.getByRole('button', { name: 'Clear history', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: /^Clear/ }).click();
+    assert.match(await failed(dialog), /[^.]\.$/);
     await ctx.close();
   });
 
@@ -223,17 +269,19 @@ try {
     assert.deepEqual(found, []);
   });
 
-  await check('the search box finds Clear cache under Actions and Enter puts focus on the Clear cache button', async () => {
+  await check('the search box finds each cache\'s Clear and Clear all, and a click puts focus on its button', async () => {
     const { ctx, page } = await open();
-    await page.goto(base + '/indexers');
-    await page.locator('main h1').filter({ hasText: 'Indexers' }).waitFor();
-    await page.keyboard.press('/');
-    await page.keyboard.type('clear cache');
-    await page.getByRole('option', { name: /Clear cache/ }).waitFor();
-    await page.keyboard.press('Enter');
-    await page.locator('main h1').filter({ hasText: 'Status' }).waitFor();
-    await page.waitForFunction(() => document.activeElement?.getAttribute('data-search-target') === 'clear-cache');
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Clear cache');
+    for (const [typed, label, target] of [['clear cache', 'Clear all caches', 'clear-all'], ['video cache', 'Clear Video cache', 'clear-video'], ['search cache', 'Clear Search cache', 'clear-search'],
+      ['nzb file', 'Clear NZB file cache', 'clear-nzb'], ['source memory', 'Clear Source memory', 'clear-sources']]) {
+      await page.goto(base + '/indexers');
+      await page.locator('main h1').filter({ hasText: 'Indexers' }).waitFor();
+      await page.keyboard.press('/');
+      await page.keyboard.type(typed);
+      await page.getByRole('option', { name: label }).click();
+      await page.locator('main h1').filter({ hasText: 'Status' }).waitFor();
+      await page.waitForFunction((t) => document.activeElement?.getAttribute('data-search-target') === t, target);
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), label);
+    }
     await ctx.close();
   });
 
@@ -356,6 +404,26 @@ try {
     await page.keyboard.press('Enter');
     await page.getByRole('dialog', { name: 'Clear the play history?' }).waitFor();
     await ctx.close();
+  });
+
+  await check('Survey on: Status shows the one-line banner linking to the Survey switch, and hides it when off', async () => {
+    assert.equal((await api('/api/settings', { method: 'PUT', body: JSON.stringify({ survey: true }) })).status, 200);
+    const { ctx, page } = await open();
+    try {
+      await page.goto(base + '/status');
+      await page.getByText('Survey is on: nothing plays or downloads.').waitFor({ timeout: 30_000 });
+      await page.getByRole('link', { name: 'Switch Survey off' }).click();
+      await page.locator('main h1').filter({ hasText: 'Indexers' }).waitFor();
+      assert.equal(new URL(page.url()).pathname, '/indexers');
+    } finally {
+      assert.equal((await api('/api/settings', { method: 'PUT', body: JSON.stringify({ survey: false }) })).status, 200);
+      await ctx.close();
+    }
+    const { ctx: offCtx, page: offPage } = await open();
+    await offPage.goto(base + '/status');
+    await verdict(offPage).getByText('Everything plays. One indexer is failing.').waitFor({ timeout: 30_000 });
+    assert.equal(await offPage.getByText('Survey is on: nothing plays or downloads.').count(), 0);
+    await offCtx.close();
   });
 
   await check('signed out, Status says so and signs in in place; then it shows the verdict', async () => {

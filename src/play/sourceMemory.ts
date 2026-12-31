@@ -145,7 +145,6 @@ const deadMarks = new Map<string, DeadNzbEntry>();
 /** Ready entries only count when the active Backend made them: saved entries another Backend made, and untagged ones
  *  from before Backends existed, are never served (a stale link). */
 const isActiveBackendEntry = (e: ReadyEntry): boolean => e.backend === activeBackendId();
-const isTimeoutMark = (e: DeadNzbEntry): boolean => (e.error as { isTimeout?: boolean }).isTimeout === true;
 const isEpisodeMark = (e: DeadNzbEntry): boolean => (e.error as { isEpisodeSpecific?: boolean }).isEpisodeSpecific === true;
 
 // ── Fixed limits ───────────────────────────────────────────────
@@ -465,11 +464,6 @@ export function recalculateTTLExpirations(): void {
   saveCacheToDisk();
 }
 
-/** Clear timed-out marks from memory only (a new search may find them playable). */
-export function clearTimeoutEntries(): void {
-  for (const [key, entry] of deadMarks) if (isTimeoutMark(entry)) deadMarks.delete(key);
-}
-
 export function clearReadyCache(): number {
   const count = readyCache.size;
   readyCache.clear();
@@ -516,13 +510,19 @@ export function getCacheEntries(): {
   return { ready, failed };
 }
 
+/** How many healthy (ready) and dead entries are remembered now. */
+export function rememberedCounts(): { healthy: number; dead: number } {
+  const now = Date.now();
+  let healthy = 0;
+  for (const entry of readyCache.values()) if (entry.expiresAt > now && isActiveBackendEntry(entry)) healthy++;
+  let dead = 0;
+  for (const entry of deadMarks.values()) if (entry.expiresAt > now) dead++;
+  return { healthy, dead };
+}
+
 /** Counts and sizes of remembered ready and dead entries (used by streamCache and tests). */
 export function memoryStats(): { ready: number; failed: number; readySizeMB: number; deadSizeMB: number } {
-  const now = Date.now();
-  let ready = 0;
-  for (const entry of readyCache.values()) if (entry.expiresAt > now && isActiveBackendEntry(entry)) ready++;
-  let failed = 0;
-  for (const entry of deadMarks.values()) if (entry.expiresAt > now) failed++;
+  const { healthy: ready, dead: failed } = rememberedCounts();
   const mb = (bytes: number) => Math.round(bytes / 1024 / 1024 * 100) / 100;
   return { ready, failed, readySizeMB: mb(readySize()), deadSizeMB: mb(deadSize()) };
 }

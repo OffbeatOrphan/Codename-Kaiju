@@ -8,6 +8,11 @@
 import express, { type Request, type Response } from 'express';
 import { MANIFEST_PATH, STREAM_LIST_PATH } from './playerPaths.js';
 
+/** The list can't be told now while Survey is on, as an indexer could not be asked: ask again later (503). */
+export class AskAgainLater extends Error {
+  constructor(readonly retryAfterS?: number) { super('Survey: an indexer could not be asked'); }
+}
+
 export interface AddonAnswers {
   /** The manifest, built for the request (its icon's address is the one the Player reached). */
   manifest: (req: Request) => object;
@@ -28,6 +33,11 @@ export function addonRouter(answers: AddonAnswers): express.Router {
     answers.streams(req.params.type, req.params.id).then(
       (list) => { sendJson(res, 200, list); },
       (err) => {
+        if (err instanceof AskAgainLater) {
+          if (err.retryAfterS) res.setHeader('Retry-After', String(err.retryAfterS));
+          sendJson(res, 503, { err: err.message });
+          return;
+        }
         console.error('❌ The stream list failed:', err);
         sendJson(res, 500, { err: 'handler error' });
       },

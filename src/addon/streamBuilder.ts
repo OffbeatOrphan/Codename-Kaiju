@@ -127,7 +127,7 @@ export function buildStreams(ctx: StreamBuildContext): StreamBuildOutput {
 
     // One step line: the group write saves every live group to disk, so it grows with the groups held.
     const group = regenerationCandidates;
-    timeStepSync({ step: 'regeneration_group', candidates: group.length }, () => createRegenerationGroup(regenerationGroupId!, group, play),
+    timeStepSync({ step: 'regeneration_group', candidates: group.length }, () => createRegenerationGroup(regenerationGroupId!, group, play, config.survey === true),
       () => ({ groups: regenerationGroupCount() }));
     console.log(`🔄 Created Regeneration group ${regenerationGroupId} with ${regenerationCandidates.length} candidates`);
   }

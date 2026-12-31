@@ -547,7 +547,8 @@ def write(laptop, owner, names, data):
 COPIES = 'copies'
 WAY_BACK_FILE = 'HOW-TO-GO-BACK.txt'
 UPDATES_COPY = 'MADE-BY-AN-UPDATE.txt'
-CACHE = ('config', 'reactor-cache')  # the Yamata Reactor's: gigabytes that it fetches again, so its folder is copied empty
+# Copied as empty folders, since the app fetches what is in them again: the Yamata Reactor's cache (gigabytes) and the kept NZBs.
+CACHES = (('config', 'reactor-cache'), ('config', 'nzb-cache'))
 COPY_NAME = re.compile(r'(\d{4}-\d\d-\d\d)-\d{6}-(unknown|\d+\.\d+\.\d+(?:-test\.\d+)?)')
 
 
@@ -629,7 +630,7 @@ def number(version):
 def copy_entry(laptop, owner, source, copy, name, moved=lambda: None, inside=()):
     """Copies `name`, a file or a whole folder, from one open folder into another, for the user only. A link is copied as
     a link, never followed; anything else that is no file or folder (a socket, a pipe) is left out, and so is what is in the
-    folder CACHE. `inside`: the folders on the way to `name`, from ~/codename-kaiju or a copy down. `moved` is called at
+    folders CACHES. `inside`: the folders on the way to `name`, from ~/codename-kaiju or a copy down. `moved` is called at
     each file, folder and megabyte: a large copy on a slow disk is not stuck."""
     moved()
     path = (*inside, name)
@@ -639,7 +640,7 @@ def copy_entry(laptop, owner, source, copy, name, moved=lambda: None, inside=())
     elif stat.S_ISDIR(kind):
         os.mkdir(name, 0o700, dir_fd=copy)
         with open_entry(source, name, os.O_DIRECTORY) as old, open_entry(copy, name, os.O_DIRECTORY) as new:
-            for entry in os.listdir(old) if path != CACHE else ():
+            for entry in os.listdir(old) if path not in CACHES else ():
                 copy_entry(laptop, owner, old, new, entry, moved, path)
             like(laptop, owner, old, new)
     elif stat.S_ISREG(kind):

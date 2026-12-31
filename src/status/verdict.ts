@@ -57,6 +57,16 @@ export function verdictOf(c: Connections): Verdict {
     };
   }
   const failing = c.indexers.list.filter((i) => i.tone === 'danger');
+  const resting = c.indexers.list.filter((i) => i.tone === 'warn');
+  if (resting.length > 0 && resting.length + failing.length === c.indexers.list.length) {
+    return {
+      level: 'warn',
+      text: failing.length ? 'New titles can\'t be searched now: no indexer is answering.'
+        : resting.length > 1 ? 'New titles can\'t be searched now: every indexer is resting.' : 'New titles can\'t be searched now: your indexer is resting.',
+      reason: c.indexers.detail,
+      action: { label: 'Open indexers', to: '/indexers' },
+    };
+  }
   if (failing.length) {
     const one = failing.length === 1;
     return {
@@ -69,5 +79,6 @@ export function verdictOf(c: Connections): Verdict {
   if (c.lookups.tvdb === 'danger') {
     return { level: 'warn', text: 'Everything plays. The TVDB key is not working.', reason: c.lookups.detail, action: { label: 'Update TVDB key', to: '/indexers' } };
   }
+  if (resting.length) return { level: 'ok', text: 'Everything plays.', reason: `Resting: ${resting.map((r) => `${r.name} (${r.message})`).join('; ')}.` };
   return { level: 'ok', text: 'Everything plays.', reason: `${engine}, your provider, every indexer and TMDB answer.` };
 }

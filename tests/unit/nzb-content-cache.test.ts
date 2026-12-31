@@ -1,249 +1,299 @@
-// The NZBs kept in memory for reuse: each leaves by itself once it is past its 10 minutes, though nothing
-// is asked or added, at most 50 are kept, and the timer that drops them neither piles up nor keeps node alive. The
-// clock is faked; the grabs are real ones (walkGrab, grabNzb) at an indexer on loopback that counts them.
-// Run: npm run test:unit
-import { test, after, beforeEach, afterEach, mock } from 'node:test';
+// The NZBs kept on disk: 7 days, a total size with the least recently used going first, a restart, files that are
+// damaged or not ours, a disk that takes nothing, and what is in the names, the files and the log. The clock is moved by
+// the test; the grabs are real ones (walkGrab, grabNzb) at an indexer on loopback that counts them.
+// Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/nzb-content-cache.test.ts
+import { after, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cacheNzbContent, getCachedNzbContent } from '../../src/health/nzbContentCache.ts';
-import { limits } from '../../src/limits.ts';
-import { grabNzb, walkGrab } from '../../src/backends/nzbGrab.ts';
+import crypto from 'node:crypto';
+import path from 'node:path';
 import { captureLogs } from './capture-logs.ts';
-import { savedAsLocal } from './local-indexers.ts';
-savedAsLocal('FakeIndexer'); // the stand-in indexers here are on loopback: indexers added at a local address
+import { redirectConfigDir } from './redirect-config.ts';
 
-const TEN_MINUTES = 600_000;
-const NZB = '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>';
+const redirected = redirectConfigDir('ck-nzb-cache-');
+const FOLDER = path.join(redirected.tmpDir, 'nzb-cache');
+mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() });
 
-const grabs: string[] = []; // each NZB asked of the indexer
-const indexer = http.createServer((req, res) => {
+type Cache = typeof import('../../src/health/nzbContentCache.ts');
+const cache: Cache = await import('../../src/health/nzbContentCache.ts');
+const { limits } = await import('../../src/limits.ts');
+const { grabNzb, walkGrab, nzbNeedsNoDownload } = await import('../../src/backends/nzbGrab.ts');
+const { savedAsLocal } = await import('./local-indexers.ts');
+savedAsLocal('FakeIndexer');
+
+let starts = 0;
+/** The app started again over the same folder: the module read anew, nothing of the first one's memory in it. */
+const restarted = async (): Promise<Cache> => {
+  await cache.nzbCacheSettled();
+  const again = await import(`../../src/health/nzbContentCache.ts?start=${++starts}`) as Cache;
+  await again.nzbCacheSettled();
+  return again;
+};
+
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+const NZB = '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">é</nzb>';
+const grabs: string[] = [];
+const server = (req: http.IncomingMessage, res: http.ServerResponse) => {
   grabs.push(req.url ?? '');
-  const pad = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('pad') ?? 0);
   res.writeHead(200, { 'Content-Type': 'application/x-nzb', Connection: 'close' });
-  res.end(pad > 0 ? `<?xml version="1.0"?><nzb><!--${'x'.repeat(pad)}--></nzb>` : NZB);
-});
+  if (req.url?.includes('large')) return res.end(`<?xml version="1.0"?><nzb>${'a'.repeat(1500)}</nzb>`);
+  res.end(req.url?.includes('html') ? '<html>login</html>' : NZB);
+};
+const indexer = http.createServer(server);
 await new Promise<void>(r => indexer.listen(0, '127.0.0.1', () => r()));
 const base = `http://127.0.0.1:${(indexer.address() as AddressInfo).port}`;
-after(() => indexer.close());
+after(() => { indexer.close(); redirected.restore(); });
 
-const START = Date.parse('2026-12-20T12:00:00Z');
-let wallOffset = 0; // NTP-like wall-clock shift: moves Date.now() without moving monotonic performance.now()
-let freezeAt: number | undefined; // holds both clocks at START while inMemory() peeks without evicting
-let realDateNow!: () => number;
-/** Time goes by in lockstep: each timer fires at its own virtual time, not at the end of the jump. */
-const pass = (ms: number) => { mock.timers.tick(ms); };
-/** Whether the NZB is still in memory. Asking drops one that is too old, so it peeks as at `START`, when none is. */
-const inMemory = (url: string): boolean => {
-  freezeAt = START;
-  try { return getCachedNzbContent(url) !== undefined; } finally { freezeAt = undefined; }
-};
-const urls = (n: number) => Array.from({ length: n }, (_, i) => `http://indexer.test/${i}.nzb`);
-
-let timers = 0; // every timer set
-let waits: number[] = []; // every delay passed to setTimeout
-let lastTimerFn: (() => void) | undefined;
-beforeEach(() => {
-  wallOffset = 0;
-  freezeAt = undefined;
-  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
-  realDateNow = Date.now;
-  mock.method(performance, 'now', () => freezeAt ?? realDateNow());
-  mock.method(Date, 'now', () => freezeAt ?? (realDateNow() + wallOffset));
-  const faked = globalThis.setTimeout;
-  timers = 0;
-  waits = [];
-  lastTimerFn = undefined;
-  mock.method(globalThis, 'setTimeout', ((fn: (...a: any[]) => void, delay?: number, ...rest: any[]) => {
-    timers++;
-    waits.push(delay ?? 0);
-    lastTimerFn = () => fn(...rest);
-    return faked(fn, delay, ...rest);
-  }) as typeof setTimeout);
-});
-afterEach(() => {
-  wallOffset = 0;
-  freezeAt = undefined;
-  pass(2 * TEN_MINUTES); // nothing is left for the next test
-  mock.restoreAll();
-  mock.timers.reset();
+const url = (n: number | string) => `http://indexer.test/${n}.nzb?apikey=marked-key`;
+const nameFor = (n: number) => `${crypto.createHash('sha256').update(url(n)).digest('hex')}.nzb`;
+const files = () => fs.readdirSync(FOLDER).sort();
+/** How many files the cache says it holds, and their size. */
+const holds = (of = cache) => { const { files: count, bytes: size } = of.nzbCacheStats(); return [count, size]; };
+const saved = { ...limits };
+beforeEach(async () => {
+  Object.assign(limits, saved);
+  await cache.clearNzbCache();
+  grabs.length = 0;
 });
 
-test('an NZB stays in memory up to its 10 minutes and then leaves by itself, with nothing asked or added', () => {
-  const [url] = urls(1);
-  cacheNzbContent(url, NZB);
-  pass(TEN_MINUTES - 1);
-  assert.equal(inMemory(url), true, 'just before');
-  pass(1);
-  assert.equal(inMemory(url), true, 'at 10 minutes');
-  pass(1);
-  assert.equal(inMemory(url), false, 'just after');
-});
-
-test('re-storing the oldest URL moves it to the tail so newer entries behind it still leave on time', () => {
-  const [a, b] = urls(2);
-  cacheNzbContent(a, NZB);
-  pass(100_000);
-  cacheNzbContent(b, NZB);
-  pass(100_000);
-  cacheNzbContent(a, NZB); // moves a behind b
-  // Initial timer from a@0 fires at 600_001 with 0 evictions and must re-arm for b@100_000 (700_001), not a@200_000.
-  pass(400_001);
-  assert.deepEqual([a, b].map(inMemory), [true, true], 'neither expired at 600_001');
-  pass(99_999);
-  assert.deepEqual([a, b].map(inMemory), [true, true], 'b still kept at its 10 minutes');
-  pass(1);
-  assert.deepEqual([a, b].map(inMemory), [true, false], 'b left at 700_001 while refreshed a stayed');
-  pass(99_999);
-  assert.deepEqual([a, b].map(inMemory), [true, false], 'a still kept at its refreshed 10 minutes');
-  pass(1);
-  assert.deepEqual([a, b].map(inMemory), [false, false], 'a left at 800_001');
-});
-
-test('49 and 50 NZBs are all kept; the 51st pushes out the oldest alone, and the timer re-arms cleanly', () => {
-  const all = urls(51);
-  const kept = () => all.filter(inMemory).length;
-  for (const url of all.slice(0, 49)) { cacheNzbContent(url, NZB); pass(1); }
-  assert.equal(kept(), 49);
-  cacheNzbContent(all[49], NZB);
-  assert.equal(kept(), 50);
-  pass(1);
-  cacheNzbContent(all[50], NZB);
-  assert.equal(kept(), 50);
-  assert.equal(inMemory(all[0]), false, 'the oldest');
-  // Initial timer for evicted all[0] fires at 600_001 with 0 evictions and re-arms for all[1] (600_002).
-  pass(TEN_MINUTES - 49);
-  assert.equal(kept(), 50, 'all[1] is at exact 10 minutes at 600_001');
-  assert.equal(timers, 2, 'timer re-armed after 0-eviction wake');
-  pass(1);
-  assert.equal(inMemory(all[1]), false, 'all[1] left at 600_002');
-  assert.equal(kept(), 49);
-  pass(49);
-  assert.equal(kept(), 0);
-});
-
-test('re-storing the oldest URL while 50 are kept pushes none out and moves it behind the rest', () => {
-  const all = urls(51);
-  for (const url of all.slice(0, 50)) { cacheNzbContent(url, NZB); pass(1); }
-  cacheNzbContent(all[0], NZB);
-  assert.equal(all.slice(0, 50).filter(inMemory).length, 50, 'none evicted on re-store');
-  cacheNzbContent(all[50], NZB);
-  assert.equal(inMemory(all[0]), true, 're-stored oldest moved to tail and stayed');
-  assert.equal(inMemory(all[1]), false, 'next-oldest was evicted instead');
-  assert.equal(all.filter(inMemory).length, 50);
-});
-
-test('wall-clock jumps (backward or forward) do not break eviction order or prematurely expire NZBs', () => {
-  const [a, b] = urls(2);
-  cacheNzbContent(a, NZB);
-  pass(1_000);
-  wallOffset = -5 * 60_000; // NTP steps wall clock backward 5 minutes
-  cacheNzbContent(b, NZB);
-  pass(TEN_MINUTES - 1_000);
-  assert.deepEqual([a, b].map(inMemory), [true, true], 'a at 10m, b at 9m59s');
-  pass(1);
-  assert.deepEqual([a, b].map(inMemory), [false, true], 'a left at 10m+1ms despite backward wall jump');
-  pass(1_000);
-  assert.deepEqual([a, b].map(inMemory), [false, false], 'b left at 10m+1ms despite backward wall jump');
-
-  const [c] = urls(1);
-  cacheNzbContent(c, NZB);
-  pass(1_000);
-  wallOffset = 15 * 60_000; // NTP steps wall clock forward 15 minutes
-  assert.equal(getCachedNzbContent(c), NZB, 'c is still reused despite forward wall jump');
-  pass(TEN_MINUTES - 1_000);
-  assert.equal(getCachedNzbContent(c), NZB, 'c still valid at 10m monotonic');
-  pass(1);
-  assert.equal(inMemory(c), false, 'c left at 10m+1ms monotonic');
-});
-
-test('timer delay is never negative even when the clock advances between expiry check and re-arm', () => {
-  const [url] = urls(1);
-  cacheNzbContent(url, NZB);
-  pass(TEN_MINUTES); // exact TTL_MS boundary: entry is not expired yet
-  // Simulate an early timer wake where the clock advances 2 ms between isExpired and watchExpiry.
-  let reads = 0;
-  const skewed = () => (reads++ === 0 ? realDateNow() : realDateNow() + 2);
-  mock.method(Date, 'now', skewed);
-  mock.method(performance, 'now', skewed);
-  lastTimerFn!();
-  assert.ok(waits.every(w => w >= 1), `expected all setTimeout delays >= 1, got ${JSON.stringify(waits)}`);
-  mock.method(Date, 'now', () => freezeAt ?? (realDateNow() + wallOffset));
-  mock.method(performance, 'now', () => freezeAt ?? realDateNow());
-  pass(1);
-  assert.equal(inMemory(url), false, 're-armed timer evicts on next ms');
-});
-
-test('one timer serves them all, and none is set once the last NZB has left', () => {
-  for (const url of urls(200)) cacheNzbContent(url, NZB);
-  assert.equal(timers, 1);
-  pass(TEN_MINUTES + 1);
-  assert.equal(timers, 1, 'not set again for nothing');
-  cacheNzbContent(urls(1)[0], NZB);
-  assert.equal(timers, 2, 'set again for the next NZB');
-});
-
-test('a grab reuses the NZB through its 10 minutes and asks the indexer again only after', async () => {
-  const url = `${base}/reuse.nzb`;
-  const grab = () => grabNzb(url, 'Grab Test', undefined, '', 'FakeIndexer');
+test('an NZB downloaded once is not downloaded again within 7 days by a hunt, a check or a prepare, after a restart too', async () => {
+  const link = `${base}/one.nzb?apikey=marked-key`;
   await captureLogs(async () => {
-    await walkGrab(url, 'Grab Test', '', 'FakeIndexer');
-    pass(TEN_MINUTES);
-    assert.equal(await grab(), NZB);
-    assert.equal(grabs.length, 1, 'reused at 10 minutes');
-    pass(1);
-    assert.equal(inMemory(url), false, 'gone before anyone asks');
-    assert.equal(await grab(), NZB);
-    assert.equal(grabs.length, 2, 'asked again after');
+    await walkGrab(link, 'One', { indexerName: 'FakeIndexer' });
+    assert.equal(nzbNeedsNoDownload(link), true, 'here at once');
+    assert.equal(await grabNzb(link, 'One', { indexerName: 'FakeIndexer' }), NZB, 'before it is written');
+    await cache.nzbCacheSettled();
+    mock.timers.tick(7 * DAY - HOUR);
+    await walkGrab(link, 'One', { indexerName: 'FakeIndexer' });
+    assert.equal(await grabNzb(link, 'One', { indexerName: 'FakeIndexer' }), NZB);
+    assert.equal(grabs.length, 1);
+    const again = await restarted();
+    assert.equal(again.hasCachedNzb(link), true);
+    assert.equal(await again.getCachedNzbContent(link), NZB);
+    mock.timers.tick(HOUR + 1);
+    assert.equal(again.hasCachedNzb(link), false, 'using it does not make it younger');
+    assert.equal(nzbNeedsNoDownload(link), false);
+    await grabNzb(link, 'One', { indexerName: 'FakeIndexer' });
+    assert.equal(grabs.length, 2);
+    assert.equal(nzbNeedsNoDownload(link), true, 'what a prepare downloads is kept too');
   });
 });
 
-test('total cached NZB bytes stay within limits.nzbCacheBytes, evicting oldest entries and skipping oversized ones', async () => {
-  const prevCap = limits.nzbCacheBytes;
-  limits.nzbCacheBytes = 1000;
-  try {
-    const [a, b, c, huge] = urls(4);
-    const body400 = 'a'.repeat(400);
-    const body500 = 'b'.repeat(500);
-    cacheNzbContent(a, body400);
-    cacheNzbContent(b, body400);
-    assert.deepEqual([inMemory(a), inMemory(b)], [true, true], '800 bytes fit within 1000');
-    // Storing 500 bytes pushes total to 1300 > 1000, so oldest (a) is evicted leaving b + c = 900.
-    cacheNzbContent(c, body500);
-    assert.deepEqual([inMemory(a), inMemory(b), inMemory(c)], [false, true, true], 'oldest evicted for byte cap');
-    // Re-storing b with the same size does not double-count or evict c.
-    cacheNzbContent(b, body400);
-    assert.deepEqual([inMemory(b), inMemory(c)], [true, true], 're-storing accounts for replaced bytes');
-    // An entry larger than the entire cache budget is not cached and keeps existing entries.
-    cacheNzbContent(huge, 'x'.repeat(1001));
-    assert.deepEqual([inMemory(b), inMemory(c), inMemory(huge)], [true, true, false]);
+test('past 7 days a file is gone, with nothing asked, and when the app was off meanwhile', async () => {
+  cache.cacheNzbContent(url(1), NZB);
+  await cache.nzbCacheSettled();
+  assert.equal(files().length, 1);
+  mock.timers.tick(7 * DAY + HOUR);
+  await cache.nzbCacheSettled();
+  assert.deepEqual(files(), []);
 
-    // Through real walkGrab + grabNzb callers: a second large NZB evicts the first when over the byte budget.
-    grabs.length = 0;
-    const first = `${base}/first.nzb?pad=600`;
-    const second = `${base}/second.nzb?pad=600`;
-    await captureLogs(async () => {
-      await walkGrab(first, 'First', '', 'FakeIndexer');
-      await walkGrab(second, 'Second', '', 'FakeIndexer');
-      assert.equal(grabs.length, 2);
-      // second is still cached; first was evicted by byte budget and must be fetched again.
-      await grabNzb(second, 'Second', undefined, '', 'FakeIndexer');
-      assert.equal(grabs.length, 2, 'second reused from cache');
-      await grabNzb(first, 'First', undefined, '', 'FakeIndexer');
-      assert.equal(grabs.length, 3, 'first evicted by byte cap and fetched again');
-    });
-  } finally {
-    limits.nzbCacheBytes = prevCap;
+  cache.cacheNzbContent(url(2), NZB);
+  await cache.nzbCacheSettled();
+  const old = new Date(Date.now() - 7 * DAY - 1000);
+  fs.utimesSync(path.join(FOLDER, files()[0]), new Date(), old);
+  const again = await restarted();
+  assert.equal(again.hasCachedNzb(url(2)), false);
+  assert.deepEqual(files(), []);
+});
+
+test('past the total size the least recently used go first, after a restart too; one larger than all of it is not kept', async () => {
+  const body = 'x'.repeat(1000);
+  limits.nzbCacheBytes = 3500;
+  for (const n of [1, 2, 3]) { cache.cacheNzbContent(url(n), body); await cache.nzbCacheSettled(); mock.timers.tick(1000); }
+  assert.equal(await cache.getCachedNzbContent(url(1)), body);
+  cache.cacheNzbContent(url(4), body);
+  assert.deepEqual([1, 2, 3, 4].map(n => cache.hasCachedNzb(url(n))), [true, false, true, true]);
+  await cache.nzbCacheSettled();
+  assert.equal(files().length, 3);
+  assert.deepEqual(holds(), [3, files().reduce((sum, f) => sum + fs.statSync(path.join(FOLDER, f)).size, 0)]);
+
+  mock.timers.tick(1000);
+  await cache.getCachedNzbContent(url(3)); // used last
+  await cache.nzbCacheSettled();
+  const used = (n: number, at: number) => { // 1 the longest ago, then 4
+    const file = nameFor(n);
+    fs.utimesSync(path.join(FOLDER, file), new Date(at), fs.statSync(path.join(FOLDER, file)).mtime);
+  };
+  used(1, Date.now() - 3000); used(4, Date.now() - 2000);
+  limits.nzbCacheBytes = 2500;
+  const again = await restarted();
+  assert.deepEqual([1, 3, 4].map(n => again.hasCachedNzb(url(n))), [false, true, true]);
+
+  cache.cacheNzbContent(url(5), 'x'.repeat(2500));
+  assert.equal(cache.hasCachedNzb(url(5)), false);
+});
+
+test('names are a hash, only the user can read the files, and no key or link is in a name, a file or the log', async () => {
+  const said = await captureLogs(async () => {
+    await grabNzb(`${base}/secret-path.nzb?apikey=marked-key`, 'Film', { indexerName: 'FakeIndexer' });
+    await cache.nzbCacheSettled();
+    await grabNzb(`${base}/secret-path.nzb?apikey=marked-key`, 'Film', { indexerName: 'FakeIndexer' });
+  });
+  const [name, ...more] = files();
+  assert.deepEqual(more, []);
+  assert.match(name, /^[0-9a-f]{64}\.nzb$/);
+  assert.equal(fs.statSync(FOLDER).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(path.join(FOLDER, name)).mode & 0o777, 0o600);
+  assert.doesNotMatch(fs.readFileSync(path.join(FOLDER, name), 'utf8'), /marked-key|secret-path|127\.0\.0\.1/);
+  assert.doesNotMatch(said, /marked-key/);
+  assert.ok(!said.includes(name.slice(0, 64)));
+});
+
+test('a damaged or cut-off file counts as not there and is removed', async () => {
+  for (const damage of [(b: Buffer) => b.subarray(0, b.length - 5), () => Buffer.alloc(0), (b: Buffer) => { b[b.length - 8] ^= 1; return b; }]) {
+    cache.cacheNzbContent(url(1), NZB);
+    await cache.nzbCacheSettled();
+    const file = path.join(FOLDER, files()[0]);
+    fs.writeFileSync(file, damage(fs.readFileSync(file)));
+    const again = await restarted();
+    assert.equal(await again.getCachedNzbContent(url(1)), undefined);
+    assert.equal(again.hasCachedNzb(url(1)), false);
+    assert.deepEqual(holds(again), [0, 0]);
+    await again.nzbCacheSettled();
+    assert.deepEqual(files(), []);
+    await cache.clearNzbCache();
   }
 });
 
-test('node ends by itself with an NZB still in memory', () => {
-  const cache = new URL('../../src/health/nzbContentCache.ts', import.meta.url).href;
-  const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
-    `const { cacheNzbContent } = await import(${JSON.stringify(cache)}); cacheNzbContent('http://indexer.test/a.nzb', '<nzb></nzb>'); console.log('stored');`],
-  { encoding: 'utf8', timeout: 60_000 });
-  assert.equal(run.stdout.trim(), 'stored', run.stderr);
-  assert.equal(run.signal, null, 'stopped by the time limit: the timer kept node alive');
-  assert.equal(run.status, 0, run.stderr);
+test('a file that is not ours, and one half-written when the app stopped, are removed at the start; a link is not followed', async () => {
+  cache.cacheNzbContent(url(1), NZB);
+  await cache.nzbCacheSettled();
+  const [ours] = files();
+  const outside = path.join(redirected.tmpDir, 'outside.txt');
+  fs.writeFileSync(outside, 'mine');
+  fs.writeFileSync(path.join(FOLDER, 'notes.txt'), 'x');
+  fs.writeFileSync(path.join(FOLDER, `${ours}.99.tmp`), 'x');
+  fs.symlinkSync(outside, path.join(FOLDER, `${'a'.repeat(64)}.nzb`));
+  const again = await restarted();
+  assert.deepEqual(files(), [ours]);
+  assert.equal(again.nzbCacheStats().files, 1);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'mine');
+});
+
+test('a folder that is a link to another is left alone, and plays go on', async () => {
+  await cache.clearNzbCache();
+  const elsewhere = path.join(redirected.tmpDir, 'elsewhere');
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, 'photo.jpg'), 'mine');
+  fs.rmSync(FOLDER, { recursive: true, force: true });
+  fs.symlinkSync(elsewhere, FOLDER);
+  try {
+    await captureLogs(async () => {
+      const again = await restarted();
+      again.cacheNzbContent(url(1), NZB);
+      await again.nzbCacheSettled();
+      assert.equal(await again.getCachedNzbContent(url(1)), NZB);
+    });
+    assert.deepEqual(fs.readdirSync(elsewhere), ['photo.jpg']);
+  } finally { fs.rmSync(FOLDER); }
+});
+
+test('a full disk is said once, leaves nothing half-written, and the showing still shares one download for 10 minutes', async () => {
+  const again = await restarted();
+  const full = mock.method(fs.promises, 'writeFile', async () => { throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); });
+  try {
+    const said = await captureLogs(async () => {
+      for (const n of [1, 2, 3]) again.cacheNzbContent(url(n), NZB);
+      await again.nzbCacheSettled();
+    });
+    assert.equal(said.split('\n').length, 1, said);
+    assert.match(said, /ENOSPC/);
+    assert.equal(await again.getCachedNzbContent(url(1)), NZB);
+    mock.timers.tick(10 * 60_000);
+    assert.equal(again.hasCachedNzb(url(1)), false);
+    // What it holds in memory meanwhile is limited too.
+    limits.nzbHeldBytes = 2500;
+    for (const n of [4, 5, 6]) again.cacheNzbContent(url(n), 'x'.repeat(1000));
+    assert.deepEqual([4, 5, 6].map(n => again.hasCachedNzb(url(n))), [false, true, true]);
+    await again.clearNzbCache();
+    assert.equal(again.nzbCacheStats().files, 0);
+  } finally { full.mock.restore(); }
+});
+
+test('a bad NZB is not kept: a body that is none, and one found bad later', async () => {
+  await captureLogs(() => assert.rejects(walkGrab(`${base}/html`, 'Html', { indexerName: 'FakeIndexer' })));
+  assert.equal(cache.hasCachedNzb(`${base}/html`), false);
+  cache.cacheNzbContent(url(1), NZB);
+  cache.dropCachedNzb(url(1));
+  assert.equal(cache.hasCachedNzb(url(1)), false);
+  await cache.nzbCacheSettled();
+  assert.deepEqual(files(), []);
+});
+
+test('clearing removes every file and says how many; one that cannot be removed is said and still counted', async () => {
+  for (const n of [1, 2]) cache.cacheNzbContent(url(n), NZB);
+  await cache.nzbCacheSettled();
+  const before = holds();
+  const readOnly = mock.method(fs.promises, 'unlink', async () => { throw Object.assign(new Error('read-only'), { code: 'EROFS' }); });
+  await assert.rejects(cache.clearNzbCache(), /could not all be removed \(EROFS\)/);
+  readOnly.mock.restore();
+  assert.equal(cache.nzbCacheStats().files, 2);
+  const gone = await cache.clearNzbCache();
+  assert.equal(gone.files, before[0]);
+  assert.equal(gone.bytes, before[1]);
+  assert.deepEqual(files(), []);
+  assert.deepEqual(holds(), [0, 0]);
+});
+
+test('node ends by itself with the cache loaded', () => {
+  const file = new URL('../../src/health/nzbContentCache.ts', import.meta.url).href;
+  const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `await import(${JSON.stringify(file)}); console.log('loaded');`],
+    { encoding: 'utf8', timeout: 60_000 });
+  assert.deepEqual([run.stdout.trim(), run.signal, run.status], ['loaded', null, 0], run.stderr);
+});
+
+test('when the disk cannot be written, an NZB larger than the memory limit is dropped instead of held', async () => {
+  const again = await restarted();
+  limits.nzbCacheBytes = 4000;
+  limits.nzbHeldBytes = 1000;
+  const full = mock.method(fs.promises, 'writeFile', async () => { throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); });
+  try {
+    await captureLogs(async () => {
+      const largeBody = `<?xml version="1.0"?><nzb>${'a'.repeat(1500)}</nzb>`;
+      again.cacheNzbContent(url('small-disk-full'), NZB);
+      again.cacheNzbContent(url('large-disk-full'), largeBody);
+      await again.nzbCacheSettled();
+    });
+    assert.equal(again.hasCachedNzb(url('large-disk-full')), false, 'oversized NZB is dropped when disk write fails');
+    assert.equal(again.nzbCacheStats().files, 0);
+  } finally {
+    full.mock.restore();
+    await again.clearNzbCache();
+  }
+});
+
+test('a cached NZB swapped on disk for a symlink, a non-regular file or an oversized file is not read and is dropped', async () => {
+  const link = `${base}/swapped.nzb`;
+  await captureLogs(() => grabNzb(link, 'Swapped', { indexerName: 'FakeIndexer' }));
+  await cache.nzbCacheSettled();
+  const [cachedName] = files();
+  const cachedPath = path.join(FOLDER, cachedName);
+  const rawValid = fs.readFileSync(cachedPath);
+
+  // Swapped for a symlink pointing to an outside file with valid cache format.
+  const outside = path.join(redirected.tmpDir, 'outside-valid.nzb');
+  fs.writeFileSync(outside, rawValid);
+  fs.unlinkSync(cachedPath);
+  fs.symlinkSync(outside, cachedPath);
+  assert.equal(await cache.getCachedNzbContent(link), undefined, 'symlink is not followed on read');
+  assert.equal(cache.hasCachedNzb(link), false);
+  await cache.nzbCacheSettled();
+  assert.equal(fs.existsSync(outside), true, 'outside target is untouched');
+
+  // Swapped for a file larger than the read limit.
+  limits.nzbBytes = 500;
+  limits.nzbCacheBytes = 500;
+  const linkBig = `${base}/swapped-big.nzb`;
+  await captureLogs(() => grabNzb(linkBig, 'SwappedBig', { indexerName: 'FakeIndexer' }));
+  await cache.nzbCacheSettled();
+  const [bigName] = files();
+  const bigBody = Buffer.from(`<?xml version="1.0"?><nzb>${'b'.repeat(900)}</nzb>`);
+  const bigSum = crypto.createHash('sha256').update(bigBody).digest('hex');
+  fs.writeFileSync(path.join(FOLDER, bigName), Buffer.concat([Buffer.from(`kaiju-nzb 1 ${bigSum}\n`), bigBody]));
+  assert.equal(await cache.getCachedNzbContent(linkBig), undefined, 'oversized swapped file is rejected');
+  assert.equal(cache.hasCachedNzb(linkBig), false);
+  await cache.nzbCacheSettled();
 });

@@ -8,6 +8,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { createFakeReactor } from './parity/fake-reactor.mjs';
 import { runParity } from './parity/scenarios.mjs';
+import { noneRests } from './parity/no-rests.mjs';
 import { useFakeNews } from './parity/fake-nntp.mjs';
 import { saveLocalIndexer } from './parity/local-indexer.mjs';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
@@ -35,7 +36,7 @@ try {
   const playsEnded = async () => { while (open) await new Promise(r => { wake = r; }); };
   app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ config, handleStream }));
   const kaiju = await listen(app);
-  const results = await runParity({ kaiju, backend, playsEnded });
+  const results = await runParity({ kaiju, backend, playsEnded, noneRests: () => noneRests(load) });
   Object.assign(report, { status: results.every(r => r.status === 'pass') ? 'pass' : 'fail', results });
 } catch (e) { Object.assign(report, { status: 'fail', error: String(e?.stack || e) }); }
 fs.writeFileSync(output, JSON.stringify(report, null, 2));

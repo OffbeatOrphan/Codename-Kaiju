@@ -4,10 +4,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
-import { noSavedSecretsInWords } from '../../src/config/savedSecrets.ts';
+import { noSavedSecretsInWords, withoutSavedSecrets } from '../../src/config/savedSecrets.ts';
 import { configData } from '../../src/config/index.ts';
 
-const saved = { approvedAddresses: configData.approvedAddresses, healthChecks: configData.healthChecks };
+const saved = { approvedAddresses: configData.approvedAddresses, healthChecks: configData.healthChecks, indexers: configData.indexers };
 after(() => { Object.assign(configData, saved); });
 
 /** The message as a route's answer gives it, with this password saved and these addresses approved. */
@@ -62,4 +62,22 @@ test('loginError and login_error fields inside nested API answers have saved sec
   });
   assert.equal(sent.reactor.loginError, 'At kaiju.example.net login failed for ••• and •••');
   assert.equal(sent.reactor.providers[0].login_error, 'Basic •••');
+});
+
+test('case-folded long keys, indexer URL usernames and long path keys are scrubbed in API messages and stored words', () => {
+  configData.indexers = [{
+    name: 'Ix',
+    url: 'https://urluser99:urlpass99@ix.example/SecretPathKey123456/api',
+    apiKey: 'AbCdEf1234567890',
+    enabled: true,
+  }];
+  const input = 'Denied abcdef1234567890 for urluser99 at SecretPathKey123456 and secretpathkey123456';
+  const cleaned = withoutSavedSecrets(input, 200);
+  assert.doesNotMatch(cleaned, /abcdef1234567890|urluser99|SecretPathKey123456/i);
+
+  let sent: { message?: string } = {};
+  const res = { json: (body: { message?: string }) => { sent = body; } } as unknown as Response;
+  noSavedSecretsInWords({} as Request, res, () => {});
+  res.json({ message: input });
+  assert.doesNotMatch(sent.message ?? '', /abcdef1234567890|urluser99|SecretPathKey123456/i);
 });

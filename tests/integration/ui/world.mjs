@@ -203,6 +203,8 @@ export async function createUiWorld({ root, config = {}, presetHosts = [], redir
 
   return {
     base, backend, news, indexer, tmdb, tvdb, usenet, keyedIndexer,
+    /** The address of a new indexer that asks to be left alone for 25 minutes, whatever it is asked. */
+    restingIndexer: async () => `${await listen((_req, res) => { res.writeHead(429, { 'Retry-After': '1500' }); res.end('Too many requests'); })}/api`,
     /** Create Codename: Kaiju's first user through its API; returns { token, manifestKey }. */
     async setupUser(username = 'viewer', password = 'synthetic-password') {
       const r = await fetch(base + '/api/auth/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });

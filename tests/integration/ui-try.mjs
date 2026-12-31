@@ -28,6 +28,10 @@ const report = {
   results: [],
 };
 
+/** Forget the indexers' kept answers, as 30 minutes do: they are in memory only. Clear cache would forget the dead Sources
+ *  too, which later steps need. */
+const forgetAnswers = () => world.restart();
+
 let failed = false;
 const check = async (id, fn) => {
   const started = Date.now();
@@ -167,6 +171,7 @@ try {
     const next = { title: 'The.Super.Mario.Bros.Movie.2023.2160p.UHD.BluRay.x265-CKNEXT', size: 18 * GB };
     next.link = backend.addMovie('cknext', next.title, Buffer.from('synthetic try-it bytes cknext'));
     indexer.offer([refused, next]);
+    await forgetAnswers();
     try {
       await page.getByRole('region', { name: 'Poke the Beast' }).getByRole('button', { name: 'Try again' }).click();
       await page.getByRole('region', { name: 'Poke the Beast' }).getByRole('status')
@@ -185,6 +190,7 @@ try {
     const balked = { title: 'The.Super.Mario.Bros.Movie.2023.1080p.WEB-DL.x264-CKBALKED', size: 5 * GB };
     balked.link = backend.addRefused('ckbalked', balked.title);
     indexer.offer([lost, balked]);
+    await forgetAnswers();
     try {
       const tryIt = page.getByRole('region', { name: 'Poke the Beast' });
       await tryIt.getByRole('button', { name: 'Try again' }).click();
@@ -230,11 +236,12 @@ try {
     hidden.link = backend.addMovie('ckhid', hidden.title, Buffer.from('synthetic try-it bytes ckhid'));
     const dead = indexer.offered.find((i) => i.title.endsWith('-CKDEAD'));
     indexer.offer([dead, hidden]);
+    await forgetAnswers();
     const backupIndexer = await createReleaseIndexer(listen);
     backupIndexer.offer([healthy]);
     const added = await post('/api/indexers/add', { name: 'Backup indexer', url: backupIndexer.url, apiKey: 'synthetic-backup-key' });
     assert.equal(added.status, 200, JSON.stringify(added.json));
-    assert.equal((await post('/api/indexers/Backup%20indexer/backup', { on: true })).status, 200);
+    assert.equal((await post('/api/indexers/Backup%20indexer/backup', { place: 1 })).status, 200);
     try {
       const asked = backupIndexer.searches.length;
       const r = await post('/api/setup/try', {});
@@ -298,6 +305,7 @@ try {
   });
 
   await check('axe is clean and nothing overflows on Poke the Beast and Install, light and dark, 1440 and 390', async () => {
+    await forgetAnswers(); // the backup's step offered no Source that plays
     for (const colorScheme of ['light', 'dark']) {
       for (const width of [1440, 390]) {
         const { ctx, page: p } = await open(width, colorScheme);

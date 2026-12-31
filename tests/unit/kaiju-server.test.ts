@@ -27,7 +27,7 @@ test('server.ts runs the Yamata Reactor: start, start-up check, saves, both Clea
 
     await api('POST', '/api/status/clear-history');
     assert.deepEqual(asked('/v1/cache/clear'), [], 'Clear history asks the Reactor nothing');
-    assert.equal((await api('POST', '/api/status/clear-cache')).freedBytes, 2097152);
+    assert.equal((await api('POST', '/api/status/clear-cache')).cleared.video.bytes, 2097152);
     assert.deepEqual(asked('/v1/cache/clear'), [{ scope: 'all' }]);
     assert.doesNotMatch(log(), /AltMount/, 'AltMount is never set up');
   } finally {

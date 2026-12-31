@@ -7,6 +7,9 @@
 
 import type { UsenetIndexer } from '../types.js';
 import { changeConfig, configData, saveConfigFile } from './schema.js';
+import { cooldown } from '../indexers/cooldown.js';
+import { dayCounts } from '../indexers/dayCounts.js';
+import { forgetIndexerState, renameIndexerState } from '../indexers/state.js';
 
 export function getIndexers(): UsenetIndexer[] {
   return [...configData.indexers];
@@ -31,7 +34,8 @@ export function addIndexer(indexer: Omit<UsenetIndexer, 'enabled'>): UsenetIndex
 }
 
 export function updateIndexer(name: string, updates: Partial<UsenetIndexer>): UsenetIndexer {
-  return changeConfig(() => {
+  const before = configData.indexers.find(i => i.name === name);
+  const updated = changeConfig(() => {
     const index = configData.indexers.findIndex(i => i.name === name);
 
     if (index === -1) {
@@ -53,10 +57,14 @@ export function updateIndexer(name: string, updates: Partial<UsenetIndexer>): Us
     saveConfigFile(configData);
     return configData.indexers[index];
   });
+  if (updated.name !== name) renameIndexerState(name, updated.name);
+  if (before && updated.apiKey !== before.apiKey) cooldown.keyChanged(updated.name, before.apiKey);
+  dayCounts.followLimits(updated.name);
+  return updated;
 }
 
 export function deleteIndexer(name: string): void {
-  return changeConfig(() => {
+  changeConfig(() => {
     const index = configData.indexers.findIndex(i => i.name === name);
 
     if (index === -1) {
@@ -67,6 +75,7 @@ export function deleteIndexer(name: string): void {
 
     saveConfigFile(configData);
   });
+  forgetIndexerState(name);
 }
 
 export function reorderIndexers(indexers: UsenetIndexer[]): void {

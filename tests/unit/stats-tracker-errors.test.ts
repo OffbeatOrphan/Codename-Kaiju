@@ -19,6 +19,8 @@ const { remember, forgetDeadSources } = await import('../../src/play/sourceMemor
 const { checkIndexer } = await import('../../src/status/connections.ts');
 const { grabRelease } = await import('../../src/play/releaseGrab.ts');
 
+const { noneRests } = await import('./local-indexers.ts');
+
 const savedIndexers = configData.indexers;
 after(() => { configData.indexers = savedIndexers; });
 
@@ -63,6 +65,7 @@ test('kaijuSearch, checkIndexer, and grabRelease scrub saved keys, bound error m
     assert.ok(!onDisk.includes(Buffer.from(key).toString('base64')), 'base64 key absent from stats.json');
 
     // Place a key across the 500-char boundary through kaijuSearch -> trackQuery.
+    noneRests(); // it refused the key
     errorBody = `${'a'.repeat(492)}${boundaryKey}${'b'.repeat(2000)}`;
     await captureLogs(() => kaijuSearch({ type: 'movie', imdbId: 'tt0000002', title: 'Other Film', year: '2024', isAnime: false }, { holdsSure: () => false }));
     const stored = getIndexerStats('EchoIdx')?.queryHistory.at(-1)?.errorMessage ?? '';
@@ -79,6 +82,7 @@ test('kaijuSearch, checkIndexer, and grabRelease scrub saved keys, bound error m
     await captureLogs(() => kaijuSearch({ type: 'movie', imdbId: 'tt0000003', title: 'Odd Film', year: '2024', isAnime: false }, { holdsSure: () => false }));
     const oddChecked = await checkIndexer({ name: oddName, url: `${base}/api`, apiKey: key });
     assert.equal(oddChecked.tone, 'danger');
+    noneRests();
     await captureLogs(() => grabRelease({ nzbUrl: `${base}/nzb?id=odd`, title: 'Odd.Film.2024', indexerName: oddName }));
   } finally {
     server.close();
@@ -111,6 +115,7 @@ test('kaijuSearch scrubs repeated saved keys crossing 4096 chars before truncati
 
     for (const nextMode of ['repeat64', 'repeat32', 'huge'] as const) {
       mode = nextMode;
+      noneRests();
       const started = performance.now();
       await captureLogs(() => kaijuSearch({ type: 'movie', imdbId: 'tt0000001', title: 'Test Film', year: '2024', isAnime: false }, { holdsSure: () => false }));
       const elapsed = performance.now() - started;
@@ -142,7 +147,7 @@ test('code-300 grab error repeating a saved key is scrubbed before writing dead-
     let caught: unknown;
     await captureLogs(async () => {
       try {
-        await grabNzb(`${base}/getnzb?id=1`, 'Some.Film.2024.1080p', undefined, '', 'DeadIdx');
+        await grabNzb(`${base}/getnzb?id=1`, 'Some.Film.2024.1080p', { indexerName: 'DeadIdx' });
       } catch (e) {
         caught = e;
       }

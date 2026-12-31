@@ -42,6 +42,7 @@ export function filmOffers(firstImdb) {
 export async function withIndexers(w, list, fn) {
   const saved = w.configData.indexers;
   w.configData.indexers = list.map(({ entry, backup }) => (backup === undefined ? entry : { ...entry, backup }));
+  await w.noneRests(); // one that refused in the scenario before
   try { return await fn(); } finally { w.configData.indexers = saved; }
 }
 

@@ -29,6 +29,7 @@ function buildConfigResponse(config: Config) {
     entryStyle: config.entryStyle,
     // Field Notes: whether the log names titles, releases and usernames (the Status page's switch).
     detailedLog: config.detailedLog,
+    survey: config.survey,
     // Only the saved settings: the wait times and the Sources checked at once are env only. The name lookup: when
     // odd Source names are looked up, before the list or at play.
     play: {
@@ -52,6 +53,10 @@ function pageSave(body: unknown): Record<string, unknown> {
   const b: Record<string, unknown> = body && typeof body === 'object' ? { ...(body as Record<string, unknown>) } : {};
   const out: Record<string, unknown> = {};
   if (b.entryStyle !== undefined) out.entryStyle = b.entryStyle;
+  if (b.survey !== undefined) {
+    if (typeof b.survey !== 'boolean') throw new Error('Survey is on or off (true or false).');
+    out.survey = b.survey;
+  }
   if (b.detailedLog !== undefined) {
     if (typeof b.detailedLog !== 'boolean') throw new Error('Field Notes is on or off (true or false).');
     out.detailedLog = b.detailedLog;

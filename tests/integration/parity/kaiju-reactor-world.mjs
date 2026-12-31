@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { startFakeNntp } from './fake-nntp.mjs';
 import { findReactorBinary } from './reactor-binary.mjs';
 import { saveLocalIndexer } from './local-indexer.mjs';
+import { noneRests } from './no-rests.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
@@ -208,6 +209,7 @@ export async function createKaijuReactorWorld(opts = {}) {
     async playsEnded() {
       while (openPlays > 0) await new Promise(r => { wakePlays = r; });
     },
+    noneRests: () => noneRests(loadApp),
     clearMemory() {
       clearReadyCache();
       forgetDeadSources();

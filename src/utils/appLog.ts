@@ -124,6 +124,21 @@ const plain = (encoded: string): string => {
 };
 const rawAndPlain = (s: string): string[] => (s ? [s, plain(s)] : []);
 
+/** Raw `[key, value]` pairs from a query string, keeping unencoded `+` and reserved characters intact. */
+export function rawQueryPairs(query: string): [string, string][] {
+  if (!query) return [];
+  const pairs: [string, string][] = [];
+  for (const part of query.split('&')) {
+    if (!part) continue;
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    const key = plain(part.slice(0, eq).replace(/\+/g, ' '));
+    const value = part.slice(eq + 1);
+    if (value) pairs.push([key, value]);
+  }
+  return pairs;
+}
+
 /** The secrets (login password or bare username, and query values) and username held in a web address. */
 export function urlSecrets(address: string | undefined): { secrets: string[]; usernames: string[] } {
   if (!address || !URL.canParse(address)) {
@@ -136,7 +151,11 @@ export function urlSecrets(address: string | undefined): { secrets: string[]; us
   }
   const u = new URL(address);
   return {
-    secrets: [...rawAndPlain(u.password || u.username), ...u.searchParams.values()],
+    secrets: [
+      ...rawAndPlain(u.password || u.username),
+      ...u.searchParams.values(),
+      ...rawQueryPairs(u.search.slice(1)).map(([, v]) => v),
+    ],
     usernames: u.password ? rawAndPlain(u.username) : [],
   };
 }

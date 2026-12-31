@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use reactor::check_ahead::AT_ONCE;
+use reactor::types::Timings;
 use serde_json::{Value, json};
 use stream_world::{Fault, World, read_some, until, video};
 use tokio::io::AsyncReadExt as _;
@@ -16,8 +17,6 @@ const PIECE: usize = 8 * 1024;
 /// What stays open after a Prepare, and playback's half of a plan of 100.
 const SPARE: usize = 12;
 const HALF: usize = 50;
-/// No press and no Prepare may be later than this for it.
-const NO_LATER: Duration = Duration::from_millis(100);
 /// Held alone by a test that measures: the others would take its processor.
 static TIMED: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
@@ -76,18 +75,24 @@ fn once_each(world: &World, id: &str) -> usize {
     all
 }
 
-/// A film's NZB, posted, as a Prepare asks for it. Includes a Matroska duration header so Prepare reads only the start.
-fn posted(world: &World, name: &str, pieces: usize) -> Value {
-    let len = pieces * PIECE;
+/// A film's NZB, posted with `piece`-byte segments, as a Prepare asks for it. Includes a Matroska duration header so
+/// Prepare reads only the start.
+fn posted_sized(world: &World, name: &str, pieces: usize, piece: usize) -> Value {
+    let len = pieces * piece;
     let mut film = vec![0x1a, 0x45, 0xdf, 0xa3, 0x80, 0x18, 0x53, 0x80, 0x67];
     film.extend((1_u64 << 56 | (len - 17) as u64).to_be_bytes());
     film.extend([0x15, 0x49, 0xa9, 0x66, 0x8b, 0x44, 0x89, 0x88]);
     film.extend(5_400_000_f64.to_be_bytes());
-    film.extend(video(len - film.len()));
-    let posted = world.provider.post(name, &film, PIECE);
+    // Only the start is downloaded; the rest is checked with STAT only, so fill it cheaply.
+    let head = (256 * 1024).min(len);
+    if head > film.len() {
+        film.extend(video(head - film.len()));
+    }
+    film.resize(len, 1);
+    let posted = world.provider.post(name, &film, piece);
     let mut nzb = format!("<nzb><file subject='\"{name}.2024.mkv\" yEnc (1/{pieces})'><segments>");
-    for (i, piece) in posted.items.iter().enumerate() {
-        let (bytes, number, id) = (piece.size + 30, i + 1, &piece.id);
+    for (i, seg) in posted.items.iter().enumerate() {
+        let (bytes, number, id) = (seg.size + 30, i + 1, &seg.id);
         write!(
             nzb,
             "<segment bytes='{bytes}' number='{number}'>{id}</segment>"
@@ -97,6 +102,11 @@ fn posted(world: &World, name: &str, pieces: usize) -> Value {
     nzb += "</segments></file></nzb>";
     json!({"jobId": name, "key": name, "lane": "background", "release": {"title": format!("{name}.2024")},
            "nzb": base64::engine::general_purpose::STANDARD.encode(nzb)})
+}
+
+/// A film's NZB, posted with `PIECE`-byte segments.
+fn posted(world: &World, name: &str, pieces: usize) -> Value {
+    posted_sized(world, name, pieces, PIECE)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -241,61 +251,102 @@ async fn done_it_gives_its_connections_back_by_itself() {
     until("12 are left", || world.provider.open() == SPARE).await;
 }
 
-/// How long a Prepare in `lane` takes beside a check, or without one, on a plan of `plan` connections.
-async fn prepare_beside(plan: usize, pieces: usize, check: bool, lane: &str) -> Duration {
+/// Runs a Prepare in `lane` beside a running check, or without one, on a plan of `plan` connections.
+async fn prepare_beside(
+    plan: usize,
+    pieces: usize,
+    piece: usize,
+    check: bool,
+    lane: &str,
+) -> Timings {
     let world = world(plan).await;
     world.provider.far_away(Duration::from_millis(20));
     film(&world, "f", 30_000, Fault::None);
-    let mut asked = posted(&world, "one", pieces);
+    let mut asked = posted_sized(&world, "one", pieces, piece);
     asked["lane"] = lane.into();
+    // As many connections are open and logged in for both cases: only the check itself differs.
+    let health = world.ask("GET", "/v1/health", "", "").await.json();
+    let open =
+        usize::try_from(health["pool"]["playback"].as_u64().expect("playback")).expect("a count");
     if check {
         begin(&world, "f").await;
+        until("check logged in on all its connections", || {
+            world.provider.alive() >= open
+        })
+        .await;
+        let warmed = world.provider.asks("STAT", "f-");
+        until("one full wave of questions after login", || {
+            world.provider.asks("STAT", "f-") >= warmed + open * 10
+        })
+        .await;
     } else {
-        // As many connections are open as the check itself opens: only the check differs.
-        let health = world.ask("GET", "/v1/health", "", "").await.json();
-        let open = usize::try_from(health["pool"]["playback"].as_u64().expect("playback"))
-            .expect("a count");
         world.app.usenet.client().prewarm(open).await;
+        until("prewarmed connections logged in", || {
+            world.provider.alive() >= open
+        })
+        .await;
     }
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let (since, before) = (Instant::now(), world.provider.asks("STAT", "f-"));
-    let prepare = async {
-        let said = world.post("/v1/prepare", &asked).await;
-        assert_eq!(said.status, 200, "{}", said.json());
-        (since.elapsed(), world.provider.asks("STAT", "f-"))
-    };
-    let sent = async {
-        // What was under way as it began has come by then.
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        world.provider.asks("STAT", "f-")
-    };
-    let ((took, after), sent) = tokio::join!(prepare, sent);
-    assert_eq!(after, sent, "it asked while a Prepare was under way");
+    let said = world.post("/v1/prepare", &asked).await;
+    assert_eq!(said.status, 200, "{}", said.json());
+    let body = said.json();
+    let timings: Timings =
+        serde_json::from_value(body["timings"].clone()).expect("prepare timings");
+    let after = world.provider.asks("STAT", "f-");
     if check {
-        assert!(before > 0);
+        // Check wire arrival order (`came`, before per-connection reply delays): once the second BODY arrives
+        // (one full round trip into Prepare), any Forewatch question sent before Prepare began has already arrived,
+        // and no further Forewatch questions may arrive while the Prepare runs.
+        let log = world.provider.came();
+        let second_body = log
+            .iter()
+            .position(|a| a == "BODY <one1@x>")
+            .expect("second BODY of Prepare");
+        let last_one = log
+            .iter()
+            .rposition(|a| a.starts_with("BODY <one") || a.starts_with("STAT <one"))
+            .expect("last request of Prepare");
+        assert!(second_body < last_one, "Prepare still running past BODY 1");
+        let during_prepare = log[second_body..last_one]
+            .iter()
+            .filter(|a| a.starts_with("STAT <f-"))
+            .count();
+        assert_eq!(
+            during_prepare, 0,
+            "plan {plan} ({lane}): {during_prepare} Forewatch questions arrived while Prepare was under way"
+        );
         until("it goes on", || {
             world.provider.asks("STAT", "f-") > after + 50
         })
         .await;
+        let _ = end(&world, "f").await;
     }
-    took
+    timings
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_prepare_in_the_middle_is_no_later() {
+    // A Prepare started beside a check must be ready within 0.1 s of running alone (excluding local NZB XML parsing).
+    const NO_LATER_MS: u64 = 100;
+    // 64 KiB segments for pressed timings mean HEAD (256 KiB) takes 4 sequential BODY trips rather than 32, so the
+    // Gate and HEAD share the critical path instead of accumulating 32 trips of OS scheduling jitter.
+    const PREPARE_PIECE: usize = 64 * 1024;
     let _alone = TIMED.write().await;
-    // A Head start's Prepare stops new questions without letting go of those already sent.
-    let _ = prepare_beside(100, 600, true, "background").await;
-    // A pressed Prepare lets go of every check's questions and finishes no later across plan sizes.
-    for (plan, pieces) in [(100, 600), (20, 120), (12, 120), (10, 120), (4, 120)] {
-        let alone = prepare_beside(plan, pieces, false, "blocking").await;
-        let beside = prepare_beside(plan, pieces, true, "blocking").await;
+    // A Head start's Prepare stops new questions over a long (~1.3 s) 32-piece read without letting go of sent ones.
+    let _ = prepare_beside(100, 600, PIECE, true, "background").await;
+    // A pressed Prepare finishes no later across plan sizes (letting go of sent questions is proved by
+    // `a_press_of_another_copy_lets_go_of_the_questions_under_way`).
+    for (plan, pieces) in [(100, 300), (20, 120), (12, 120), (10, 120), (4, 120)] {
+        let alone = prepare_beside(plan, pieces, PREPARE_PIECE, false, "blocking").await;
+        let beside = prepare_beside(plan, pieces, PREPARE_PIECE, true, "blocking").await;
+        let alone_ready = alone.total_ms.saturating_sub(alone.parse_ms);
+        let beside_ready = beside.total_ms.saturating_sub(beside.parse_ms);
         println!(
-            "plan {plan}: a pressed Prepare alone {alone:?}, in the middle of the check {beside:?}"
+            "plan {plan}: ready alone {alone_ready}ms beside {beside_ready}ms (gate {}ms/{}ms, archive {}ms/{}ms)",
+            alone.gate_ms, beside.gate_ms, alone.archive_ms, beside.archive_ms
         );
         assert!(
-            beside <= alone + NO_LATER,
-            "plan {plan}: {alone:?} and {beside:?}"
+            beside_ready <= alone_ready + NO_LATER_MS,
+            "plan {plan}: {alone_ready}ms and {beside_ready}ms"
         );
     }
 }

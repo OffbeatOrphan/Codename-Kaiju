@@ -78,6 +78,7 @@ const scenarios = [
       // marks would keep the first ones out): it gets the failure video, and the reason its showing records is the one
       // Poke the Beast gave.
       offerMario(w, [{ kind: 'dead' }, { kind: 'rejected' }]);
+      w.forgetAnswers();
       const streams = await w.list('movie', MARIO.imdbId);
       const res = await fetch(streams[0].url, { signal: AbortSignal.timeout(60_000) });
       await res.arrayBuffer();
@@ -269,6 +270,7 @@ try {
   const results = [];
   for (const s of scenarios) {
     const started = Date.now();
+    w.forgetAnswers(); // each offers its own Sources for the one title
     try {
       await s.run(w);
       results.push({ id: s.id, status: 'pass', ms: Date.now() - started });

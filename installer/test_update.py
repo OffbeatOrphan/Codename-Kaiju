@@ -1321,6 +1321,18 @@ class CutOffGoingBackTo094(CutOffGoingBack):
         self.assertEqual((self.ran()[-1], os.listdir(os.path.join(self.folder, 'copies'))), ('A', []))
 
 
+class TheKeptNzbs(Update):
+    """The NZBs the app keeps can be downloaded again: an update leaves them where they are, and no copy holds them."""
+
+    def test_the_update_leaves_them_there_and_the_copy_has_an_empty_folder(self):
+        self.mine('config/nzb-cache/a.nzb', 'an NZB')
+        self.click()
+        self.assertEqual(self.told()['state'], 'updated', self.said)
+        now = self.folder_now()
+        self.assertEqual(now['config/nzb-cache/a.nzb'], 'an NZB')
+        self.assertEqual([n for n in now if n.startswith(f'{self.COPY}config/nzb-cache')], [f'{self.COPY}config/nzb-cache/'])
+
+
 class TheReactorsCache(Update):
     """The Yamata Reactor's cache fills itself again: what is in it is in no copy, and does not come back from one."""
 

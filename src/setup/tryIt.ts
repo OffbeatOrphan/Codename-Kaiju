@@ -75,6 +75,9 @@ export function tryIt(): Promise<TryResult> {
 }
 
 async function showing(): Promise<TryResult> {
+  if (config.survey) {
+    return { title: TRY_TITLE_SHOWN, found: 0, ok: false, message: 'Survey is on, so Poke the Beast searched and downloaded nothing. Turn Survey off on the page with your indexers, then try again.' };
+  }
   const startedAt = Date.now();
   let found: Awaited<ReturnType<typeof findSources>>;
   try {

@@ -216,6 +216,7 @@ pub(crate) async fn prove(run: &mut WorkerRun, asked: u64) -> Result<(), Error> 
         in_flight,
         parked,
         slot,
+        owner,
         ..
     } = run;
     let link = std::sync::Arc::clone(conn.link());
@@ -225,48 +226,60 @@ pub(crate) async fn prove(run: &mut WorkerRun, asked: u64) -> Result<(), Error> 
     let mut look = started + early.min(wait);
     // The newest one there was when something else was first asked.
     let mut newest = None;
-    let answer = {
-        let mut read = std::pin::pin!(conn.read_proof());
-        loop {
-            if let Ok(answer) = tokio::time::timeout_at(look, &mut read).await {
-                break answer;
-            }
-            let waited = started.elapsed();
-            if waited >= LONG_WAIT {
+    let mut proof_remaining = conn.prepare_proof();
+    let answer = loop {
+        let step = if link.is_doubted() {
+            conn.poll_proof_until(
+                look,
+                &mut proof_remaining,
+                &mut crate::connection::NoopPipeline,
+            )
+            .await
+        } else {
+            let mut pipeline =
+                crate::pool::WorkerPipeline::new(rx, in_flight, parked, *owner, slot.room, None);
+            conn.poll_proof_until(look, &mut proof_remaining, &mut pipeline)
+                .await
+        };
+        match step {
+            Ok(Some(())) => break Ok(()),
+            Err(err) => break Err(err),
+            Ok(None) => {}
+        }
+        let waited = started.elapsed();
+        if waited >= LONG_WAIT {
+            break Err(Error::Timeout);
+        }
+        look = tokio::time::Instant::now() + LOOK_AGAIN;
+        if in_flight.is_empty() && rx.is_empty() && !link.is_doubted() {
+            continue; // nobody waits for it
+        }
+        let state = slot.lock();
+        let heard = |w: &crate::pool::Worker| w.link.id != link.id && w.link.last_byte() > asked;
+        let newest_now = || state.workers.iter().map(|w| w.link.id).max();
+        let newest = *newest.get_or_insert_with(newest_now);
+        // One opened since then, for what this one leaves unanswered, says nothing for it: it is as dead as when
+        // nothing else is asked.
+        let old = |w: &&crate::pool::Worker| Some(w.link.id) <= newest;
+        if waited >= wait {
+            if !state.workers.iter().filter(old).any(heard) {
                 break Err(Error::Timeout);
             }
-            look = tokio::time::Instant::now() + LOOK_AGAIN;
-            if in_flight.is_empty() && rx.is_empty() && !link.is_doubted() {
-                continue; // nobody waits for it
-            }
-            let state = slot.lock();
-            let heard =
-                |w: &crate::pool::Worker| w.link.id != link.id && w.link.last_byte() > asked;
-            let newest_now = || state.workers.iter().map(|w| w.link.id).max();
-            let newest = *newest.get_or_insert_with(newest_now);
-            // One opened since then, for what this one leaves unanswered, says nothing for it: it is as dead as when
-            // nothing else is asked.
-            let old = |w: &&crate::pool::Worker| Some(w.link.id) <= newest;
-            if waited >= wait {
-                if !state.workers.iter().filter(old).any(heard) {
-                    break Err(Error::Timeout);
-                }
-            } else if !state.workers.iter().any(heard) && !state.has_new(config.max_connections) {
-                // Too soon to call it dead. Whether another one is alive is known after an answer from it.
-                state.doubt_idle(asked);
-                look = look.min(started + wait);
-                continue;
-            }
-            // It may only be late, but something else can be asked: what was asked of it is asked there.
-            link.suspect();
+        } else if !state.workers.iter().any(heard) && !state.has_new(config.max_connections) {
+            // Too soon to call it dead. Whether another one is alive is known after an answer from it.
             state.doubt_idle(asked);
-            drop(state);
-            for request in in_flight.iter_mut() {
-                request.let_go();
-            }
-            *parked = None;
-            while rx.try_recv().is_ok() {}
+            look = look.min(started + wait);
+            continue;
         }
+        // It may only be late, but something else can be asked: what was asked of it is asked there.
+        link.suspect();
+        state.doubt_idle(asked);
+        drop(state);
+        for request in in_flight.iter_mut() {
+            request.let_go();
+        }
+        *parked = None;
+        while rx.try_recv().is_ok() {}
     };
     let mut state = slot.lock();
     match &answer {

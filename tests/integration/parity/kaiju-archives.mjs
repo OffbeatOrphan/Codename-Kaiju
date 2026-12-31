@@ -405,7 +405,7 @@ test('a release named .mkv, a film beside a sample, a dead Source and an indexer
   const dead = post('parity-dead', [{ name: 'Dead.Film.2026.mkv', data: film }], { omitArticles: new Set(['0:1', '0:2', '0:3', '0:4', '0:5', '0:6']) });
   assertFailureVideo(await world.play(world.movieUrl(dead, 'Dead.Film.2026')), 'dead Source');
 
-  // 4. Indexer down (429, 503): the failure video, the Source not dead, and it plays once the indexer answers again.
+  // 4. Indexer down (429, 503): the failure video, the Source not dead, and it plays once the indexer's rest is over and it answers again.
   const recoverUrl = world.movieUrl(post('parity-recover', [{ name: 'Recover.Film.2026.mkv', data: film }]), 'Recover.Film.2026');
   for (const status of [429, 503]) {
     world.setIndexerDown(status);
@@ -415,6 +415,7 @@ test('a release named .mkv, a film beside a sample, a dead Source and an indexer
       world.setIndexerDown(0);
     }
     await world.playsEnded();
+    await world.noneRests(); // it rests after a refusal
   }
   const recovered = await world.play(recoverUrl);
   assert.equal(recovered.status, 200);

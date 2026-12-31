@@ -1,8 +1,9 @@
 // The Indexers page. Main column: your indexers, failing first, then the
 // title lookups (TMDB, and TVDB with its PIN). Rail: Add indexer (setup's preset search and manual entry) level
-// with the table. Below 1280px it is one column.
+// with the table, and the Survey's switch under it. Below 1280px it is one column.
 // Codename: Kaiju searches only the indexers added here.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { Block, PageHead, row } from '@/components/layout';
 import { Button, StateLine, type Tone } from '@/components/form';
 import { useAuth } from '@/auth/auth';
@@ -10,22 +11,16 @@ import { SignInForm } from '@/auth/SignIn';
 import { AddIndexer } from '@/indexers/AddIndexer';
 import { setFailingIndexers } from '@/indexers/failing';
 import { cn } from '@/lib/utils';
-import { loadTable, markBackup, removeIndexer, restoreIndexer, switchIndexer, type IndexerRow, type IndexerTable } from './api';
-import { IndexerItem, RemovedItem, cols } from './IndexerList';
+import { loadTable, removeIndexer, restoreIndexer, saveBackupPlace, switchIndexer, tryIndexer, type IndexerRow, type IndexerTable, type RateLimits } from './api';
+import { IndexerItem, RemovedItem, backupPlaces, cols } from './IndexerList';
 import { EditDialog, LookupDialog } from './Dialogs';
+import { SurveyBox } from './Survey';
 
 type Load = { phase: 'loading' } | { phase: 'ready'; table: IndexerTable } | { phase: 'failed'; error: string; signedOut: boolean };
 type Removed = { name: string; undo: string; at: number; busy: boolean; error?: string };
 
-function summaryOf(t: IndexerTable): string {
-  if (t.indexers.length === 0) return 'None yet. Add your first one from the list.';
-  const on = t.indexers.filter((i) => i.enabled);
-  const parts = [`${on.length - t.failing} answering`, ...(t.failing ? [`${t.failing} failing`] : []), ...(on.length < t.indexers.length ? [`${t.indexers.length - on.length} off`] : [])];
-  return parts.join(', ');
-}
-
 function Indexers({
-  load, now, removed, removeError, onSwitch, onBackup, onEdit, onRemove, onUndo,
+  load, now, removed, removeError, onSwitch, onBackup, onTry, onEdit, onRemove, onUndo,
 }: {
   load: Load;
   now: number;
@@ -33,7 +28,8 @@ function Indexers({
   /** Why the last Remove didn't happen, in words. */
   removeError: string | null;
   onSwitch: (ix: IndexerRow, on: boolean) => Promise<string | null>;
-  onBackup: (ix: IndexerRow, on: boolean) => Promise<string | null>;
+  onBackup: (ix: IndexerRow, place: number) => Promise<string | null>;
+  onTry: (ix: IndexerRow) => Promise<{ ok: boolean; message: string }>;
   onEdit: (ix: IndexerRow) => void;
   onRemove: (ix: IndexerRow) => void;
   onUndo: (r: Removed) => void;
@@ -73,7 +69,9 @@ function Indexers({
               ix={ix}
               now={now}
               onSwitch={(on) => onSwitch(ix, on)}
-              onBackup={(on) => onBackup(ix, on)}
+              places={backupPlaces(table.indexers)}
+              onBackup={(place) => onBackup(ix, place)}
+              onTry={() => onTry(ix)}
               onEdit={() => onEdit(ix)}
               onRemove={() => onRemove(ix)}
             />
@@ -151,6 +149,30 @@ function AddPanel({ onAdded }: { onAdded: () => void }) {
   );
 }
 
+/**
+ * The indexer whose Rate limits the search box asked for, until `taken` is called. The search box forgets a landing at
+ * once, before the table has loaded, so the page keeps it; a key or a click meanwhile means the viewer has moved on.
+ */
+function useLimitsLanding(): { wanted: string | null; taken: () => void } {
+  const location = useLocation();
+  const [wanted, setWanted] = useState<string | null>(null);
+  const taken = useCallback(() => setWanted(null), []);
+  useEffect(() => {
+    const target = (location.state as { searchTarget?: string | null } | null)?.searchTarget;
+    if (target?.startsWith('rate-limits-')) setWanted(target.slice('rate-limits-'.length));
+  }, [location.key, location.state]);
+  useEffect(() => {
+    if (wanted === null) return;
+    window.addEventListener('keydown', taken, true);
+    window.addEventListener('pointerdown', taken, true);
+    return () => {
+      window.removeEventListener('keydown', taken, true);
+      window.removeEventListener('pointerdown', taken, true);
+    };
+  }, [wanted, taken]);
+  return { wanted, taken };
+}
+
 export function IndexersPage() {
   const { status } = useAuth();
   const [load, setLoad] = useState<Load>({ phase: 'loading' });
@@ -158,12 +180,17 @@ export function IndexersPage() {
   const [removed, setRemoved] = useState<Removed[]>([]);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [editing, setEditing] = useState<IndexerRow | null>(null);
+  const [atLimits, setAtLimits] = useState(false);
+  const landing = useLimitsLanding();
   const [lookup, setLookup] = useState<'tmdb' | 'tvdb' | null>(null);
   const live = useRef(true);
 
+  /** The latest read of the table: an earlier one that answers after it is older news. */
+  const reads = useRef(0);
   const reload = useCallback(async (fresh = false) => {
+    const read = ++reads.current;
     const t = await loadTable(fresh);
-    if (!live.current) return;
+    if (!live.current || read !== reads.current) return;
     if ('error' in t) setLoad({ phase: 'failed', error: t.error, signedOut: t.signedOut });
     else {
       setLoad({ phase: 'ready', table: t });
@@ -184,6 +211,18 @@ export function IndexersPage() {
     };
   }, [status, reload]);
 
+  const openEdit = (ix: IndexerRow, limits = false) => {
+    setAtLimits(limits);
+    setEditing(ix);
+  };
+
+  // The row has the new limits at once: Edit opened again before the table is read shows them.
+  const onLimitsSaved = (name: string, rateLimits: RateLimits) => {
+    setLoad((l) => (l.phase !== 'ready' ? l
+      : { ...l, table: { ...l.table, indexers: l.table.indexers.map((i) => (i.name === name ? { ...i, rateLimits } : i)) } }));
+    void reload();
+  };
+
   const onSwitch = async (ix: IndexerRow, on: boolean) => {
     const r = await switchIndexer(ix.name, on);
     if (!r.ok) return r.message;
@@ -191,11 +230,17 @@ export function IndexersPage() {
     return null;
   };
 
-  const onBackup = async (ix: IndexerRow, on: boolean) => {
-    const r = await markBackup(ix.name, on);
+  const onBackup = async (ix: IndexerRow, place: number) => {
+    const r = await saveBackupPlace(ix.name, place);
     if (!r.ok) return r.message;
     await reload();
     return null;
+  };
+
+  const onTry = async (ix: IndexerRow) => {
+    const r = await tryIndexer(ix.name);
+    await reload();
+    return r;
   };
 
   const onRemove = async (ix: IndexerRow) => {
@@ -222,12 +267,26 @@ export function IndexersPage() {
   };
 
   const table = load.phase === 'ready' ? load.table : null;
+  // The first rest to end makes the table old: it is read again then. One that ends later than in an hour is not waited for.
+  const nextEnd = Math.min(...(table?.indexers ?? []).flatMap((i) => (i.enabled && i.state.resting?.until ? [Date.parse(i.state.resting.until)] : [])));
+  useEffect(() => {
+    const ms = nextEnd - Date.now();
+    if (!(ms < 3_600_000)) return;
+    const timer = window.setTimeout(() => void reload(), Math.max(1_000, ms + 500));
+    return () => window.clearTimeout(timer);
+  }, [nextEnd, reload]);
+  useEffect(() => {
+    if (landing.wanted === null || !table) return;
+    const ix = table.indexers.find((i) => i.name === landing.wanted);
+    landing.taken();
+    if (ix) openEdit(ix, true);
+  }, [landing, table]);
   const signedOut = load.phase === 'failed' && load.signedOut;
   return (
     <div className="flex flex-col gap-6">
       <PageHead
         title="Indexers"
-        sub={table ? summaryOf(table) : load.phase === 'loading' ? 'Checking each indexer…' : 'Where Codename: Kaiju searches for releases.'}
+        sub={table ? table.summary : load.phase === 'loading' ? 'Checking each indexer…' : 'Where Codename: Kaiju searches for releases.'}
       />
       {signedOut ? (
         <Block title="Sign in" note="The login made when Codename: Kaiju was set up" className="max-w-[640px]">
@@ -242,15 +301,23 @@ export function IndexersPage() {
             removeError={removeError}
             onSwitch={onSwitch}
             onBackup={onBackup}
-            onEdit={setEditing}
+            onTry={onTry}
+            onEdit={(ix) => openEdit(ix)}
             onRemove={(ix) => void onRemove(ix)}
             onUndo={(r) => void onUndo(r)}
           />
           <TitleLookups table={table} onOpen={setLookup} />
           <AddPanel onAdded={() => void reload()} />
+          {status === 'authenticated' && <SurveyBox />}
         </div>
       )}
-      <EditDialog ix={editing} onClose={() => setEditing(null)} onSaved={() => void reload(true)} />
+      <EditDialog
+        ix={editing}
+        atLimits={atLimits}
+        onClose={() => setEditing(null)}
+        onSaved={() => void reload(true)}
+        onLimitsSaved={onLimitsSaved}
+      />
       <LookupDialog which={lookup} onClose={() => setLookup(null)} onSaved={() => void reload(true)} />
     </div>
   );

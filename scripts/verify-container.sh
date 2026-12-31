@@ -88,7 +88,7 @@ docker run --rm --entrypoint sh "$IMAGE" -ceu '
     exit 1
   fi
 
-  for asset in icon-512.png favicon.ico sw.js nzb_failure_video.mp4 open_title_again_video.mp4; do
+  for asset in icon-512.png favicon.ico sw.js nzb_failure_video.mp4 open_title_again_video.mp4 survey_on_video.mp4; do
     if [ ! -f "$app_root/ui/dist/$asset" ]; then
       echo "FAIL: missing required UI asset: $app_root/ui/dist/$asset" >&2
       exit 1

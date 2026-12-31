@@ -38,6 +38,9 @@ export const config: Config = {
   get devDiagnostics() {
     return configData.devDiagnostics === true;
   },
+  get survey() {
+    return configData.survey === true;
+  },
   get detailedLog() {
     return configData.detailedLog === true;
   },

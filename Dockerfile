@@ -15,8 +15,10 @@ WORKDIR /app/ui
 COPY ui/package.json ui/package-lock.json* ./
 RUN npm ci --ignore-scripts
 COPY ui/ .
-# The modules the pages share with the server (ui/src/app/biome.ts)
+# The modules the pages share with the server (ui/src/app/biome.ts, and the Rate limits section with what it imports)
 COPY src/biome/ /app/src/biome/
+COPY src/indexers/rateLimits.ts /app/src/indexers/
+COPY src/config/fixedValues.ts /app/src/config/
 RUN npm run build && find dist -name '*.map' -exec rm -f {} +
 
 # Stage 2: Build the backend TypeScript

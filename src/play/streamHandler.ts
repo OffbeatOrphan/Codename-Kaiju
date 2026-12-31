@@ -24,8 +24,9 @@ import { NEVER_PLAYS_PATH } from '../addon/playerPaths.js';
 import { backupsOf } from './backupAsk.js';
 import { getDeliveryLog, isPlayEntryActive } from './utils.js';
 import { episodeOf, playContextOfTile, playManifestKey, sessionOfProfile, type PlayContext } from './playContext.js';
-import { blockedCheckFailure, claimSession, dropSession, getSessionHunt, getSessionPromise, getSessionBackups, isHealthyCheck, leaveHunt, passByInHunt, playEntryFromCandidates, runBackendCheck, SourceOnlyCheckError, stopHunt, walkFoundNothing } from './playEntry.js';
-import { hasBigHole, preparedAgain } from './playingFile.js';
+import { blockedCheckFailure, claimSession, dropSession, getSessionHunt, pressWaitsOn, sessionVideo, getSessionPromise, getSessionBackups, isHealthyCheck, leaveHunt, passByInHunt, playEntryFromCandidates, pressedInHunt, runBackendCheck, SourceOnlyCheckError, stopHunt, walkFoundNothing } from './playEntry.js';
+import { resolveBaseUrl } from '../utils/urlHelpers.js';
+import { hasBigHole, playsNow, preparedAgain } from './playingFile.js';
 import { WALK_MAX_GRABS, type WalkLimits } from './walk.js';
 import { grabIsFree, grabRelease, indexersLeft, markSourceAlone, refusedBy, ReleaseGrabError } from './releaseGrab.js';
 import { linkedSource } from './streamLinks.js';
@@ -378,6 +379,8 @@ export async function prepareStream(playSource: PlaySource, play?: PlayContext, 
 const videoFile = (name: string): string =>
   path.resolve(fs.existsSync(path.resolve(`ui/dist/${name}`)) ? `ui/dist/${name}` : `ui/public/${name}`);
 const FAILURE_VIDEO_PATH = videoFile('nzb_failure_video.mp4');
+/** "Survey is on. Switch it off on the Indexers page to play", at `/play/v?survey=1`. */
+export const SURVEY_VIDEO_PATH = videoFile('survey_on_video.mp4');
 /** "This link is too old. Go back and open the title again": made as the failure video is, 3 hours of one still. */
 const OPEN_AGAIN_VIDEO_PATH = videoFile('open_title_again_video.mp4');
 
@@ -386,7 +389,7 @@ const OPEN_AGAIN_VIDEO_PATH = videoFile('open_title_again_video.mp4');
  * The extreme duration ensures Stremio never considers the episode "completed"
  * so it won't mark it as watched or auto-advance to the next episode.
  */
-async function sendFailureVideo(req: Request, res: ExpressResponse, file = FAILURE_VIDEO_PATH): Promise<void> {
+export async function sendFailureVideo(req: Request, res: ExpressResponse, file = FAILURE_VIDEO_PATH): Promise<void> {
   try {
     const stat = fs.statSync(file);
     const fileSize = stat.size;
@@ -676,6 +679,18 @@ export async function handleStream(
   const fresh = redirectCount === 0 && ci === 0;
   // The time this request may keep the player waiting, and its self-redirect.
   const keep = keepAlive(req, redirectCount, streamStartTime);
+  // The Survey is on: a press plays nothing, and leads to the video that says so. What already plays, or was pressed before, goes on;
+  // an entry from a list built while Survey is on always leads to the Survey video.
+  if (globalConfig.survey) {
+    const fromSurveyList = group?.forSurvey === true;
+    const key = clicked && dedupKey(backend, clicked, play, routeKey);
+    const given = key && givenTo.get(`${key}|${regenerationGroupId ?? ''}`);
+    const title = sessionKey || play?.sessionKey;
+    if (fromSurveyList || (!playsNow(given ? given.streamData.videoPath : title && sessionVideo(title)) && !(title && pressWaitsOn(title)))) {
+      res.redirect(302, `${resolveBaseUrl(req)}${req.baseUrl}/v?survey=1`);
+      return;
+    }
+  }
   // The Status page's play: this request's press, the one open for its title or a new one.
   const press = pressOf({
     key: sessionKey || clicked?.nzbUrl || 'unknown',
@@ -731,6 +746,7 @@ export async function handleStream(
   const showing = showingOf(huntKey);
   const request = {};
   showing.opened(request, { fresh, ci, clicked: clickedKey });
+  pressedInHunt(huntKey);
   const leave = () => { if (showing.closed(request)) leaveHunt(huntKey); };
   if (res.closed || req.socket.destroyed) { leave(); return; }
   res.once('close', leave);

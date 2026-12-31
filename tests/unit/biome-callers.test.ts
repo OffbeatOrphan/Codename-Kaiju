@@ -295,6 +295,18 @@ test('Poke the Beast says how many Sources the answers never play, and plays one
   assert.equal((await asks([{ title: cam, size: 3 }])).played?.title, cam);
 });
 
+test('Poke the Beast searches nothing while the Survey is on, and says so', async () => {
+  const indexer = await makeIndexer('Only', []);
+  configData.indexers = [indexer.entry] as never;
+  configData.survey = true;
+  try {
+    assert.deepEqual(await tryIt(), {
+      title: 'The Super Mario Bros. Movie (2023)', found: 0, ok: false,
+      message: 'Survey is on, so Poke the Beast searched and downloaded nothing. Turn Survey off on the page with your indexers, then try again.',
+    });
+  } finally { configData.survey = false; }
+});
+
 test('1080p and 720p all dead with a 4K copy left on a 1080p screen: nothing to play, and no 4K copy is grabbed', async () => {
   answered({ screenSharpness: '1080p', sharpness: [['1080p'], ['720p']], color: [] });
   const r = film('tt9100017', 'Stone Bridge');

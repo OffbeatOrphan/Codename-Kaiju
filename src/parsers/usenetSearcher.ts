@@ -7,17 +7,19 @@
  */
 
 import { nameKeeps, withSearchIndexer, mainName, yearlessFilmKeeps, episodesInRun } from './searchFlow.js';
-import axios from 'axios';
 import { UsenetIndexer, NZBSearchResult, DEFAULT_INDEXER_TIMEOUT_SECONDS } from '../types.js';
 import { config } from '../config/index.js';
 import { SEARCH_SWITCHES } from '../config/searchSwitches.js';
-import { userAgent } from '../userAgent.js';
-import { indexerAxiosOptions, indexerLimitWords } from '../indexerFetch.js';
-import { indexerIsLocal } from '../indexers/indexerPlace.js';
-import { parseNewznabXmlWithMeta, NewznabErrorReply } from './newznabClient.js';
+import { indexerLimitWords } from '../indexerFetch.js';
+import { finalUrlOf, IndexerNotAskedError } from '../indexers/door.js';
+import { cleanIndexerWords } from '../indexers/reply.js';
+import { NoTurnError } from '../indexers/line.js';
+import { runSearches, StillOut, type InLine, type ListSearch } from '../indexers/listSearch.js';
+import { askSearchPage } from '../indexers/searchPage.js';
+import { NewznabErrorReply } from './newznabClient.js';
 import { stripDiacritics, tagSeasonPack, normalizeTitle, extractTitleFromRelease, buildSeriesPackPaginationMaxPages, buildSeasonPackPaginationMaxPages, extractSeasonTokens } from './titleMatching.js';
 import { slog, withSubBuffer } from './searchLogger.js';
-import { timeIndexerPage, logStep } from '../utils/stepTiming.js';
+import { logStep } from '../utils/stepTiming.js';
 import { inLatinLetters } from '../anime/otherNames.js';
 import { noteApiLimits } from '../indexers/usage.js';
 import { named } from '../utils/appLog.js';
@@ -31,8 +33,11 @@ function failureWords(error: any): string {
   const limit = indexerLimitWords(error);
   if (limit) return limit;
   const r = error?.response;
-  if (r?.status) return `the indexer answered ${r.status}${r.statusText ? ` ${r.statusText}` : ''}`;
-  return error?.code ? `couldn't reach the indexer (${error.code})` : error?.message || 'the request failed';
+  if (r?.status) {
+    const statusText = typeof r.statusText === 'string' ? cleanIndexerWords(r.statusText, { maxChars: 80, unescape: false }) : '';
+    return `the indexer answered ${r.status}${statusText ? ` ${statusText}` : ''}`;
+  }
+  return error?.code ? `couldn't reach the indexer (${error.code})` : cleanIndexerWords(String(error?.message ?? ''), { maxChars: 200, unescape: false }) || 'the request failed';
 }
 
 /**
@@ -52,19 +57,46 @@ export class UsenetSearcher {
   public timedOut = false;
   /** A request of this search got no answer: it timed out or failed (Search memory). */
   private unanswered = false;
-  /** Requests whose reply was read, and why the first failed request failed. */
+  /** Requests whose reply was read (`sent`: this search's own), pages taken from the search cache, and why the first
+   *  failed request failed. */
   private answered = 0;
+  private sent = 0;
+  private kept = 0;
   private firstFailure: string | undefined;
+  /** A request was sent and got no answer in its time, and one was never sent (no turn in time, or its list stopped). */
+  private silent = false;
+  private unsent = false;
+  /** Its searches still out. */
+  private readonly out = new StillOut();
+  /** Why the first request the indexer was not asked (it rests, or refused the key) was held back. */
+  private heldBack: string | undefined;
 
-  constructor(private indexer: UsenetIndexer) {}
+  /** `list`: the list its requests are for; without one they are a settings page's. `step`: the searches still out of the
+   *  indexers it is asked beside. */
+  constructor(private indexer: UsenetIndexer, private list?: ListSearch, private step = new StillOut()) {}
 
-  /** A request of this search got no answer (Search memory's miss): true when it timed out, false when it failed. */
-  private missedAnswer(error: { code?: string }): boolean {
+  /** A request of this search got no answer (Search memory's miss): how, in words, when the indexer did not fail: it
+   *  timed out, or the request was never sent. It is not asked again in this search then (`timedOut`). */
+  private missedAnswer(error: { code?: string; name?: string }): string | undefined {
     this.unanswered = true;
-    if (error?.code !== 'ECONNABORTED') return false;
+    const dropped = this.list?.droppedBy(error);
+    if (!dropped && error?.code !== 'ECONNABORTED' && error?.name !== 'TimeoutError') return undefined;
     this.timedOut = true;
-    return true;
+    if (dropped) {
+      this.unsent = true;
+      return 'was not asked: nobody waits for this list any more';
+    }
+    if (error instanceof NoTurnError) {
+      this.unsent = true;
+      if (this.list) this.list.unasked = true;
+      return `had no turn for it within ${this.getTimeoutSeconds()}s: not asked`;
+    }
+    this.silent = true;
+    return `timed out after ${this.getTimeoutSeconds()}s`;
   }
+
+  /** How long (ms) it only waited for its turn in the indexer's line: no part of the indexer's own time. */
+  get waitedMs(): number { return this.out.waitedMs; }
 
   /** Whether every request of this search was answered (none timed out or failed): only then did a way that found
    *  nothing miss, so Search memory forgets it. */
@@ -73,36 +105,65 @@ export class UsenetSearcher {
   }
 
   /** Whether a request of this search was answered: an indexer none of whose requests was (an error, "limit reached",
-   *  a timeout) gave Kaiju Search no answer (backup indexers). */
+   *  a timeout) gave Kaiju Search no answer (backup indexers). A kept answer counts only when no request failed. */
   answeredAny(): boolean {
+    return this.answered > 0 || (this.kept > 0 && this.allAnswered());
+  }
+
+  /** Whether the indexer answered a request since this search began: kept answers alone do not say so. */
+  answersNow(): boolean {
     return this.answered > 0;
+  }
+
+  /** Whether this search was answered without a request of its own (from the search cache, or by another list's
+   *  request), or none of its requests was sent: it says nothing of how fast the indexer is, or whether it answers now. */
+  askedNothing(): boolean {
+    if (this.sent > 0 || this.silent || this.firstFailure !== undefined) return false;
+    return this.unsent || (this.answered + this.kept > 0 && this.allAnswered());
   }
 
   /**
    * Why this indexer's search failed, in words, when it did: none of its requests was answered and one got an error (an
-   * error reply such as a reset key's, an HTTP error, no connection). Undefined when one was answered, or when it only
-   * timed out (`timedOut`). The orchestrator keeps it as the indexer's last search, which Status and the Indexers page
+   * error reply such as a reset key's, an HTTP error, no connection). Undefined when one was answered, or when the others
+   * only timed out (`timedOut`) or were held back as it rests. The orchestrator keeps it as the indexer's last search, which Status and the Indexers page
    * read (these errors were once swallowed as "no results").
    */
   failure(): string | undefined {
     return this.answered === 0 ? this.firstFailure : undefined;
   }
 
-  private noteFailure(error: any): void {
-    this.firstFailure ??= failureWords(error);
+  /** The indexer was asked nothing, as it rests or refused the key: no search of it, failed or not. */
+  notAsked(): boolean {
+    return this.answered === 0 && !this.timedOut && this.firstFailure === undefined && this.heldBack !== undefined;
   }
 
-  /** A search reply's releases. The day's use the indexer reports in it is kept for the Indexers page. */
-  private async parseReply(xml: string) {
-    let parsed;
-    try {
-      parsed = await parseNewznabXmlWithMeta(xml);
-    } catch (err) {
-      throw err instanceof NewznabErrorReply ? err : new Error('the indexer\'s answer was not a Newznab reply', { cause: err });
+  /** Keeps why a request failed; true when it was never sent, which is no error to log. */
+  private noteFailure(error: any): boolean {
+    if (error instanceof IndexerNotAskedError) {
+      if (this.heldBack === undefined) slog(`🧊 ${error.message}`);
+      this.heldBack ??= error.message;
+      return true;
+    }
+    this.firstFailure ??= failureWords(error);
+    return false;
+  }
+
+  /** One page of a search. The day's use the indexer reports in it is kept for the Indexers page, unless the page was
+   *  kept: its numbers are of an earlier time. */
+  private async askPage(params: Record<string, string | number>, page: number, inLine: InLine) {
+    const { list } = this, options = { timeoutMs: this.getTimeoutMs(), page };
+    const { reply, from } = await (list
+      ? list.asking(this.indexer.name, inLine, (forList, stop) => askSearchPage(this.indexer, params, { ...options, for: forList, stop }))
+      : askSearchPage(this.indexer, params, { ...options, for: { what: 'page' } }));
+    slog(from === 'kept' ? '🗃️  The same search was answered in the last 30 minutes: taken from memory' : '✅ Response received');
+    if (from === 'kept') {
+      this.kept++;
+      return reply;
     }
     this.answered++;
-    noteApiLimits(this.indexer.name, parsed.apiLimits);
-    return parsed;
+    if (from === 'sent') this.sent++;
+    noteApiLimits(this.indexer.name, reply.apiLimits);
+    return reply;
   }
 
   // Resolved timeout in ms: SEARCH_TIMEOUT override, else the fixed default (15s).
@@ -120,7 +181,36 @@ export class UsenetSearcher {
     return `[timeout=${this.getTimeoutSeconds()}s]`;
   }
 
-  async search(query: string, category?: string, paginationOverride?: { enabled: boolean; maxPages: number }): Promise<NZBSearchResult[]> {
+  /** A search's releases: its first page, whose failure is the search's, and the further ones while the indexer says
+   *  there are more; one of those that fails ends the paging, with what came kept. */
+  private askPages(params: Record<string, string | number>, further?: boolean, maxExtraPages?: number, keep?: (results: NZBSearchResult[]) => NZBSearchResult[]): Promise<NZBSearchResult[]> {
+    return this.step.during(step => this.out.during(own => this.askEachPage(waits => { step(waits); own(waits); }, params, further, maxExtraPages, keep)));
+  }
+
+  private async askEachPage(inLine: InLine, params: Record<string, string | number>, further = this.indexer.pagination === true, maxExtraPages = this.indexer.maxPages ?? 3, keep?: (results: NZBSearchResult[]) => NZBSearchResult[]): Promise<NZBSearchResult[]> {
+    const { results, total } = await this.askPage(params, 1, inLine);
+    slog(`   📦 Found ${results.length} results${total ? ` (total: ${total})` : ''}`);
+    if (!further || !total) return results;
+    for (let page = 2; page <= maxExtraPages + 1 && results.length < total; page++) {
+      if (this.list?.oneByOne?.enough(this.indexer.name, keep ? keep(results) : results)) break;
+      slog(`   📄 Fetching page ${page} (offset ${results.length})...`);
+      try {
+        const pageData = await this.askPage({ ...params, offset: results.length }, page, inLine);
+        if (pageData.results.length === 0) break;
+        results.push(...pageData.results);
+        slog(`   📄 Page ${page}: +${pageData.results.length} (total so far: ${results.length})`);
+      } catch (pageError: any) {
+        const missed = this.missedAnswer(pageError);
+        if (missed) slog(`⏱️  ${this.indexer.name} pagination page ${page} ${missed}`);
+        else this.noteFailure(pageError); // the first page may have been a kept one: then nothing was answered
+        slog(`   ⚠️  Pagination page ${page} failed: ${pageError.message}`);
+        break;
+      }
+    }
+    return results;
+  }
+
+  async search(query: string, category?: string, paginationOverride?: { enabled: boolean; maxPages: number }, keep?: (results: NZBSearchResult[]) => NZBSearchResult[]): Promise<NZBSearchResult[]> {
     // Every name query leaves for the indexer here, and only in Latin letters: one
     // with another script's letter is dropped, with a step line naming it.
     if (!inLatinLetters(query)) {
@@ -144,63 +234,19 @@ export class UsenetSearcher {
       slog(`🔍 Searching ${this.indexer.name}: ${effectiveUrl} ${this.timeoutLabel()}`);
       slog(`   Query: "${named(query)}", Category: ${category || 'all'}`);
 
-      const ua = userAgent();
-      const local = await indexerIsLocal(this.indexer);
-
-      const response = await timeIndexerPage(this.indexer.name, 1, () => axios.get(effectiveUrl, {
-        params,
-        timeout: this.getTimeoutMs(),
-        headers: { 'User-Agent': ua },
-        ...indexerAxiosOptions(this.indexer.url, local),
-      }));
-
-      slog(`✅ Response received (${response.status}), parsing...`);
-
-      const { results, total } = await this.parseReply(response.data);
-      slog(`   📦 Found ${results.length} results${total ? ` (total: ${total})` : ''}`);
-
-      // Pagination: fetch additional pages if enabled and more results available
-      const paginationEnabled = paginationOverride?.enabled ?? (this.indexer.pagination === true);
-      const maxExtraPages = paginationOverride?.maxPages ?? (this.indexer.maxPages ?? 3);
-      if (paginationEnabled && total && results.length < total) {
-        let currentOffset = results.length;
-
-        for (let page = 2; page <= maxExtraPages + 1 && currentOffset < total; page++) {
-          slog(`   📄 Fetching page ${page} (offset ${currentOffset})...`);
-          try {
-            const pageResponse = await timeIndexerPage(this.indexer.name, page, () => axios.get(effectiveUrl, {
-              params: { ...params, offset: currentOffset },
-              timeout: this.getTimeoutMs(),
-              headers: { 'User-Agent': ua },
-              ...indexerAxiosOptions(this.indexer.url, local),
-            }));
-
-            const pageData = await this.parseReply(pageResponse.data);
-            if (pageData.results.length === 0) break;
-
-            results.push(...pageData.results);
-            currentOffset += pageData.results.length;
-            slog(`   📄 Page ${page}: +${pageData.results.length} (total so far: ${results.length})`);
-          } catch (pageError: any) {
-            if (this.missedAnswer(pageError)) {
-              slog(`⏱️  ${this.indexer.name} pagination page ${page} timed out after ${this.getTimeoutSeconds()}s`);
-            }
-            slog(`   ⚠️  Pagination page ${page} failed: ${pageError.message}`);
-            break;
-          }
-        }
-      }
-
-      return results;
+      return await this.askPages(params, paginationOverride?.enabled ?? (this.indexer.pagination === true), paginationOverride?.maxPages ?? (this.indexer.maxPages ?? 3), keep);
     } catch (error: any) {
-      if (this.missedAnswer(error)) {
-        slog(`⏱️  ${this.indexer.name} timed out after ${this.getTimeoutSeconds()}s`);
-      } else {
-        this.noteFailure(error);
+      const missed = this.missedAnswer(error);
+      if (missed) {
+        slog(`⏱️  ${this.indexer.name} ${missed}`);
+      } else if (!this.noteFailure(error)) {
         console.error(`❌ Search error for ${this.indexer.name}:`);
         if (error.response) {
           console.error(`   Status: ${error.response.status}`);
-          console.error(`   Data: ${named(error.response.data?.substring?.(0, 200))}`);
+          const snippet = typeof error.response.data === 'string'
+            ? cleanIndexerWords(error.response.data, { url: this.indexer.url, finalUrl: finalUrlOf(error.response), params: { apikey: this.indexer.apiKey, q: query }, names: [query], maxChars: 200 })
+            : '';
+          console.error(`   Data: ${named(snippet)}`);
         } else {
           console.error(`   ${error.message}`);
         }
@@ -221,9 +267,10 @@ export class UsenetSearcher {
       if (method === 'text') {
         slog(`🔍 Movie text search for: ${named(title)} ${year || ''}`);
         const query = stripDiacritics(year ? `${title} ${year}` : title);
-        const results = await this.search(query, '2000'); // Category 2000 = Movies
+        const keep = (rs: NZBSearchResult[]) => rs.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
+        const results = await this.search(query, '2000', undefined, keep); // Category 2000 = Movies
         const before = results.length;
-        const filtered = results.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
+        const filtered = keep(results);
         if (before !== filtered.length) {
           const removed = results.filter(r => !nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
           slog(`   🎯 Title filter: ${before} → ${filtered.length} (removed ${removed.length} mismatches)`);
@@ -258,59 +305,12 @@ export class UsenetSearcher {
       }
       slog(`🔍 Searching ${this.indexer.name}: ${effectiveUrl}`);
 
-      const ua = userAgent();
-      const local = await indexerIsLocal(this.indexer);
-
-      const response = await timeIndexerPage(this.indexer.name, 1, () => axios.get(effectiveUrl, {
-        params,
-        timeout: this.getTimeoutMs(),
-        headers: { 'User-Agent': ua },
-        ...indexerAxiosOptions(this.indexer.url, local),
-      }));
-
-      slog(`✅ Response received (${response.status}), parsing...`);
-
-      const { results, total } = await this.parseReply(response.data);
-      slog(`   📦 Found ${results.length} results${total ? ` (total: ${total})` : ''}`);
-
-      // Pagination: fetch additional pages if enabled and more results available
-      const paginationEnabled = this.indexer.pagination === true;
-      const maxExtraPages = this.indexer.maxPages ?? 3;
-      if (paginationEnabled && total && results.length < total) {
-        let currentOffset = results.length;
-
-        for (let page = 2; page <= maxExtraPages + 1 && currentOffset < total; page++) {
-          slog(`   📄 Fetching page ${page} (offset ${currentOffset})...`);
-          try {
-            const pageResponse = await timeIndexerPage(this.indexer.name, page, () => axios.get(effectiveUrl, {
-              params: { ...params, offset: currentOffset },
-              timeout: this.getTimeoutMs(),
-              headers: { 'User-Agent': ua },
-              ...indexerAxiosOptions(this.indexer.url, local),
-            }));
-
-            const pageData = await this.parseReply(pageResponse.data);
-            if (pageData.results.length === 0) break;
-
-            results.push(...pageData.results);
-            currentOffset += pageData.results.length;
-            slog(`   📄 Page ${page}: +${pageData.results.length} (total so far: ${results.length})`);
-          } catch (pageError: any) {
-            if (this.missedAnswer(pageError)) {
-              slog(`⏱️  ${this.indexer.name} pagination page ${page} timed out after ${this.getTimeoutSeconds()}s`);
-            }
-            slog(`   ⚠️  Pagination page ${page} failed: ${pageError.message}`);
-            break;
-          }
-        }
-      }
-
-      return results;
+      return await this.askPages(params);
     } catch (error: any) {
-      if (this.missedAnswer(error)) {
-        slog(`⏱️  ${this.indexer.name} timed out after ${this.getTimeoutSeconds()}s`);
-      } else {
-        this.noteFailure(error);
+      const missed = this.missedAnswer(error);
+      if (missed) {
+        slog(`⏱️  ${this.indexer.name} ${missed}`);
+      } else if (!this.noteFailure(error)) {
         console.error(`❌ Movie search error for ${this.indexer.name}:`);
         if (error.response) {
           console.error(`   Status: ${error.response.status}`);
@@ -395,14 +395,38 @@ export class UsenetSearcher {
         const includeSeasonPacks = wantPacks && !isAbsolute && !isNumber && !isDate && SEARCH_SWITCHES.includeSeasonPacks;
         const includeMultiSeasonPacks = wantPacks && !isAbsolute && !isNumber && !isDate && SEARCH_SWITCHES.includeMultiSeasonPacks;
 
-        const tasks: Promise<NZBSearchResult[]>[] = [];
+        const tasks: (() => Promise<NZBSearchResult[]>)[] = [];
 
         // Primary episode fetch + filter, run as a parallel task alongside
         // pack queries. Wrapped in withSubBuffer so its filter logs render in
         // a contiguous block even though pack-task logs are interleaved.
-        tasks.push(withSubBuffer(`TV text search [${this.indexer.name}] "${named(query)}"`, async () => {
+        tasks.push(() => withSubBuffer(`TV text search [${this.indexer.name}] "${named(query)}"`, async () => {
           slog(`🔍 [${this.indexer.name}] TV text search for: ${named(query)}`);
-          const results = await this.search(query, '5000'); // Category 5000 = TV
+          let dateOk: ((r: NZBSearchResult) => boolean) | undefined;
+          let titleOk: ((r: NZBSearchResult) => boolean) | undefined;
+          let matches: ((r: NZBSearchResult) => boolean) | undefined;
+          if (isDate) {
+            const [y, mo, d] = options!.airedDate!.slice(0, 10).split('-');
+            const requestedDate = new RegExp(`\\b${y}[.\\s_-]?${mo}[.\\s_-]?${d}\\b`);
+            dateOk = (r: NZBSearchResult) => requestedDate.test(r.title);
+            const normExpected = normalizeTitle(title);
+            titleOk = (r: NZBSearchResult): boolean => {
+              const cleaned = matchTitle(r.title);
+              const extractedNorm = normalizeTitle(extractTitleFromRelease(cleaned));
+              return normExpected.length > 0 && extractedNorm.startsWith(normExpected);
+            };
+          } else {
+            const seasonOk = (resultTitle: string): boolean => {
+              if (!isAbsolute) return true;
+              const seasonTokens = extractSeasonTokens(resultTitle);
+              return seasonTokens.length === 0 || seasonTokens.includes(season);
+            };
+            matches = (r: NZBSearchResult) =>
+              nameKeeps(title, matchTitle(r.title), year, country, additionalTitles, titleYear)
+              && seasonOk(r.title);
+          }
+          const keep = (rs: NZBSearchResult[]) => (isDate ? rs.filter(dateOk!).filter(titleOk!) : rs.filter(matches!));
+          const results = await this.search(query, '5000', undefined, keep); // Category 5000 = TV
           const before = results.length;
           let filtered: NZBSearchResult[];
           let removed: NZBSearchResult[];
@@ -416,12 +440,9 @@ export class UsenetSearcher {
             // (e.g. a query for a daily-show title with a specific date can
             // bring back hits from neighbouring dates). Re-verify the requested
             // air date is present in the release title.
-            const [y, mo, d] = options!.airedDate!.slice(0, 10).split('-');
-            const requestedDate = new RegExp(`\\b${y}[.\\s_-]?${mo}[.\\s_-]?${d}\\b`);
-            const dateOk = (r: NZBSearchResult) => requestedDate.test(r.title);
-            const dateFiltered = results.filter(dateOk);
+            const dateFiltered = results.filter(dateOk!);
             if (before !== dateFiltered.length) {
-              const wrongDate = results.filter(r => !dateOk(r));
+              const wrongDate = results.filter(r => !dateOk!(r));
               slog(`   🎯 [${this.indexer.name}] Date filter: ${before} → ${dateFiltered.length} (removed ${wrongDate.length} wrong date${wrongDate.length === 1 ? '' : 's'})`);
               wrongDate.forEach(r => slog(`      ✂️  ${named(r.title)}`));
             }
@@ -431,14 +452,8 @@ export class UsenetSearcher {
             // `Show.<date>.Guest...` is `Show Guest` rather than `Show`.
             // Standard exact-title equality fails; require the alias to be a
             // prefix of the extracted release title instead.
-            const normExpected = normalizeTitle(title);
-            const titleOk = (r: NZBSearchResult): boolean => {
-              const cleaned = matchTitle(r.title);
-              const extractedNorm = normalizeTitle(extractTitleFromRelease(cleaned));
-              return normExpected.length > 0 && extractedNorm.startsWith(normExpected);
-            };
-            filtered = dateFiltered.filter(titleOk);
-            removed = dateFiltered.filter(r => !titleOk(r));
+            filtered = dateFiltered.filter(titleOk!);
+            removed = dateFiltered.filter(r => !titleOk!(r));
             if (dateFiltered.length !== filtered.length) {
               slog(`   🎯 [${this.indexer.name}] Title filter: ${dateFiltered.length} → ${filtered.length} (removed ${removed.length} mismatches)`);
               removed.forEach(r => slog(`      ✂️  ${named(r.title)}`));
@@ -449,16 +464,8 @@ export class UsenetSearcher {
             // non-absolute shows whose absolute query accidentally surfaced
             // wrong-season episodes. Releases without any Sxx token (anime
             // "Show E150" form) still pass.
-            const seasonOk = (resultTitle: string): boolean => {
-              if (!isAbsolute) return true;
-              const seasonTokens = extractSeasonTokens(resultTitle);
-              return seasonTokens.length === 0 || seasonTokens.includes(season);
-            };
-            const matches = (r: NZBSearchResult) =>
-              nameKeeps(title, matchTitle(r.title), year, country, additionalTitles, titleYear)
-              && seasonOk(r.title);
-            filtered = results.filter(matches);
-            removed = results.filter(r => !matches(r));
+            filtered = results.filter(matches!);
+            removed = results.filter(r => !matches!(r));
             if (before !== filtered.length) {
               slog(`   🎯 [${this.indexer.name}] Title filter: ${before} → ${filtered.length} (removed ${removed.length} mismatches)`);
               removed.forEach(r => slog(`      ✂️  ${named(r.title)}`));
@@ -467,47 +474,12 @@ export class UsenetSearcher {
           return filtered;
         }));
 
-        if (includeSeasonPacks) {
-          const seasonPackPagination = buildSeasonPackPaginationMaxPages(SEARCH_SWITCHES);
-          const packQuery = stripDiacritics(`${title} S${s}`);
-          tasks.push(withSubBuffer(`Season pack [${this.indexer.name}]: ${named(packQuery)}`, async () => {
-            slog(`🔍 [${this.indexer.name}] Season pack search for: ${named(packQuery)}`);
-            const packResults = await this.search(packQuery, '5000', seasonPackPagination);
-            const packBefore = packResults.length;
-            const titleMatched = packResults.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
-            const filteredPacks = keptFromSeasonSearch(titleMatched, season, episode, episodesInSeason);
-            if (packBefore !== filteredPacks.length) {
-              const keptLinks = new Set(filteredPacks.map(p => p.link));
-              const removedPacks = packResults.filter(r => !keptLinks.has(r.link));
-              slog(`   📦 [${this.indexer.name}] Season pack filter: ${packBefore} → ${filteredPacks.length} (removed ${removedPacks.length} mismatches)`);
-              removedPacks.forEach(r => slog(`      ✂️  ${named(r.title)}`));
-            }
-            if (filteredPacks.length > 0) {
-              slog(`   📦 [${this.indexer.name}] Found ${filteredPacks.length} season packs and multi-episode files${episodesInSeason ? ` (${episodesInSeason} eps/season, est. size per ep)` : ' (full pack size, episode count unknown)'}`);
-            }
-            return filteredPacks;
-          }));
-        }
+        tasks.push(...this.buildPackTasks({
+          title, season, episode, episodesInSeason, year, country, additionalTitles, titleYear,
+          includeSeasonPacks, includeMultiSeasonPacks, subBuffer: 'withIndexer', logStart: true, detailedSeasonLog: true,
+        }));
 
-        if (season > 1 && includeMultiSeasonPacks) {
-          const fanoutPagination = buildSeriesPackPaginationMaxPages(SEARCH_SWITCHES);
-          const fanoutQuery = stripDiacritics(`${title} S01`);
-          tasks.push(withSubBuffer(`Multi-season fanout [${this.indexer.name}]: ${named(fanoutQuery)}`, async () => {
-            slog(`🔍 [${this.indexer.name}] Multi-season fanout query: ${named(fanoutQuery)}`);
-            const fanoutResults = await this.search(fanoutQuery, '5000', fanoutPagination);
-            const fanoutMatched = fanoutResults.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
-            const fanoutPacks = tagSeasonPack(fanoutMatched, season, episodesInSeason);
-            if (fanoutResults.length !== fanoutPacks.length) {
-              slog(`   📦 [${this.indexer.name}] Multi-season fanout filter: ${fanoutResults.length} → ${fanoutPacks.length}`);
-            }
-            if (fanoutPacks.length > 0) {
-              slog(`   📦 [${this.indexer.name}] Found ${fanoutPacks.length} multi-season pack(s) covering S${season}`);
-            }
-            return fanoutPacks;
-          }));
-        }
-
-        const allArrays = await Promise.all(tasks);
+        const allArrays = await runSearches(tasks, this.list?.oneByOne, got => [this.indexer.name, got]);
         return allArrays.flat();
       }
 
@@ -539,121 +511,41 @@ export class UsenetSearcher {
       }
       slog(`🔍 Searching ${this.indexer.name}: ${effectiveUrl}`);
 
-      const ua = userAgent();
-      const local = await indexerIsLocal(this.indexer);
-
       // Absorb timeout on the main request so the outer flow still reaches the
       // season-pack block below. A season-pack query is semantically a different
       // search (`S01` vs `S01E01`), not a retry, it deserves its own attempt
       // even when the episode search timed out. Pack queries below recurse
       // through `this.search()`.
       let results: NZBSearchResult[] = [];
-      let total: number | undefined;
       try {
-        const response = await timeIndexerPage(this.indexer.name, 1, () => axios.get(effectiveUrl, {
-          params,
-          timeout: this.getTimeoutMs(),
-          headers: { 'User-Agent': ua },
-          ...indexerAxiosOptions(this.indexer.url, local),
-        }));
-
-        slog(`✅ Response received (${response.status}), parsing...`);
-
-        const parsed = await this.parseReply(response.data);
-        results = parsed.results;
-        total = parsed.total;
-        slog(`   📦 Found ${results.length} results${total ? ` (total: ${total})` : ''}`);
+        results = await this.askPages(params);
       } catch (error: any) {
-        if (this.missedAnswer(error)) {
-          slog(`⏱️  ${this.indexer.name} timed out after ${this.getTimeoutSeconds()}s`);
-          // results stays []; outer flow continues to pagination + season-pack
+        const missed = this.missedAnswer(error);
+        if (missed) {
+          slog(`⏱️  ${this.indexer.name} ${missed}`);
+          // results stays []; outer flow continues to season-pack
         } else {
           throw error; // bubble non-timeout errors to the outer catch
         }
       }
 
-      // Pagination: fetch additional pages if enabled and more results available
-      const paginationEnabled = this.indexer.pagination === true;
-      const maxExtraPages = this.indexer.maxPages ?? 3;
-      if (paginationEnabled && total && results.length < total) {
-        let currentOffset = results.length;
-
-        for (let page = 2; page <= maxExtraPages + 1 && currentOffset < total; page++) {
-          slog(`   📄 Fetching page ${page} (offset ${currentOffset})...`);
-          try {
-            const pageResponse = await timeIndexerPage(this.indexer.name, page, () => axios.get(effectiveUrl, {
-              params: { ...params, offset: currentOffset },
-              timeout: this.getTimeoutMs(),
-              headers: { 'User-Agent': ua },
-              ...indexerAxiosOptions(this.indexer.url, local),
-            }));
-
-            const pageData = await this.parseReply(pageResponse.data);
-            if (pageData.results.length === 0) break;
-
-            results.push(...pageData.results);
-            currentOffset += pageData.results.length;
-            slog(`   📄 Page ${page}: +${pageData.results.length} (total so far: ${results.length})`);
-          } catch (pageError: any) {
-            if (this.missedAnswer(pageError)) {
-              slog(`⏱️  ${this.indexer.name} pagination page ${page} timed out after ${this.getTimeoutSeconds()}s`);
-            }
-            slog(`   ⚠️  Pagination page ${page} failed: ${pageError.message}`);
-            break;
-          }
-        }
-      }
-
-      const packTasks: Promise<NZBSearchResult[]>[] = [];
       const wantPacks = options?.includePacks !== false;
+      const packTasks = title ? this.buildPackTasks({
+        title, season, episode, episodesInSeason, year, country, additionalTitles, titleYear,
+        includeSeasonPacks: wantPacks && SEARCH_SWITCHES.includeSeasonPacks && !!episodesInSeason,
+        includeMultiSeasonPacks: wantPacks && SEARCH_SWITCHES.includeMultiSeasonPacks,
+        subBuffer: 'none', logStart: true,
+      }) : [];
 
-      const includeSeasonPacks = wantPacks && SEARCH_SWITCHES.includeSeasonPacks;
-      if (includeSeasonPacks && episodesInSeason && title) {
-        const seasonPackPagination = buildSeasonPackPaginationMaxPages(SEARCH_SWITCHES);
-        const sp = season.toString().padStart(2, '0');
-        const packQuery = stripDiacritics(`${title} S${sp}`);
-        slog(`🔍 [${this.indexer.name}] Season pack search for: ${named(packQuery)}`);
-        packTasks.push((async () => {
-          const packResults = await this.search(packQuery, '5000', seasonPackPagination);
-          const titleMatched = packResults.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
-          const filteredPacks = keptFromSeasonSearch(titleMatched, season, episode, episodesInSeason);
-          if (packResults.length !== filteredPacks.length) {
-            const keptLinks = new Set(filteredPacks.map(p => p.link));
-            const removedPacks = packResults.filter(r => !keptLinks.has(r.link));
-            slog(`   📦 [${this.indexer.name}] Season pack filter: ${packResults.length} → ${filteredPacks.length} (removed ${removedPacks.length} mismatches)`);
-            removedPacks.forEach(r => slog(`      ✂️  ${named(r.title)}`));
-          }
-          if (filteredPacks.length > 0) slog(`   📦 [${this.indexer.name}] Found ${filteredPacks.length} season packs and multi-episode files`);
-          return filteredPacks;
-        })());
-      }
-
-      const includeMultiSeasonPacks = wantPacks && SEARCH_SWITCHES.includeMultiSeasonPacks;
-      if (season > 1 && includeMultiSeasonPacks && title) {
-        const fanoutPagination = buildSeriesPackPaginationMaxPages(SEARCH_SWITCHES);
-        const fanoutQuery = stripDiacritics(`${title} S01`);
-        slog(`🔍 [${this.indexer.name}] Multi-season fanout query: ${named(fanoutQuery)}`);
-        packTasks.push((async () => {
-          const fanoutResults = await this.search(fanoutQuery, '5000', fanoutPagination);
-          const fanoutMatched = fanoutResults.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
-          const fanoutPacks = tagSeasonPack(fanoutMatched, season, episodesInSeason);
-          if (fanoutResults.length !== fanoutPacks.length) {
-            slog(`   📦 [${this.indexer.name}] Multi-season fanout filter: ${fanoutResults.length} → ${fanoutPacks.length}`);
-          }
-          if (fanoutPacks.length > 0) slog(`   📦 [${this.indexer.name}] Found ${fanoutPacks.length} multi-season pack(s) covering S${season}`);
-          return fanoutPacks;
-        })());
-      }
-
-      const packResultsArrays = await Promise.all(packTasks);
+      const packResultsArrays = this.list?.oneByOne?.enough(this.indexer.name, results) ? [] : await runSearches(packTasks, this.list?.oneByOne, got => [this.indexer.name, got]);
       for (const arr of packResultsArrays) results.push(...arr);
 
       return results;
     } catch (error: any) {
-      if (this.missedAnswer(error)) {
-        slog(`⏱️  ${this.indexer.name} timed out after ${this.getTimeoutSeconds()}s`);
-      } else {
-        this.noteFailure(error);
+      const missed = this.missedAnswer(error);
+      if (missed) {
+        slog(`⏱️  ${this.indexer.name} ${missed}`);
+      } else if (!this.noteFailure(error)) {
         console.error(`❌ TV search error for ${this.indexer.name}:`);
         if (error.response) {
           console.error(`   Status: ${error.response.status}`);
@@ -691,45 +583,81 @@ export class UsenetSearcher {
     const isDate = options?.numberingScheme === 'date';
     if (isAbsolute || isDate) return [];
 
-    const s = season.toString().padStart(2, '0');
-    const packTasks: Promise<NZBSearchResult[]>[] = [];
+    const packTasks = this.buildPackTasks({
+      title, season, episode, episodesInSeason, year, country, additionalTitles, titleYear,
+      includeSeasonPacks: SEARCH_SWITCHES.includeSeasonPacks && !!episodesInSeason,
+      includeMultiSeasonPacks: SEARCH_SWITCHES.includeMultiSeasonPacks,
+      subBuffer: 'plain', logStart: false,
+    });
 
-    const includeSeasonPacks = SEARCH_SWITCHES.includeSeasonPacks;
-    if (includeSeasonPacks && episodesInSeason) {
+    const arrays = await runSearches(packTasks, this.list?.oneByOne, got => [this.indexer.name, got]);
+    return arrays.flat();
+  }
+
+  /** Builds season-pack and multi-season-fanout search tasks shared across TV text, TV ID, and standalone pack searches. */
+  private buildPackTasks(opts: {
+    title: string;
+    season: number;
+    episode: number;
+    episodesInSeason: number | undefined;
+    year: string | undefined;
+    country: string | undefined;
+    additionalTitles: string[] | undefined;
+    titleYear: string | undefined;
+    includeSeasonPacks: boolean;
+    includeMultiSeasonPacks: boolean;
+    subBuffer: 'none' | 'plain' | 'withIndexer';
+    logStart: boolean;
+    detailedSeasonLog?: boolean;
+  }): (() => Promise<NZBSearchResult[]>)[] {
+    const { title, season, episode, episodesInSeason, year, country, additionalTitles, titleYear, includeSeasonPacks, includeMultiSeasonPacks, subBuffer, logStart, detailedSeasonLog } = opts;
+    const tasks: (() => Promise<NZBSearchResult[]>)[] = [];
+    const wrap = (label: string, fn: () => Promise<NZBSearchResult[]>) =>
+      (subBuffer === 'none' ? fn() : withSubBuffer(label, fn));
+
+    if (includeSeasonPacks) {
       const seasonPackPagination = buildSeasonPackPaginationMaxPages(SEARCH_SWITCHES);
+      const s = season.toString().padStart(2, '0');
       const packQuery = stripDiacritics(`${title} S${s}`);
-      packTasks.push(withSubBuffer(`Season pack: ${named(packQuery)}`, async () => {
-        const packResults = await this.search(packQuery, '5000', seasonPackPagination);
-        const titleMatched = packResults.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
-        const filteredPacks = keptFromSeasonSearch(titleMatched, season, episode, episodesInSeason);
+      const keepPacks = (rs: NZBSearchResult[]) => keptFromSeasonSearch(rs.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear)), season, episode, episodesInSeason);
+      const label = subBuffer === 'withIndexer' ? `Season pack [${this.indexer.name}]: ${named(packQuery)}` : `Season pack: ${named(packQuery)}`;
+      tasks.push(() => wrap(label, async () => {
+        if (logStart) slog(`🔍 [${this.indexer.name}] Season pack search for: ${named(packQuery)}`);
+        const packResults = await this.search(packQuery, '5000', seasonPackPagination, keepPacks);
+        const filteredPacks = keepPacks(packResults);
         if (packResults.length !== filteredPacks.length) {
           const keptLinks = new Set(filteredPacks.map(p => p.link));
           const removedPacks = packResults.filter(r => !keptLinks.has(r.link));
           slog(`   📦 [${this.indexer.name}] Season pack filter: ${packResults.length} → ${filteredPacks.length} (removed ${removedPacks.length} mismatches)`);
           removedPacks.forEach(r => slog(`      ✂️  ${named(r.title)}`));
         }
-        if (filteredPacks.length > 0) slog(`   📦 [${this.indexer.name}] Found ${filteredPacks.length} season packs and multi-episode files`);
+        if (filteredPacks.length > 0) {
+          const suffix = detailedSeasonLog ? (episodesInSeason ? ` (${episodesInSeason} eps/season, est. size per ep)` : ' (full pack size, episode count unknown)') : '';
+          slog(`   📦 [${this.indexer.name}] Found ${filteredPacks.length} season packs and multi-episode files${suffix}`);
+        }
         return filteredPacks;
       }));
     }
 
-    const includeMultiSeasonPacks = SEARCH_SWITCHES.includeMultiSeasonPacks;
     if (season > 1 && includeMultiSeasonPacks) {
       const fanoutPagination = buildSeriesPackPaginationMaxPages(SEARCH_SWITCHES);
       const fanoutQuery = stripDiacritics(`${title} S01`);
-      packTasks.push(withSubBuffer(`Multi-season fanout: ${named(fanoutQuery)}`, async () => {
-        const fanoutResults = await this.search(fanoutQuery, '5000', fanoutPagination);
-        const fanoutMatched = fanoutResults.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear));
-        const fanoutPacks = tagSeasonPack(fanoutMatched, season, episodesInSeason);
+      const keepFanout = (rs: NZBSearchResult[]) => tagSeasonPack(rs.filter(r => nameKeeps(title, r.title, year, country, additionalTitles, titleYear)), season, episodesInSeason);
+      const label = subBuffer === 'withIndexer' ? `Multi-season fanout [${this.indexer.name}]: ${named(fanoutQuery)}` : `Multi-season fanout: ${named(fanoutQuery)}`;
+      tasks.push(() => wrap(label, async () => {
+        if (logStart) slog(`🔍 [${this.indexer.name}] Multi-season fanout query: ${named(fanoutQuery)}`);
+        const fanoutResults = await this.search(fanoutQuery, '5000', fanoutPagination, keepFanout);
+        const fanoutPacks = keepFanout(fanoutResults);
         if (fanoutResults.length !== fanoutPacks.length) {
           slog(`   📦 [${this.indexer.name}] Multi-season fanout filter: ${fanoutResults.length} → ${fanoutPacks.length}`);
         }
-        if (fanoutPacks.length > 0) slog(`   📦 [${this.indexer.name}] Found ${fanoutPacks.length} multi-season pack(s) covering S${season}`);
+        if (fanoutPacks.length > 0) {
+          slog(`   📦 [${this.indexer.name}] Found ${fanoutPacks.length} multi-season pack(s) covering S${season}`);
+        }
         return fanoutPacks;
       }));
     }
 
-    const arrays = await Promise.all(packTasks);
-    return arrays.flat();
+    return tasks;
   }
 }

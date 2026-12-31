@@ -12,6 +12,8 @@ import path from 'node:path';
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import express from 'express';
 import { redirectConfigDir } from './redirect-config.ts';
+import { captureLogs } from './capture-logs.ts';
+import { noneRests } from './local-indexers.ts';
 import { badSource, standInReactor, until, type PrepareAnswer } from './stand-in-reactor.ts';
 
 const redirected = redirectConfigDir('ck-hunt-order-');
@@ -32,7 +34,7 @@ const { handleStream } = await import('../../src/play/streamHandler.ts');
 const { createPlayStreamRoutes } = await import('../../src/routes/play.ts');
 const { clearRegenerationGroups, getRegenerationGroup } = await import('../../src/play/regeneration.ts');
 const { forgetDeadSources } = await import('../../src/play/sourceMemory.ts');
-const { cacheNzbContent } = await import('../../src/health/nzbContentCache.ts');
+const { cacheNzbContent, clearNzbCache } = await import('../../src/health/nzbContentCache.ts');
 const { decodeTileEnvelope } = await import('../../src/play/redirectHelpers.ts');
 const { grabTimes } = await import('../../src/backends/nzbGrab.ts');
 const { getSessionPromise } = await import('../../src/play/playEntry.ts');
@@ -79,9 +81,9 @@ const interceptor = axios.interceptors.request.use((cfg: InternalAxiosRequestCon
 });
 
 interface Offered { title: string; size: number; /** Found by this search only: an odd name by the title's ID, a maybe by its name (an ID find the loose rule fits is sure). */ by?: 'id' | 'name' }
-interface IndexerSays { backup?: boolean; /** Its search answers wait for `release()`. */ held?: boolean; /** How it answers the grab of an NZB, when not with the NZB. */ grab?: (title: string) => number | undefined; /** These releases' NZBs wait for `releaseNzbs()`. */ heldNzbs?: string[]; /** The first grab gets no answer at all, or one that stops halfway. */ firstGrab?: 'silent' | 'stops'; /** Its feed names this address for every NZB, in place of its own. */ linksTo?: string }
+interface IndexerSays { backup?: boolean; backupLevel?: number; /** Its search answers wait for `release()`. */ held?: boolean; /** How it answers the grab of an NZB, when not with the NZB. */ grab?: (title: string) => number | undefined; /** These releases' NZBs wait for `releaseNzbs()`. */ heldNzbs?: string[]; /** The first grab gets no answer at all, or one that stops halfway. */ firstGrab?: 'silent' | 'stops'; /** Its feed names this address for every NZB, in place of its own. */ linksTo?: string; /** Its number of downloads for an Ambush (0: no limit); absent: the app's 3. */ ambushGrabs?: number }
 /** An indexer that has `offered`. `grabbed`: the releases whose NZB it was asked for, in order. */
-async function makeIndexer(name: string, offered: Offered[], { backup = false, held = false, grab = () => undefined, heldNzbs = [], firstGrab, linksTo }: IndexerSays = {}) {
+async function makeIndexer(name: string, offered: Offered[], { backup = false, backupLevel, held = false, grab = () => undefined, heldNzbs = [], firstGrab, linksTo, ambushGrabs }: IndexerSays = {}) {
   const grabbed: string[] = [], waiting: (() => void)[] = [], waitingNzbs: (() => void)[] = [];
   let asked = 0, holds = held, holdsNzbs = true;
   const base = await listen((req, res) => {
@@ -113,7 +115,7 @@ async function makeIndexer(name: string, offered: Offered[], { backup = false, h
     up: () => new Promise<void>(done => server.listen(port, '127.0.0.1', done)),
     release() { holds = false; waiting.splice(0).forEach(send => send()); },
     releaseNzbs() { holdsNzbs = false; waitingNzbs.splice(0).forEach(send => send()); },
-    entry: { name, url: `${base}/api`, apiKey: 'k', enabled: true, ...(backup ? { backup: true } : {}), caps: { version: 2, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q'] } },
+    entry: { name, url: `${base}/api`, apiKey: 'k', enabled: true, ...(backup ? { backup: true, ...(backupLevel ? { backupLevel } : {}) } : {}), ...(ambushGrabs !== undefined ? { rateLimits: { ambushGrabs } } : {}), caps: { version: 2, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q'] } },
   };
 }
 
@@ -136,6 +138,7 @@ const hunting = (candidateCount: number, ambush = false) => {
   configData.play = { ...playDefaults, whenToResolve: ambush ? 'on-results' : 'on-tile-selection' };
 };
 beforeEach(() => {
+  noneRests();
   clearSearchCache();
   clearRegenerationGroups();
   forgetDeadSources();
@@ -220,6 +223,63 @@ test('a list from the shared cache offers the backups to its hunt: a second Devi
   forgetDeadSources();
   assert.equal(await plays((await listOf(id))[0].url), good);
   assert.equal(backup.asked, asks);
+});
+
+test('a hunt whose every sure Source failed asks a backup that does not answer: another Device profile asks it again', async () => {
+  const { id, r } = film('Silver Causeway');
+  const bad = r('AAAA'), good = r('BBBB');
+  reactorSays.set(bad, DEAD);
+  const main = await makeIndexer('Main', [{ title: bad, size: 20 }]);
+  const backup = await makeIndexer('Backup', [{ title: good, size: 12 }], { backup: true });
+  const entries = await search(id, [main, backup]);
+  await backup.down();
+  assert.equal(await plays(entries[0].url), undefined, 'the failure video');
+  const asked = main.asked;
+  await backup.up();
+  forgetDeadSources();
+  assert.equal(await plays((await listOf(id, TV))[0].url), good);
+  assert.equal(main.asked, asked, 'the list came from the cache');
+});
+
+test('a hunt whose every sure Source failed goes on through the Backups in their order, and stops at the first that plays', async () => {
+  const { id, r, maybe } = film('Lantern Quay');
+  const bad = r('AAAA'), unsure = maybe('MMMM'), badToo = r('BBBB'), good = r('CCCC');
+  reactorSays.set(bad, DEAD).set(badToo, DEAD);
+  const main = await makeIndexer('Main', [{ title: bad, size: 20 }, { title: unsure, size: 15, by: 'name' }]);
+  const one = await makeIndexer('One', [{ title: badToo, size: 12 }], { backup: true });
+  const two = await makeIndexer('Two', [{ title: good, size: 8 }], { backup: true, backupLevel: 2 });
+  const three = await makeIndexer('Three', [{ title: r('DDDD'), size: 6 }], { backup: true, backupLevel: 3 });
+  const entries = await search(id, [main, three, two, one]);
+  assert.equal(one.asked, 0);
+  const from = reactor.prepares.length;
+  assert.equal(await plays(entries[0].url), good);
+  assert.deepEqual(triedSince(from).filter(t => t !== unsure), [bad, badToo, good]);
+  assert.equal(three.asked, 0);
+});
+
+test('a list that needed Backup 1, whose sure Source then fails: the hunt asks Backup 2', async () => {
+  const { id, r, maybe } = film('Harvest Pier');
+  const bad = r('AAAA'), good = r('BBBB');
+  reactorSays.set(bad, DEAD);
+  const one = await makeIndexer('One', [{ title: bad, size: 12 }], { backup: true });
+  const two = await makeIndexer('Two', [{ title: good, size: 8 }], { backup: true, backupLevel: 2 });
+  const main = await makeIndexer('Main', [{ title: maybe('MMMM'), size: 15, by: 'name' }]);
+  await search(id, [main, one, two]);
+  await until(() => one.asked === main.asked, 'Backup 1 is asked every way'); // the list goes out at its first sure Source
+  assert.equal(two.asked, 0);
+  const asks = one.asked;
+  assert.equal(await plays((await listOf(id, TV))[0].url), good, 'another Biome, from the cache');
+  assert.equal(one.asked, asks, 'only the one that is left was asked');
+});
+
+test('a hunt whose Backup 1 has nothing new asks Backup 2, and with none left plays the maybe', async () => {
+  const { id, r, maybe } = film('Orchard Tunnel');
+  const bad = r('AAAA'), unsure = maybe('MMMM');
+  reactorSays.set(bad, DEAD);
+  const one = await makeIndexer('One', [{ title: bad, size: 20 }], { backup: true }), two = await makeIndexer('Two', [], { backup: true, backupLevel: 2 });
+  const entries = await search(id, [await makeIndexer('Main', [{ title: bad, size: 20 }, { title: unsure, size: 15, by: 'name' }]), one, two]);
+  assert.equal(await plays(entries[0].url), unsure);
+  assert.ok(one.asked > 0 && two.asked > 0);
 });
 
 test('a clicked entry of a list from the shared cache asks the backups too', async () => {
@@ -651,12 +711,12 @@ test('over a self-redirect on a maybe that came back, a sure Release below it th
   assert.deepEqual(checks(from, [sure, unjudged]), [1, 1]);
 });
 
-// The NZB kept for the check can be gone from memory when the prepare asks for it. The indexer is asked again, and its
+// The NZB kept for the check can be gone when the prepare asks for it. The indexer is asked again, and its
 // link may be gone by then: that is its own link's fault, as at the first grab.
 for (const clicked of [false, true]) {
   const who = clicked ? 'a clicked entry\'s hunt' : 'Pulse Hunt';
   const start = (entries: Entry[], title: string) => plays((clicked ? entryOf(entries, title) : entries[0]).url);
-  /** An indexer hands over the NZB once, then its link is gone; the check is held until the kept NZB has left memory.
+  /** An indexer hands over the NZB once, then its link is gone; the check is held until the kept NZB is gone.
    *  Names of their own: an indexer other tests have timed would be asked first. */
   const goneAtPrepare = async (title: string) => {
     let pass!: (a: PrepareAnswer) => void;
@@ -666,7 +726,7 @@ for (const clicked of [false, true]) {
     const from = reactor.prepares.length;
     const forgetNzb = async () => {
       await until(() => triedSince(from).includes(title), 'the check is under way');
-      for (let i = 0; i < 50; i++) cacheNzbContent(`http://other.invalid/${title}/${i}`, 'x'); // the most NZBs kept
+      await clearNzbCache();
       pass({});
       reactorSays.delete(title);
     };
@@ -888,10 +948,10 @@ test('one showing makes 30 downloads in all: a press after an Ambush that ran ou
   hunting(3, true);
   const { id, r } = film('Thirty Windows');
   const titles = Array.from({ length: 34 }, (_, i) => r(`W${String(i).padStart(3, '0')}`));
-  const main = await makeIndexer('Main', titles.map((title, i) => ({ title, size: 60 - i })), { grab: () => 404 });
+  const main = await makeIndexer('Main', titles.map((title, i) => ({ title, size: 60 - i })), { grab: () => 404, ambushGrabs: 0 });
   const entries = await search(id, [main]);
   await getSessionPromise(keyOf(entries))?.catch(() => {});
-  assert.equal(main.grabbed.length, 30, 'the Ambush');
+  assert.equal(main.grabbed.length, 30, 'the Ambush, held to no number of its own');
   const last = entryOf(entries, titles[33]);
   assert.equal(await plays(last.url), undefined);
   assert.equal(main.grabbed.length, 30, 'the press on its list is the same showing');
@@ -948,7 +1008,7 @@ test('leaving the player while a copy is being prepared: it finishes, and is rea
   const player = new AbortController();
   const pressed = fetch(entries[0].url, { redirect: 'manual', signal: player.signal }).catch(() => undefined);
   await until(() => triedSince(from).includes(one), 'the first is checked');
-  for (let i = 0; i < 50; i++) cacheNzbContent(`http://other.invalid/exit/${i}`, 'x'); // the most NZBs kept
+  await clearNzbCache();
   held.push(one);
   pass({});
   await until(() => main.grabbed.length === 2, 'the copy is being prepared');
@@ -1166,7 +1226,7 @@ test('one showing makes 30 downloads in all: the Ambush\'s 30th, clicked while i
   const last = titles[29];
   let answer!: (a: PrepareAnswer) => void;
   reactorSays.set(last, new Promise<PrepareAnswer>(resolve => { answer = resolve; }));
-  const main = await makeIndexer('Main', titles.map((title, i) => ({ title, size: 60 - i })), { grab: title => (title === last ? undefined : 404) });
+  const main = await makeIndexer('Main', titles.map((title, i) => ({ title, size: 60 - i })), { grab: title => (title === last ? undefined : 404), ambushGrabs: 0 });
   const from = reactor.prepares.length;
   const entries = await search(id, [main]);
   await until(() => triedSince(from).includes(last), 'the Ambush checks its 30th');
@@ -1187,7 +1247,7 @@ for (const again of ['a click on what the Ambush is downloading', 'a title opene
     const [first] = titles;
     let answer!: (a: PrepareAnswer) => void;
     reactorSays.set(first, new Promise<PrepareAnswer>(resolve => { answer = resolve; }));
-    const main = await makeIndexer('Main', titles.map((title, i) => ({ title, size: 60 - i })), { grab: title => (title === first ? undefined : 404), heldNzbs: clicks ? [first] : [] });
+    const main = await makeIndexer('Main', titles.map((title, i) => ({ title, size: 60 - i })), { grab: title => (title === first ? undefined : 404), heldNzbs: clicks ? [first] : [], ambushGrabs: 0 });
     const from = reactor.prepares.length;
     let entries = await search(id, [main]);
     await until(() => main.grabbed.length === 1, 'the Ambush is downloading the first');
@@ -1232,3 +1292,128 @@ for (const waiting of [false, true]) {
     assert.ok(!main.grabbed.includes(below), 'no other Source is tried');
   });
 }
+
+/** The title's Ambush came to its end, whatever it found. */
+const ambushOver = async (entries: Entry[]) => { await getSessionPromise(keyOf(entries))?.catch(() => {}); };
+const GONE = () => 404;
+
+test('an Ambush downloads 3 NZBs from an indexer and ends: no backup asked, no failure, the rest not dead, and a press goes on where it was', async () => {
+  hunting(3, true);
+  const { id, r } = film('Three Lanterns');
+  const titles = Array.from({ length: 10 }, (_, i) => r(`T${i}`));
+  const good = titles[6];
+  const main = await makeIndexer('Main', offer(titles), { grab: title => (title === good ? undefined : 404) });
+  const backup = await makeIndexer('Backup', [{ title: r('BACK'), size: 1 }], { backup: true });
+  let entries: Entry[] = [];
+  const said = await captureLogs(async () => { entries = await search(id, [main, backup]); await ambushOver(entries); });
+  assert.deepEqual([...main.grabbed].sort(), titles.slice(0, 3));
+  assert.equal(backup.asked, 0);
+  assert.doesNotMatch(said, /play_failed|Exhausted|error/i);
+  assert.match(said, /Ambush ended/);
+  await ambushOver(await listOf(id));
+  assert.equal(main.grabbed.length, 3, 'the title opened again is the same showing');
+  const again = await listOf(id);
+  assert.deepEqual(listed(again), titles.slice(3), 'those not tried are not dead');
+
+  assert.equal(await plays(again[0].url), good);
+  assert.equal(new Set(main.grabbed).size, main.grabbed.length, 'none twice');
+  assert.deepEqual([...main.grabbed].sort().slice(0, 7), titles.slice(0, 7));
+  assert.equal(backup.asked, 0);
+});
+
+test('what an Ambush downloaded counts in the 30 of the press after it, and the next showing\'s Ambush starts at 0', async () => {
+  hunting(3, true);
+  const { id, r } = film('Thirty Lanterns');
+  const titles = Array.from({ length: 40 }, (_, i) => r(`K${String(i).padStart(3, '0')}`));
+  const main = await makeIndexer('Main', titles.map((title, i) => ({ title, size: 60 - i })), { grab: GONE });
+  const entries = await search(id, [main]);
+  await ambushOver(entries);
+  assert.equal(main.grabbed.length, 3);
+  assert.equal(await plays(entries[0].url), undefined);
+  assert.equal(main.grabbed.length, 30);
+  await ambushOver(await listOf(id));
+  assert.equal(main.grabbed.length, 33);
+});
+
+test('an indexer at its number is passed by: the Release is taken from another one, and is ready before a press', async () => {
+  hunting(1, true);
+  const { id, r } = film('Second Lantern');
+  const titles = ['A', 'B', 'C', 'D'].map(g => r(g));
+  const shared = titles[3];
+  const main = await makeIndexer('Main', offer(titles), { grab: title => (title === shared ? undefined : 404) });
+  const second = await makeIndexer('Second', offer(titles).slice(3));
+  const entries = await search(id, [main, second]);
+  assert.equal((await getSessionPromise(keyOf(entries)))?.sourceTitle, shared);
+  assert.deepEqual([main.grabbed, second.grabbed], [titles.slice(0, 3), [shared]]);
+});
+
+test('an indexer with a number of its own follows it', async () => {
+  hunting(3, true);
+  const { id, r } = film('Own Lantern');
+  const titles = Array.from({ length: 8 }, (_, i) => r(`N${i}`));
+  const main = await makeIndexer('Main', offer(titles), { grab: GONE, ambushGrabs: 5 });
+  await ambushOver(await search(id, [main]));
+  assert.deepEqual([...main.grabbed].sort(), titles.slice(0, 5));
+});
+
+for (const pressed of ['Pulse Hunt', 'a list entry'] as const) {
+  test(`a press of ${pressed} lifts the number for an Ambush under way, which goes on`, async () => {
+    hunting(3, true);
+    const { id, r } = film(pressed === 'Pulse Hunt' ? 'Pressed Lantern' : 'Clicked Lantern');
+    const titles = Array.from({ length: 6 }, (_, i) => r(`P${i}`));
+    const [slow, good] = [titles[2], titles[5]];
+    const main = await makeIndexer('Main', offer(titles), { grab: title => (title === good ? undefined : 404), heldNzbs: [slow] });
+    const entries = await search(id, [main]);
+    await until(() => main.grabbed.length === 3, 'the Ambush made its 3 downloads');
+    await aMoment();
+    assert.equal(main.grabbed.length, 3, 'two are gone, one is on its way: no other is asked for');
+    const played = plays((pressed === 'Pulse Hunt' ? entries[0] : entryOf(entries, good)).url);
+    await until(() => main.grabbed.includes(titles[3]), 'the hunt goes on while the slow one is still on its way');
+    main.releaseNzbs();
+    assert.equal(await played, good);
+    assert.equal(main.grabbed.filter(t => t === slow).length, 1);
+  });
+}
+
+test('a press lifts the number while a maybe is there from memory: the sure Source that waited is asked for first', async () => {
+  const { id, r, maybe } = film('Patient Lantern');
+  const [gone, ...sure] = Array.from({ length: 4 }, (_, i) => r(`S${i}`)), ready = maybe('READY');
+  const other = await makeIndexer('Other', [{ title: ready, size: 5, by: 'name' }]);
+  assert.equal(await plays(entryOf(await search(id, [other]), ready).url), ready);
+  hunting(3, true);
+  let answer!: (a: PrepareAnswer) => void;
+  for (const title of sure.slice(0, 2)) reactorSays.set(title, new Promise<PrepareAnswer>(resolve => { const before = answer; answer = a => { before?.(a); resolve(a); }; }));
+  const main = await makeIndexer('Main', offer([gone, ...sure]), { grab: title => (title === gone ? 404 : undefined), heldNzbs: [sure[2]] });
+  const from = reactor.prepares.length, entries = await search(id, [main, other]);
+  await until(() => sure.slice(0, 2).every(t => triedSince(from).includes(t)), 'the Ambush checks two');
+  await aMoment();
+  assert.equal(main.grabbed.length, 3);
+  const played = plays(entries[0].url);
+  await until(() => main.grabbed.includes(sure[2]), 'the one that waited is asked for');
+  main.releaseNzbs();
+  assert.equal(await played, ready, 'a Source that is only checked does not hold back one that is ready');
+  answer(DEAD);
+});
+
+test('a list entry of an indexer at its number plays when it is clicked', async () => {
+  hunting(3, true);
+  const { id, r } = film('Picked Lantern');
+  const titles = Array.from({ length: 6 }, (_, i) => r(`Q${i}`));
+  const main = await makeIndexer('Main', offer(titles), { grab: title => (title === titles[5] ? undefined : 404) });
+  const entries = await search(id, [main]);
+  await ambushOver(entries);
+  assert.equal(await plays(entryOf(entries, titles[5]).url), titles[5]);
+});
+
+test('an NZB that is here already is no download of the Ambush\'s', async () => {
+  hunting(1, true);
+  const { id, r } = film('Kept Lantern');
+  const titles = Array.from({ length: 6 }, (_, i) => r(`H${i}`));
+  const here = titles[4];
+  const main = await makeIndexer('Main', offer(titles), { grab: GONE });
+  const link = `${main.entry.url.replace(/\/api$/, '')}/nzb/${encodeURIComponent(here)}.nzb`;
+  cacheNzbContent(link, `<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="&quot;a.mkv&quot; yEnc (1/1)"><groups><group>g</group></groups><segments><segment bytes="100" number="1">kept@x</segment></segments></file></nzb>`);
+  const entries = await search(id, [main]);
+  assert.equal((await getSessionPromise(keyOf(entries)))?.sourceTitle, here, 'found below the indexer\'s number');
+  assert.deepEqual(main.grabbed, titles.slice(0, 3));
+});

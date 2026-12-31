@@ -2,8 +2,9 @@
 // real Codename: Kaiju server serves the built UI with the world's fakes on loopback, plus two indexers of this suite's own:
 // one that reports its daily limits in every search reply (Newznab's <newznab:apilimits>), and one that refuses every
 // key but one, as an indexer does after its key was reset. Headless Chromium, signed in, finds the failing indexer
-// first with its reason and fixes its key; switches an indexer off (Saved); makes one a backup, which survives a
-// restart; removes one and undoes it; adds one from
+// first (Key refused) with its reason, where Retry says it is still refused, and fixes its key; sees one that asked to be
+// left alone Resting with the time left, and asks it again with Try now; switches an indexer off (Saved); gives one a place among the backups, which
+// survives a restart; fills in an indexer's Rate limits, which need no key and survive a restart; removes one and undoes it; adds one from
 // the rail's preset list as setup does; reads the title lookups; and finds no indexer proxy (it was removed).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -53,9 +54,14 @@ async function serve(handler) {
   return `http://127.0.0.1:${s.address().port}/api`;
 }
 
+const limitsAsked = [];
+/** While set, it asks to be left alone for 25 minutes instead. */
+let limitsRefuses = false;
 /** Reports 16 of 100 searches and 3 of 25 downloads used today in every search reply, as nZEDb-based indexers do. */
 const limitsIndexer = () => serve((req, res) => {
   const t = new URL(req.url, 'http://x').searchParams.get('t');
+  limitsAsked.push(t);
+  if (limitsRefuses) { res.writeHead(429, { 'Retry-After': '1500' }); return res.end('Too many requests'); }
   res.writeHead(200, { 'Content-Type': 'application/xml' });
   res.end(t === 'caps' ? CAPS
     : '<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>'
@@ -109,7 +115,7 @@ try {
     await row('Refusing indexer').getByText('Incorrect user credentials').waitFor({ timeout: 30_000 });
     const names = await table().getByRole('heading').allTextContents();
     assert.deepEqual(names, ['Refusing indexer', 'Limits indexer']);
-    await row('Refusing indexer').getByText('Failing').first().waitFor();
+    await row('Refusing indexer').getByText('Key refused', { exact: true }).waitFor();
     await row('Refusing indexer').getByRole('button', { name: 'Update API key' }).waitFor();
     assert.equal(await row('Limits indexer').getByRole('button', { name: 'Update API key' }).count(), 0);
     await row('Limits indexer').getByText('Answering').waitFor();
@@ -144,13 +150,12 @@ try {
   });
 
   // axe does not measure borders.
-  await check('a switched-off switch in a failing indexer\'s row has an edge of at least 3:1 on the row, light and dark', async () => {
-    const edge = (name) => row(name).getByRole('switch', { name: `${name} as a backup` }).evaluate((sw) => {
+  await check('the Main or Backup choice in a failing indexer\'s row has an edge of at least 3:1 on the row, light and dark', async () => {
+    const edge = (name) => row(name).getByLabel(`Use as (${name})`).evaluate((choice) => {
       const rgb = (c) => c.match(/^rgb\((\d+), (\d+), (\d+)\)$/).slice(1).map(Number);
       const light = (c) => rgb(c).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
         .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-      const colour = getComputedStyle(sw).borderTopColor, on = getComputedStyle(sw.closest('li')).backgroundColor;
-      if (sw.getAttribute('aria-checked') !== 'false') throw new Error('the switch is on');
+      const colour = getComputedStyle(choice).borderTopColor, on = getComputedStyle(choice.closest('li')).backgroundColor;
       return { colour, on, ratio: on === 'rgba(0, 0, 0, 0)' ? null : (Math.max(light(colour), light(on)) + 0.05) / (Math.min(light(colour), light(on)) + 0.05) };
     });
     const faint = [];
@@ -178,6 +183,62 @@ try {
     await used.getByRole('meter', { name: 'Searches' }).waitFor();
     assert.equal(await used.getByRole('meter', { name: 'Searches' }).getAttribute('aria-valuetext'), '16 of 100');
     assert.equal(await used.getByRole('meter', { name: 'Downloads' }).getAttribute('aria-valuetext'), '3 of 25');
+  });
+
+  /** The page as it is now, by axe and for sideways scroll, wide and on a phone, light and dark. */
+  const looksRight = async (there) => {
+    const found = [];
+    for (const [width, colorScheme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme });
+      await page.reload();
+      await there();
+      for (const v of (await new AxeBuilder({ page }).analyze()).violations) found.push(`${width} ${colorScheme}: ${v.id} ${v.nodes[0]?.target}`);
+      if (!await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)) found.push(`${width}: sideways scroll`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.reload();
+    await there();
+    assert.deepEqual(found, []);
+  };
+
+  await check('Key refused: Retry sends one test search and says it is still refused', async () => {
+    const refusing = row('Refusing indexer');
+    await refusing.getByRole('button', { name: 'Retry Refusing indexer' }).click();
+    await refusing.getByRole('status').getByText('Test search failed: the indexer answered “Incorrect user credentials”.').waitFor();
+    await refusing.getByText('Key refused', { exact: true }).waitFor();
+  });
+
+  await check('Resting: why and the time left, no failure in the sidebar or on Status, nothing sent by the page; Try now asks once and opens it', async () => {
+    const resting = row('Limits indexer');
+    const there = () => resting.getByText('Resting', { exact: true }).waitFor();
+    limitsRefuses = true;
+    try {
+      const refused = await api('/api/indexers/' + encodeURIComponent('Limits indexer') + '/try', { method: 'POST' });
+      assert.equal(refused.status, 422, JSON.stringify(refused.json));
+      const asked = limitsAsked.length;
+      await page.reload();
+      await there();
+      await resting.getByText('25 min left').waitFor();
+      await resting.getByText('It asked to be left alone for a while.').waitFor();
+      await page.getByText('0 answering, 1 resting, 1 failing').waitFor();
+      await page.waitForFunction(() => [...document.querySelectorAll('nav a')].some((a) => /Indexers\s*1 failing/.test(a.textContent)));
+      assert.equal((await api('/api/status?fresh=1')).json.connections.indexers.state, '0 answering, 1 resting, 1 failing');
+      await looksRight(there);
+      assert.equal(limitsAsked.length, asked, 'the pages asked it nothing');
+      await resting.getByRole('button', { name: 'Try now Limits indexer' }).click();
+      await resting.getByRole('status').getByText(/^Test search failed: the indexer answered 429/).waitFor();
+      await there();
+    } finally {
+      limitsRefuses = false;
+    }
+    const asked = limitsAsked.length;
+    await resting.getByRole('button', { name: 'Try now Limits indexer' }).click();
+    await resting.getByRole('status').getByText('The test search worked: Limits indexer is asked again.').waitFor();
+    await resting.getByText('Answering').waitFor();
+    assert.equal(limitsAsked.length, asked + 1, 'one test search');
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Limits indexer');
   });
 
   await check('Update API key: a wrong key is refused in words and kept; the right one is saved after a test search, and the row answers', async () => {
@@ -223,25 +284,182 @@ try {
     await row('Limits indexer').getByText('Answering').waitFor();
   });
 
-  await check('the Backup switch: off by default; on, it saves at once, says Saved and survives a restart', async () => {
+  await check('the Main or Backup choice: Main by default, a Backup for each other indexer; saved at once, kept over a restart, and chosen by keyboard', async () => {
     await page.reload(); // the On switch's Saved above is gone
-    const backup = () => row('Limits indexer').getByRole('switch', { name: 'Limits indexer as a backup' });
-    assert.equal(await backup().getAttribute('aria-checked'), 'false', 'off by default');
-    assert.equal((await api('/api/indexers')).json.find((i) => i.name === 'Limits indexer').backup ?? false, false);
-    await backup().click();
-    await row('Limits indexer').getByRole('status').getByText('Saved').waitFor();
-    assert.equal(await backup().getAttribute('aria-checked'), 'true');
-    assert.equal(JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).indexers.find((i) => i.name === 'Limits indexer').backup, true, 'saved in the indexer\'s config');
-    await row('Limits indexer').getByText('Asked only when your other indexers find nothing sure').waitFor();
+    const place = (name = 'Limits indexer') => row(name).getByRole('combobox', { name: `Use as (${name})` });
+    const chosen = (name) => place(name).evaluate((e) => e.selectedOptions[0].textContent);
+    const offered = () => place().getByRole('option').allTextContents();
+    const said = () => row('Limits indexer').getByRole('status').getByText('Saved', { exact: true }).waitFor();
+    const kept = () => {
+      const { backup, backupLevel } = JSON.parse(fs.readFileSync(root + '/config/config.json', 'utf8')).indexers.find((i) => i.name === 'Limits indexer');
+      return [backup, backupLevel];
+    };
+    const note = (more = '') => row('Limits indexer').getByText(`Asked only when your main indexers${more} find nothing sure`, { exact: true });
+    assert.equal(await chosen(), 'Main');
+    assert.equal(await row('Limits indexer').getByText('Asked only when').count(), 0);
+    assert.deepEqual(await offered(), ['Main', 'Backup 1'], 'with two indexers');
+    const third = { name: 'Third indexer', url: await limitsIndexer(), apiKey: 'synthetic-third-key' };
+    assert.equal((await api('/api/indexers', { method: 'POST', body: JSON.stringify(third) })).status, 201);
+    await page.reload();
+    await place('Third indexer').waitFor();
+    const all = ['Main', 'Backup 1', 'Backup 2'];
+    assert.deepEqual(await offered(), all, 'with three');
+
+    await place().selectOption('Backup 1');
+    await said();
+    await note().waitFor();
+    assert.deepEqual(kept(), [true, undefined], 'as the Backup switch saved it');
+
+    // By keyboard, past a place without waiting for its save: the last one chosen is the one kept.
+    await place().focus();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await said();
+    assert.equal(await chosen(), 'Backup 2');
+    await note(' and lower backups').waitFor();
+    assert.deepEqual(kept(), [true, 2]);
+    assert.deepEqual(await place().evaluate((e) => [e === document.activeElement, getComputedStyle(e).outlineStyle, getComputedStyle(e).outlineWidth]), [true, 'solid', '2px'], 'the focus stays on it, with its ring');
+
     await world.restart();
     await page.reload();
-    await backup().waitFor();
-    assert.equal(await backup().getAttribute('aria-checked'), 'true', 'still a backup after a restart');
-    assert.equal((await api('/api/indexers')).json.find((i) => i.name === 'Limits indexer').backup, true);
-    assert.equal(await row('Refusing indexer').getByRole('switch', { name: 'Refusing indexer as a backup' }).getAttribute('aria-checked'), 'false', 'the other stays asked first');
-    await backup().click();
-    await row('Limits indexer').getByRole('status').getByText('Saved').waitFor();
-    assert.equal((await api('/api/indexers')).json.find((i) => i.name === 'Limits indexer').backup, false);
+    await place().waitFor();
+    assert.equal(await chosen(), 'Backup 2', 'after a restart');
+    assert.equal(await chosen('Refusing indexer'), 'Main', 'the other stays asked first');
+
+    // One in use above what the indexers give stays offered, on every row, with nothing between.
+    const post = (name, to) => api(`/api/indexers/${encodeURIComponent(name)}/backup`, { method: 'POST', body: JSON.stringify({ place: to }) });
+    assert.equal((await post('Refusing indexer', 40)).status, 200);
+    await page.reload();
+    await place().waitFor();
+    assert.deepEqual(await offered(), [...all, 'Backup 40']);
+    assert.equal(await chosen('Refusing indexer'), 'Backup 40');
+    assert.equal((await post('Refusing indexer', 0)).status, 200);
+
+    // Not saved: said in words, and the choice goes back.
+    await page.route('**/api/indexers/*/backup', (r) => r.fulfill({ status: 500, json: { ok: false, message: 'The disk is full.' } }));
+    await place().selectOption('Main');
+    await row('Limits indexer').getByText('Not saved: The disk is full.').waitFor();
+    assert.equal(await chosen(), 'Backup 2');
+    await page.unroute('**/api/indexers/*/backup');
+
+    await place().selectOption('Main');
+    await said();
+    assert.deepEqual(kept(), [false, undefined]);
+    assert.equal((await api('/api/indexers/Third%20indexer/remove', { method: 'POST', body: '{}' })).status, 200);
+    await page.reload();
+    await place().waitFor();
+  });
+
+  const limitsForm = () => page.getByRole('dialog', { name: 'Edit Limits indexer' }).getByRole('form', { name: 'Rate limits' });
+  const fold = () => page.getByRole('dialog', { name: 'Edit Limits indexer' }).getByRole('button', { name: /^Rate limits/ });
+  const openEdit = () => row('Limits indexer').getByRole('button', { name: 'Edit Limits indexer' }).click();
+
+  await check('Rate limits: folded in Edit and saying none is set; Max in 60 s follows typing; what can\'t be used is refused beside its field', async () => {
+    await openEdit();
+    await fold().getByText('None set, at most 3 downloads before a press').waitFor();
+    assert.equal(await limitsForm().count(), 0, 'folded');
+    await fold().click();
+    const field = (label) => limitsForm().getByLabel(label, { exact: true });
+    const max = () => limitsForm().locator('output').textContent();
+    for (const label of ['Burst', 'Requests per minute', 'Most at once', 'Cooldown (minutes)', 'Searches per day', 'Downloads per day']) {
+      assert.equal(await field(label).inputValue(), '', label);
+    }
+    assert.equal(await field('Downloads before a press').inputValue(), '3');
+    assert.equal(await max(), 'no limit');
+    const save = () => limitsForm().getByRole('button', { name: 'Save rate limits' }).click();
+    await field('Burst').fill('5');
+    await save();
+    await limitsForm().getByText('It needs Requests per minute too. Fill that in, or clear this.').waitFor();
+    assert.equal(await field('Burst').evaluate((e) => e === document.activeElement), true, 'focus on the refused number');
+    await field('Requests per minute').fill('25');
+    assert.equal(await max(), '30');
+    assert.equal(await limitsForm().getByText('It needs Requests per minute too.').count(), 0, 'filling it in answers the refusal');
+    for (const bad of ['1.5', '-2', '0', 'many']) {
+      await field('Searches per day').fill(bad);
+      await save();
+      await limitsForm().getByText('Type a whole number of 1 or more, or leave it blank for no limit.').waitFor();
+      await field('Searches per day').fill('');
+    }
+    // The dialog scrolls to the refused number: what it says, the refusal and the button are all in sight with it.
+    const inSight = async (what, seen) => assert.deepEqual(await seen.evaluate((e) => {
+      const { left, top, bottom } = e.getBoundingClientRect();
+      return [top + 1, bottom - 1].flatMap((y) => {
+        const at = document.elementFromPoint(left + 4, y);
+        return at && (e.contains(at) || at.contains(e)) ? [] : [`${Math.round(y)} of ${Math.round(top)} to ${Math.round(bottom)}: ${at?.outerHTML.slice(0, 80)}`];
+      });
+    }, undefined, { timeout: 5_000 }), [], what);
+    for (const label of ['Burst', 'Requests per minute', 'Downloads before a press']) {
+      const before = await field(label).inputValue();
+      await field(label).fill('2.5');
+      await save();
+      await inSight(label, field(label));
+      for (const said of [/^Type a whole number/, 'Not saved: see the number marked above.']) await inSight(`${label}: ${said}`, limitsForm().getByText(said));
+      await inSight(`${label}: the button`, limitsForm().getByRole('button', { name: 'Save rate limits' }));
+      const under = await limitsForm().locator('> :last-child').evaluate((bar) => bar.closest('[role=dialog]').getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom);
+      assert.ok(Math.abs(under) <= 2, `${label}: ${under} px of the dialog show under the bar`);
+      await field(label).fill(before);
+    }
+    await field('Burst').focus();
+    for (let i = 1; i <= 6; i++) {
+      await page.keyboard.press('Tab');
+      await inSight(`Tab ${i}`, page.locator(':focus'));
+    }
+    assert.equal(await field('Downloads before a press').evaluate((e) => e === document.activeElement), true, 'the last field');
+    assert.equal(savedIndexer('Limits indexer').rateLimits, undefined, 'nothing was saved');
+  });
+
+  await check('Rate limits are saved without the key or a test search, say so folded, and survive a restart', async () => {
+    const searches = () => limitsAsked.filter((t) => t !== 'caps').length;
+    const before = searches(), key = savedIndexer('Limits indexer').apiKey;
+    await limitsForm().getByLabel('Searches per day').fill('1000');
+    await limitsForm().getByLabel('Downloads before a press').fill('0');
+    await limitsForm().getByRole('button', { name: 'Save rate limits' }).click();
+    await limitsForm().getByRole('status').getByText('Saved', { exact: true }).waitFor();
+    const limits = { burst: 5, perMinute: 25, searchesPerDay: 1000, ambushGrabs: 0 };
+    assert.deepEqual([savedIndexer('Limits indexer').rateLimits, savedIndexer('Limits indexer').apiKey], [limits, key]);
+    assert.equal(searches(), before, 'no search was sent');
+    await fold().getByText('3 set, no limit on downloads before a press').waitFor();
+    await page.keyboard.press('Escape');
+    await world.restart();
+    await page.reload();
+    await openEdit();
+    await fold().getByText('3 set, no limit on downloads before a press').waitFor();
+    await fold().click();
+    assert.equal(await limitsForm().getByLabel('Requests per minute').inputValue(), '25');
+    assert.equal(await limitsForm().getByLabel('Downloads before a press').inputValue(), '0');
+    await page.keyboard.press('Escape');
+  });
+
+  await check('the search box finds Rate limits, by a number\'s name too, and lands on the open section of that indexer', async () => {
+    const box = page.getByRole('combobox', { name: /Search/ });
+    await page.goto(base + '/status');
+    await box.click();
+    await box.fill('burst');
+    await page.getByRole('option', { name: /Rate limits.*Limits indexer/ }).click();
+    await limitsForm().waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-search-target') === 'rate-limits-Limits indexer');
+    await page.keyboard.press('Escape');
+    await limitsForm().waitFor({ state: 'detached' });
+  });
+
+  await check('Rate limits on a phone: no axe violation and no sideways scroll, light and dark', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      await page.reload();
+      await openEdit();
+      await fold().click();
+      await limitsForm().waitFor();
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=dialog]')).opacity === '1');
+      const { violations } = await new AxeBuilder({ page }).include('[role=dialog]').analyze();
+      assert.deepEqual(violations.map((v) => `${v.id}: ${v.nodes[0]?.target}`), [], colorScheme);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.reload();
+    await row('Limits indexer').waitFor();
   });
 
   await check('Remove offers "Removed. Undo", never a confirm box; Undo puts the indexer back where it was, as it was', async () => {
@@ -317,7 +535,7 @@ try {
     const box = page.getByRole('combobox', { name: /Search/ });
     await box.click();
     await box.fill('limits');
-    await page.getByRole('option', { name: /Limits indexer/ }).click();
+    await page.getByRole('option', { name: /^Limits indexer/ }).click();
     await page.waitForFunction(() => document.activeElement?.textContent === 'Limits indexer');
     await box.click();
     await box.fill('indexer proxy');
@@ -326,15 +544,29 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await check('Survey: off by default, saves at once on the Indexers page, survives a reload, and switches back off', async () => {
+    const sw = page.getByRole('switch', { name: 'Survey' });
+    await sw.waitFor();
+    assert.equal(await sw.getAttribute('aria-checked'), 'false');
+    for (const on of [true, false]) {
+      await sw.click();
+      await page.locator('[data-search-target="survey"]').getByRole('status').filter({ hasText: /^Saved$/ }).waitFor();
+      assert.equal(savedConfig().survey, on);
+      await page.reload();
+      await sw.waitFor();
+      assert.equal(await sw.getAttribute('aria-checked'), String(on));
+    }
+  });
+
   await check('Undo of an unknown removal, and a switch of an unknown indexer, say why in words', async () => {
     const post = (path, json) => api(path, { method: 'POST', body: JSON.stringify(json) });
     const undo = await post('/api/indexers/restore', { undo: 'nothing' });
     assert.deepEqual(undo, { status: 410, json: { ok: false, message: 'This removal can no longer be undone. Add the indexer again.' } });
     const flip = await post('/api/indexers/Nobody/switch', { on: false });
     assert.deepEqual(flip, { status: 404, json: { ok: false, message: 'There is no indexer called Nobody. Reload the page to see your indexers.' } });
-    const backup = await post('/api/indexers/Nobody/backup', { on: true });
+    const backup = await post('/api/indexers/Nobody/backup', { place: 1 });
     assert.deepEqual(backup, { status: 404, json: { ok: false, message: 'There is no indexer called Nobody. Reload the page to see your indexers.' } });
-    assert.deepEqual(await post('/api/indexers/Limits%20indexer/backup', { on: 'yes' }), { status: 400, json: { ok: false, message: 'Say on or off.' } });
+    assert.deepEqual(await post('/api/indexers/Limits%20indexer/backup', { place: 'first' }), { status: 400, json: { ok: false, message: 'Choose Main or one of the Backup numbers.' } });
   });
 
   report.status = report.results.every((r) => r.status === 'pass') ? 'pass' : 'fail';

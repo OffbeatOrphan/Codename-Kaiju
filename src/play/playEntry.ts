@@ -7,6 +7,7 @@
  * the claim a press makes on it. Runs only when the Backend has the playEntry capability.
  */
 
+import { config as globalConfig } from '../config/index.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -16,9 +17,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 import { logPrepareStart, isVideoPathBroken, clearVideoPathBroken } from './streamCache.js';
 import { remember, recall, sourcesOf } from './sourceMemory.js';
-import { forgetShowings, showingOf, sourceKey, type Showing } from './showing.js';
+import { forgetShowings, isWaitedOn, showingOf, sourceKey, type Showing } from './showing.js';
 import { devSwitchOn, logPlayFailed, logStep } from '../utils/stepTiming.js';
-import { grabIsFree, grabRelease, indexersLeft, markSourceAlone, refusedBy, linkGone } from './releaseGrab.js';
+import { grabIsFree, grabRelease, heldBack, indexersLeft, leftAfter, markSourceAlone, refusedBy, linkGone, wasHeld } from './releaseGrab.js';
 import { mergeLate, placesOf, shiftPlaces } from './lateSources.js';
 import { getActiveBackend, PrepareCancelledError, type Backend, type BackendSource, type WhoWaits } from '../backends/index.js';
 import { isBadForEveryEpisode, LinkGoneError } from '../backends/nzbGrab.js';
@@ -29,7 +30,7 @@ import type { PlayConfig } from '../types.js';
 import { formatBytes } from '../parsers/metadataParsers.js';
 import { hasBigHole, preparedAgain } from './playingFile.js';
 import { beginPieceCheck, endPieceChecks } from './pieceCheck.js';
-import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, huntReleaseKey, type WalkDecision, type WalkEvent } from './walk.js';
+import { Walk, WalkLimits, WALK_MAX_GRABS, NZB_WAIT_MS, huntReleaseKey, type WalkDecision, type WalkEvent } from './walk.js';
 import { isGemini } from './gemini.js';
 import { biomeOf, inHuntOrder } from './biomeHunt.js';
 import { episodeOf, playManifestKey, sessionOfProfile, type PlayContext } from './playContext.js';
@@ -43,8 +44,8 @@ import { named } from '../utils/appLog.js';
 // ── Active session tracking ─────────────────────────────────────────
 
 /** A hunt under way. `all` stops it at once, a copy being prepared too; `asking` only its downloads and checks.
- *  `passBy`: it waits for this Source (its `sourceKey`) no longer. */
-interface HuntRun { all: AbortController; asking: AbortController; passBy?: (source: string) => void }
+ *  `passBy`: it waits for this Source (its `sourceKey`) no longer. `pressed`: a press lifted its indexers' number. */
+interface HuntRun { all: AbortController; asking: AbortController; passBy?: (source: string) => void; pressed?: () => void }
 const activeSessions = new Map<string, HuntRun>();
 
 // Play-entry-vetted backup metadata for in-session serving (no TTL coupling with Regeneration groups).
@@ -254,6 +255,23 @@ export function listAsked(manifestKey: string, sessionKey: string): void {
   }
 }
 
+/** The Survey goes on: every Ambush nobody pressed ends, and so do the leftover downloads and checks of what plays. */
+export function stopUnpressed(): void {
+  endPieceChecks(() => true);
+  for (const [key, run] of activeSessions) {
+    if (claimedSessions.has(key) && sessionPromises.get(key)?.resolvedData === undefined) continue;
+    console.log(`▶️ Play entry [${key}] stopped: Survey is on`);
+    run.all.abort();
+  }
+}
+
+/** The video a title's session plays, once it arrived. */
+export const sessionVideo = (sessionKey: string): string | undefined => sessionPromises.get(sessionKey)?.resolvedData?.videoPath;
+
+/** A press waits for this title's video: of Pulse Hunt, or of a list entry, which the hunt may still take over. */
+export const pressWaitsOn = (sessionKey: string): boolean =>
+  isWaitedOn(sessionKey) || (claimedSessions.has(sessionKey) && sessionPromises.get(sessionKey)?.resolvedData === undefined);
+
 /** A clicked entry's video arrived: the title's hunt starts nothing more, and what it learned is kept (its ready
  *  Source, its dead marks, what its checks found healthy). */
 export function stopHunt(sessionKey: string): void {
@@ -266,6 +284,12 @@ export function stopHunt(sessionKey: string): void {
 /** The clicked Source is slow: a hunt under way that holds it too waits for it no longer, and plays its next one. */
 export function passByInHunt(sessionKey: string, source: string): void {
   activeSessions.get(sessionKey)?.passBy?.(source);
+}
+
+/** A press of the title came (its showing's limits are lifted already): an Ambush under way goes on with the Releases
+ *  that waited for it. */
+export function pressedInHunt(sessionKey: string): void {
+  activeSessions.get(sessionKey)?.pressed?.();
 }
 
 /** The player left: the title's hunt stops its downloads and checks. A copy being prepared finishes, ready for the
@@ -333,6 +357,7 @@ function checkPieces(sessionKey: string, { resolvedData, hunt }: DeferredStream)
  * its new ones join the Walk when they come. `looks`: those that had come at each look just after the list.
  */
 export function headStart(play: PlayContext, candidates: RegenerationCandidate[], settings: PlayConfig, more?: Promise<RegenerationCandidate[]>, looks?: Promise<RegenerationCandidate[]>[]): void {
+  if (globalConfig.survey) return;
   const has = sessionPromises.get(play.sessionKey);
   // Its video is still the one that would play: the check of its pieces, ended by another title's list, goes on.
   if (has?.resolvedData) checkPieces(play.sessionKey, has);
@@ -536,8 +561,8 @@ export async function playEntryFromCandidates(
     // Search Flow: the sure Sources are tried first, then the maybe ones.
     const list = sureFirst(inHuntOrder(play, candidates));
     // The backups the list's search did not need: asked once no sure Source is left, by whichever hunt of the
-    // showing gets there first.
-    const backups = backupsOf(play.sessionKey);
+    // showing gets there first. After an answer, those still left.
+    let backups = backupsOf(play.sessionKey);
     if (list.length === 0 && !more && !backups) {
       console.log(`${tag} No eligible candidates`);
       return;
@@ -571,11 +596,14 @@ export async function playEntryFromCandidates(
     for (const r of await runWithConcurrency(libraryTasks, 4)) if (r.data) hits.set(r.index, r.data);
     if (asking.signal.aborted) return;
 
+    const limits = showing?.limits ?? new WalkLimits();
+    const skips = (indexer: string) => limits.skips(indexer);
     const walk = new Walk({
       size: list.length,
       inFlight: Math.max(1, settings.candidateCount),
       isDead: index => isOut(list[index]),
-      grabIsFree: (index): boolean => grabIsFree(list[index], play, indexer => walk.skips(indexer)),
+      grabIsFree: index => grabIsFree(list[index], play, skips, limits),
+      isHeld: index => heldBack(list[index], play, skips, limits),
       indexersOf: index => sourcesOf(list[index]).map(s => s.indexerName ?? ''),
       releaseKey: index => huntReleaseKey(list[index].title),
       hits: new Map([...hits].map(([index, data]) => [index, data.videoPath])),
@@ -585,7 +613,7 @@ export async function playEntryFromCandidates(
       isGemini: (ready, above) => isGemini(list[ready], list[above], biome),
       isListedLast: index => list[index].listedLast === true,
       backups: backups !== undefined,
-      ...(showing ? { limits: showing.limits } : {}),
+      limits,
       ...(play.length ? { length: play.length } : {}),
     });
     const runOf = (index: number): SourceRun => { let r = runs.get(index); if (!r) runs.set(index, r = {}); return r; };
@@ -734,7 +762,7 @@ export async function playEntryFromCandidates(
           const slow = setTimeout(() => post({ type: 'slow', index: d.index }), NZB_WAIT_MS);
           // A stop cuts the grab off: its answer is not wanted, so it is no failed grab. The Release's NZB comes
           // from its fastest indexer, or another's when that fetch fails.
-          grabRelease(c, { play, skips: indexer => walk.skips(indexer), logPrefix: `${tag} [grab #${d.index + 1}] `, stop: asking.signal })
+          grabRelease(c, { play, skips, beforePress: limits, logPrefix: `${tag} [grab #${d.index + 1}] `, stop: asking.signal, asker: { what: 'ambush', pressed: press.signal } })
             .finally(() => clearTimeout(slow))
             .then(({ source, refused }) => {
               runOf(d.index).source = source;
@@ -742,8 +770,9 @@ export async function playEntryFromCandidates(
             }, (err: Error) => {
               if (asking.signal.aborted && !isSourceFailure(err)) return;
               runOf(d.index).grabError = err;
-              console.log(`${tag} ❌ Grab failed for ${named(name(d.index))}: ${err.message}`);
-              post({ type: 'grabFailed', index: d.index, badSource: isSourceFailure(err), refused: refusedBy(err), linkGone: linkGone(err), left: indexersLeft(c, play) });
+              const held = wasHeld(err); // no indexer was asked: nothing failed
+              if (!held) console.log(`${tag} ❌ Grab failed for ${named(name(d.index))}: ${err.message}`);
+              post({ type: 'grabFailed', index: d.index, badSource: isSourceFailure(err), refused: refusedBy(err), linkGone: linkGone(err), left: leftAfter(err, c, play), ...(held ? { held } : {}) });
             });
           return;
         }
@@ -793,9 +822,9 @@ export async function playEntryFromCandidates(
         }
         case 'askBackups':
           console.log(`${tag} 🛟 No sure Source left: asking the backup indexers, the maybes held meanwhile`);
-          backups!().then(whole => takeLate(whole, 'the backup indexers'))
+          backups!().then(({ candidates, next }) => { backups = next; takeLate(candidates, 'the backup indexers'); })
             .catch(err => console.error(`${tag} The backup indexers' Sources not taken:`, err))
-            .finally(() => { if (!walk.done) post({ type: 'closed' }); });
+            .finally(() => { if (!walk.done) post({ type: 'closed', backups: backups !== undefined }); });
           return;
         case 'last': {
           const min = (s: number) => `${(s / 60).toFixed(1)} min`;
@@ -810,6 +839,12 @@ export async function playEntryFromCandidates(
           return;
         case 'settleNone':
           if (d.end === 'stopped') return; // the session is settled as stopped below
+          if (d.end === 'held') {
+            // No failure: a press begins the hunt again, with these limits, and goes on down the list.
+            console.log(`${tag} ⏹️ Ambush ended: the Sources left wait for a press, as their indexers gave all they may before one (${seconds()}s)`);
+            sessionReject(new Error('Ambush ended: the Sources left wait for a press'));
+            return;
+          }
           if (d.end === 'ran-out') console.log(`${tag} ❌ Exhausted all ${list.length} candidates`);
           console.log(`${tag} Pipeline ended without resolution (${seconds()}s)`);
           sessionReject(nothingToPlay('All candidates exhausted'));
@@ -853,7 +888,7 @@ export async function playEntryFromCandidates(
         const indexes = list.slice(0, walk.reached).flatMap((c, index) => {
           const r = runs.get(index);
           if ((c.flow === 'maybe') !== maybes || (r && !(r.grabbedOf !== undefined && sourcesOf(c).length > r.grabbedOf))) return [];
-          return indexersLeft(c, play).some(i => !walk.skips(i)) ? [index] : [];
+          return indexersLeft(c, play).some(i => !skips(i)) ? [index] : [];
         });
         if (indexes.length > 0) post({ type: 'joined', indexes });
       };
@@ -878,6 +913,7 @@ export async function playEntryFromCandidates(
       if (fresh.length > 0) console.log(`${tag} ➕ ${fresh.length} late Source(s) from ${from} joined the Walk`);
     };
 
+    own.pressed = () => post({ type: 'pressed' });
     own.passBy = source => {
       const index = list.findIndex(c => sourceKey(c) === source);
       if (index >= 0) post({ type: 'passBy', index });
@@ -913,6 +949,7 @@ export async function playEntryFromCandidates(
         : m.library === 'mismatch' ? 'skipped (other container)'
         : m.prepare === 'cancelled' ? 'cancelled'
         : m.prepare === 'failed' ? 'prepare-failed'
+        : walk.waitsForPress(m) ? 'waits for a press'
         : m.grab === 'failed' ? 'grab-failed'
         : m.check === 'blocked' ? 'dead'
         : m.check === 'error' ? 'check-error'

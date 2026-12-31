@@ -67,7 +67,7 @@ try {
   const before = { '/setup/connect': signIn, '/biomes': signIn, '/account': signIn, '/usenet': signIn, '/setup/biome': signIn, '/setup/try': signIn, '/install': withBiome, '/indexers': signIn, '/playback': signIn };
   // A page's extra states, each shot after the page itself as `<page>-<state>-<theme>-<width>`.
   // Indexers: a second indexer that refuses its key (the world's key-checking indexer), added once.
-  let refusing = false;
+  let refusing = false, restingUrl = null;
   // Biomes: the ones its `added` state adds, once, and a temporary answered Biome deleted before each base shot.
   let biomesAdded = false;
   let editBiomeKey = null;
@@ -181,6 +181,7 @@ try {
       { key: 'synthetic-default-key', name: 'King of the Kaiju', default: true, url: 'http://192.168.1.20:1337/stremio/synthetic-default-key/manifest.json' },
       { key: 'synthetic-tv-key', name: "Mom's TV", default: false, url: 'http://192.168.1.20:1337/stremio/synthetic-tv-key/manifest.json', tvAddress: 'http://192.168.1.31:1337' },
     ] };
+  const CACHES = { video: { bytes: 2_254_857_830 }, search: { titles: 214, searches: 1068 }, nzb: { files: 312, bytes: 121_634_816 }, sources: { healthy: 41, dead: 9 } };
   const states = {
     // The name check switched off: its save answered here, so the server keeps the default for the next shot.
     '/playback': {
@@ -246,6 +247,26 @@ try {
         await page.reload();
         await page.getByText('A Synthetic Show, S01E02').waitFor();
       },
+      // The caches with something in each, made up; then one just cleared.
+      caches: async (page) => {
+        await signIn(page);
+        await page.unrouteAll();
+        await page.route('**/api/status/caches', (r) => r.fulfill({ json: CACHES }));
+        await page.reload();
+        await page.getByText('214 titles, 1,068 searches').waitFor();
+        await page.waitForLoadState('networkidle');
+      },
+      'cache-cleared': async (page) => {
+        await page.route('**/api/status/clear-cache', (r) => r.fulfill({ json: { message: 'Cleared 312 NZB files.', caches: { ...CACHES, nzb: { files: 0, bytes: 0 } } } }));
+        await page.getByRole('button', { name: 'Clear NZB file cache' }).click();
+        await page.getByText('Cleared 312 NZB files.').waitFor();
+      },
+      'cache-not-cleared': async (page) => {
+        await page.route('**/api/status/clear-cache', (r) => r.fulfill({ status: 500, json: { error: 'the Yamata Reactor could not clear its cache: the Yamata Reactor is not running' } }));
+        await page.getByRole('button', { name: 'Clear all caches' }).click();
+        await page.getByText(/^Not cleared/).waitFor();
+        await page.unrouteAll();
+      },
       // Clear history asking first, over the page with plays.
       'clear-history': async (page) => {
         await signIn(page);
@@ -257,6 +278,17 @@ try {
         await page.reload();
         await page.getByRole('button', { name: 'Clear history' }).click();
         await page.getByRole('dialog', { name: 'Clear the play history?' }).waitFor();
+      },
+      survey: async (page) => {
+        await signIn(page);
+        await page.unrouteAll();
+        await page.route('**/api/config', async (r) => {
+          const json = await (await r.fetch()).json();
+          await r.fulfill({ json: { ...json, survey: true } });
+        });
+        await page.reload();
+        await page.getByText('Survey is on: nothing plays or downloads.').waitFor();
+        await page.waitForLoadState('networkidle');
       } },
     '/setup/connect': { 'new-version': newVersion },
     // The login: the recovery key after a change, "Forgot your login?" signed out, and the login an older copy still needs.
@@ -428,9 +460,56 @@ try {
         await page.reload();
         await page.getByRole('button', { name: /Update API key/ }).waitFor();
       },
+      // One that asked to be left alone, beside the one whose key is refused.
+      resting: async (page) => {
+        if (!restingUrl) {
+          restingUrl = await world.restingIndexer();
+          await call('/api/indexers', { name: 'Quiet Harbour', url: restingUrl, apiKey: 'synthetic-resting-key' });
+          await call('/api/indexers/Quiet%20Harbour/try', {});
+        }
+        await page.reload();
+        await page.getByText('Resting', { exact: true }).waitFor();
+      },
+      // The same three in an order: one Main, two backups, the last just chosen.
+      backups: async (page) => {
+        const long = 'Digital Carnage Usenet Indexer Community Edition';
+        await call('/api/indexers/Quiet%20Harbour/backup', { place: 1 });
+        await call(`/api/indexers/${encodeURIComponent(long)}/backup`, { place: 0 });
+        await page.reload();
+        await page.getByLabel(`Use as (${long})`).selectOption('Backup 2');
+        await page.getByText('Saved', { exact: true }).waitFor();
+      },
       edit: async (page) => {
         await page.getByRole('button', { name: /Update API key/ }).click();
         await page.getByRole('dialog').waitFor();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=dialog]')).opacity === '1'); // its fade-in
+      },
+      // Edit's Rate limits, open: some set, then a number refused.
+      'rate-limits': async (page) => {
+        const name = 'Digital Carnage Usenet Indexer Community Edition';
+        await call(`/api/indexers/${encodeURIComponent(name)}/limits`, { rateLimits: { burst: 5, perMinute: 25, searchesPerDay: 1000 } });
+        await page.reload();
+        await page.getByRole('button', { name: /Update API key/ }).click();
+        await page.getByRole('button', { name: /^Rate limits/ }).click();
+        await page.getByLabel('Downloads before a press').scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=dialog]')).opacity === '1'); // its fade-in
+      },
+      'rate-limits-refused': async (page) => {
+        await page.getByLabel('Requests per minute').fill('2.5');
+        await page.getByRole('button', { name: 'Save rate limits' }).click();
+        await page.getByText('Not saved').waitFor();
+      },
+      survey: async (page) => {
+        await page.unrouteAll();
+        await page.route('**/api/config', async (r) => {
+          const json = await (await r.fetch()).json();
+          await r.fulfill({ json: { ...json, survey: true } });
+        });
+        await page.reload();
+        const sw = page.getByRole('switch', { name: 'Survey' });
+        await sw.waitFor();
+        await page.waitForFunction((el) => el.getAttribute('aria-checked') === 'true', await sw.elementHandle());
+        await page.waitForLoadState('networkidle');
       },
     },
     // Biomes: two added (once), one with a long name and a note.

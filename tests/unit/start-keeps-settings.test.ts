@@ -15,7 +15,9 @@ import { REPO_ROOT } from './redirect-config.ts';
 /** Every kind of setting in use, each away from its default. */
 const USED = {
   detailedLog: true,
-  indexers: [{ name: 'Mine', url: 'http://127.0.0.1:9/api', apiKey: 'synthetic-indexer-key', enabled: true, local: true, pagination: true, maxPages: 3, backup: true,
+  survey: true,
+  indexers: [{ name: 'Mine', url: 'http://127.0.0.1:9/api', apiKey: 'synthetic-indexer-key', enabled: true, local: true, pagination: true, maxPages: 3, backup: true, backupLevel: 2,
+    rateLimits: { perMinute: 20, searchesPerDay: 500 },
     caps: { version: 2, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q', 'imdbid'] } }],
   healthChecks: { providers: [{ id: 'p', name: 'P', enabled: true, type: 'pool', ...provider }], verifyTlsCertificates: false },
   searchConfig: { tmdbApiKey: 'synthetic-tmdb-key' },
@@ -72,7 +74,7 @@ test('a file that still holds the old AltMount settings starts as any other', { 
     assert.deepEqual([told.providers.length, told.providers[0].password, told.settings.gate_threshold], [1, provider.password, 900]);
 
     const page = await server.api('GET', '/api/config');
-    assert.deepEqual([page.entryStyle, page.play, page.detailedLog], ['compact', USED.play, true]);
+    assert.deepEqual([page.entryStyle, page.play, page.detailedLog, page.survey], ['compact', USED.play, true, true]);
     assert.deepEqual((await server.api('GET', '/api/distributor-settings')).overrides, NUMBERS);
     const reads = (JSON.parse(fs.readFileSync(list, 'utf8')) as { method: string; path: string }[]).filter(r => r.method === 'GET' && r.path.startsWith('/api/'));
     assert.ok(reads.some(r => r.path === '/api/usenet/provider') && reads.length > 10, 'the list holds the routes');

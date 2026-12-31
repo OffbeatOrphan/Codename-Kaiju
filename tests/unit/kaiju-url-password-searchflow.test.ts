@@ -303,6 +303,7 @@ test('{{password}} and URL query secrets never leak before grabNzb, on library h
   const { showingPlayed } = await import('../../src/play/streamHandler.ts');
   const { pressOf, clearPlays } = await import('../../src/status/plays.ts');
   const { createStatusRoutes } = await import('../../src/routes/status.ts');
+  const { cachesOf } = await import('../../src/status/caches.ts');
 
   // 1. Multiple {{...}} and ?apikey= / ?password= in withoutPassword
   const scrubbedUrl = withoutPassword('https://user:url-login-pw@idx.example/Film{{pw-one}}and%7B%7Bpw-two%7D%7D.nzb?apikey=idx-secret-key&password=url-query-pw');
@@ -334,7 +335,7 @@ test('{{password}} and URL query secrets never leak before grabNzb, on library h
     const app = express();
     app.use('/api/status', createStatusRoutes({
       version: '0.9.0',
-      clearCache: async () => ({ searches: 0, sources: 0 }),
+      caches: cachesOf({ count: () => ({ titles: 0, searches: 0 }), clear: () => {} }),
       profileNameOf: () => undefined,
     }));
     const srv = app.listen(0, '127.0.0.1');

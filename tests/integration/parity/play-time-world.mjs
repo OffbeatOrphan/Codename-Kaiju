@@ -4,6 +4,7 @@
 // server for each Source's articles. Application modules are real; indexer, news server and Backend are fake.
 // One setup for every suite that plays in it (parity-play-time-check, parity-play-time-failures, parity-keep-alive,
 // parity-go-back-preparing, parity-go-back-ready).
+import { noneRests } from './no-rests.mjs';
 import fs from 'node:fs';
 import { createFakeReactor } from './fake-reactor.mjs';
 import { useFakeNews } from './fake-nntp.mjs';
@@ -143,7 +144,7 @@ function sourceSwitch(listen) {
 
 /**
  * Start Codename: Kaiju's real modules (from `root`/dist) with the fakes around them. Returns the world the scenarios take:
- * { root, kaiju, backend, reactor, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, config,
+ * { root, kaiju, backend, reactor, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, forgetAnswers, config,
  * configData, stats, nzbFixture, load }; `load(path)` imports a module of Codename: Kaiju's (`play/walk`) for a
  * number it exports. `anime`: synthetic anime added to the offline lists (parity/fake-anime-lists.mjs, `added`), which
  * load at startup.
@@ -233,9 +234,11 @@ export async function createPlayTimeWorld({ root, listen, anime }) {
     const out = await requestContext.run({ baseUrl: kaiju, pathPrefix: '/stremio', manifestKey: 'synthetic-manifest' }, () => streamsFor(type, id));
     return out.streams;
   };
+  /** Forget the indexers' kept answers, as 30 minutes do: the same search is sent again. What else is saved stays. */
+  const { clearKeptSearches: forgetAnswers } = await load('indexers/searchCache');
   // Codename: Kaiju's stats (config/stats.json): a scenario that sets which indexer's NZB downloads were fastest starts them fresh.
   const stats = await load('statsTracker');
   // Captured NZBs (tests/fixtures/nzbs, scrubbed), copied next to the scenarios by in-namespace.sh.
   const nzbFixture = name => fs.readFileSync(`${root}/fixtures/nzbs/${name}`, 'utf8');
-  return { root, kaiju, backend, reactor, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, config, configData, stats, nzbFixture, load };
+  return { root, kaiju, backend, reactor, news, indexer, second, refusing, limited, tvdb, cinemeta, tmdb, anilist, animeLists, tvmaze, list, forgetAnswers, config, configData, stats, nzbFixture, load, noneRests: () => noneRests(load) };
 }

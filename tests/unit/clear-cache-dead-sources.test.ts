@@ -13,10 +13,13 @@ const redirected = redirectConfigDir('ck-clear-dead-');
 const { remember, recall, clearReadyCache, forgetDeadSources } = await import('../../src/play/index.ts');
 const { createStatusRoutes } = await import('../../src/routes/status.ts');
 
+const { cachesOf } = await import('../../src/status/caches.ts');
+
 const app = express();
+app.use(express.json());
 app.use('/api/status', createStatusRoutes({
   version: '0.6.0-test',
-  clearCache: () => ({ searches: 0, sources: clearReadyCache() + forgetDeadSources() }),
+  caches: cachesOf({ count: () => ({ titles: 0, searches: 0 }), clear: () => {} }),
   profileNameOf: () => undefined,
 }));
 
@@ -30,6 +33,8 @@ after(() => {
   server.close();
   redirected.restore();
 });
+
+const clearSources = () => fetch(`${base}/api/status/clear-cache`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cache: 'sources' }) });
 
 test('POST /api/status/clear-cache clears dead-only Source memory in memory and on disk', async () => {
   const source = {
@@ -48,25 +53,26 @@ test('POST /api/status/clear-cache clears dead-only Source memory in memory and 
   const deadFile = path.join(redirected.tmpDir, 'dead-nzbs.json');
   assert.equal(Object.keys(JSON.parse(fs.readFileSync(deadFile, 'utf8'))).length, 1, 'dead mark is written to disk');
 
-  let body!: { searches: number; sources: number; message: string };
+  type Said = { cleared: { sources: { dead: number } }; message: string };
+  let body!: Said;
   let status = 0;
   await captureLogs(async () => {
-    const res = await fetch(`${base}/api/status/clear-cache`, { method: 'POST' });
+    const res = await clearSources();
     status = res.status;
     body = await res.json() as typeof body;
   });
 
   assert.equal(status, 200);
-  assert.equal(body.sources, 1, 'reports the 1 cleared dead Source');
-  assert.match(body.message, /1 Source\./);
+  assert.equal(body.cleared.sources.dead, 1, 'reports the 1 cleared dead Source');
+  assert.match(body.message, /^Cleared 1 dead Source\.$/);
   assert.equal(recall(source).dead, undefined, 'dead mark is gone from memory');
   assert.deepEqual(JSON.parse(fs.readFileSync(deadFile, 'utf8')), {}, 'dead-nzbs.json on disk is emptied');
 
-  let second!: { searches: number; sources: number; message: string };
+  let second!: Said;
   await captureLogs(async () => {
-    const res = await fetch(`${base}/api/status/clear-cache`, { method: 'POST' });
+    const res = await clearSources();
     second = await res.json() as typeof second;
   });
-  assert.equal(second.sources, 0);
-  assert.equal(second.message, 'The cache was already empty. Settings stay.');
+  assert.equal(second.cleared.sources.dead, 0);
+  assert.equal(second.message, 'It was already empty.');
 });

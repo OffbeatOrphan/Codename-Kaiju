@@ -79,7 +79,7 @@ try {
     assert.deepEqual(shown.map(([g]) => g), ['Pages', 'Actions'], 'an empty box lists the pages and the actions');
     assert.deepEqual(shown[0][1].slice(0, 7), ['Status', 'Indexers', 'Usenet', 'Biomes', 'Playback', 'Install', 'Account']);
     // Every action, not only those that fit beside the eleven pages ("Check connections again" too).
-    assert.deepEqual([...shown[1][1]].sort(), ['Add a Biome', 'Add indexer', 'Check connections again', 'Clear cache', 'Clear history']);
+    assert.deepEqual([...shown[1][1]].sort(), ['Add a Biome', 'Add indexer', 'Check connections again', 'Clear NZB file cache', 'Clear Search cache', 'Clear Source memory', 'Clear Video cache', 'Clear all caches', 'Clear history']);
     await results(page).getByRole('option', { name: /Usenet/ }).click();
     await heading(page).filter({ hasText: 'Usenet' }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/usenet');
@@ -115,7 +115,7 @@ try {
     await page.keyboard.type('index');
     await results(page).waitFor();
     // The Indexers page has entries of its own; their detail ("Indexers, Title lookups") counts as words.
-    assert.deepEqual(await groups(page), [['Pages', ['Indexers']], ['Settings', ['TMDB key', 'TVDB key and PIN']], ['Actions', ['Add indexer']]]);
+    assert.deepEqual(await groups(page), [['Pages', ['Indexers']], ['Settings', ['TMDB key', 'TVDB key and PIN', 'Survey']], ['Actions', ['Add indexer']]]);
     const selected = () => results(page).locator('[role=option][aria-selected=true] [data-label]').textContent();
     assert.equal(await selected(), 'Indexers', 'the first result is chosen');
     await page.keyboard.press('ArrowDown');

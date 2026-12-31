@@ -1,12 +1,13 @@
 // The Indexers page's dialogs: Edit an indexer (a new address or API key, saved only after a
-// passing test search), and a title lookup's key (setup's own TMDB and TVDB forms).
+// passing test search, and its Rate limits, saved by themselves), and a title lookup's key (setup's own TMDB and TVDB forms).
 import { useRef, useState, type FormEvent } from 'react';
 import { Dialog } from '@/components/Dialog';
 import { Button, FormFooter, TextField, type SaveResult } from '@/components/form';
 import { TmdbForm, TvdbForm } from '@/lookups/KeyForms';
-import { updateIndexer, type IndexerRow } from './api';
+import { RateLimitsSection } from './RateLimits';
+import { updateIndexer, type IndexerRow, type RateLimits } from './api';
 
-function EditForm({ ix, onSaved }: { ix: IndexerRow; onSaved: () => void }) {
+function EditForm({ ix, autoFocus, onSaved }: { ix: IndexerRow; autoFocus: boolean; onSaved: () => void }) {
   const [url, setUrl] = useState(ix.url);
   const [apiKey, setApiKey] = useState('');
   const [error, setError] = useState<string>();
@@ -21,13 +22,13 @@ function EditForm({ ix, onSaved }: { ix: IndexerRow; onSaved: () => void }) {
     if (r.ok) onSaved();
   };
   return (
-    <form noValidate className="flex flex-col gap-4 [&>:last-child]:-mx-6 [&>:last-child]:-mb-5 [&>:last-child]:px-6" onSubmit={submit}>
+    <form noValidate className="flex flex-col gap-4 [&>:last-child]:-mx-6 [&>:last-child]:mb-0 [&>:last-child]:px-6" onSubmit={submit}>
       <TextField label="API address" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} hint="Its Newznab address, usually ending in /api." />
       <TextField
         label="API key"
         type="password"
         autoComplete="off"
-        autoFocus
+        autoFocus={autoFocus}
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
         placeholder="Saved; paste a new key to change it"
@@ -43,14 +44,33 @@ function EditForm({ ix, onSaved }: { ix: IndexerRow; onSaved: () => void }) {
   );
 }
 
-export function EditDialog({ ix, onClose, onSaved }: { ix: IndexerRow | null; onClose: () => void; onSaved: () => void }) {
+/** `atLimits`: opened from the search box's Rate limits, so that section is open and has the focus. */
+export function EditDialog({ ix, atLimits, onClose, onSaved, onLimitsSaved }: {
+  ix: IndexerRow | null;
+  atLimits: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+  onLimitsSaved: (name: string, limits: RateLimits) => void;
+}) {
+  const limits = useRef<HTMLButtonElement>(null);
   // Keep the last indexer while the dialog closes, so its words don't vanish mid-fade.
   const last = useRef(ix);
   if (ix) last.current = ix;
   const shown = ix ?? last.current;
   return (
-    <Dialog open={!!ix} onClose={onClose} title={shown ? `Edit ${shown.name}` : ''} description="Save runs a test search before anything changes.">
-      {shown && <EditForm key={shown.name} ix={shown} onSaved={onSaved} />}
+    <Dialog
+      open={!!ix}
+      onClose={onClose}
+      title={shown ? `Edit ${shown.name}` : ''}
+      description="A new address or key is saved only after a test search."
+      initialFocus={atLimits ? limits : undefined}
+    >
+      {shown && (
+        <div key={shown.name}>
+          <EditForm ix={shown} autoFocus={!atLimits} onSaved={onSaved} />
+          <RateLimitsSection ix={shown} startOpen={atLimits} triggerRef={limits} onSaved={(l) => onLimitsSaved(shown.name, l)} />
+        </div>
+      )}
     </Dialog>
   );
 }

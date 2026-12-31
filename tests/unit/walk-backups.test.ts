@@ -81,3 +81,12 @@ test('no backups to ask (asked already by Kaiju Search, none, or all): the Walk 
   healthy(walk, 1);
   assert.deepEqual(kinds(blocked(walk, 0)), ['markDead 0', 'prepare 1']);
 });
+
+test('a Backup after them is left: when their Sources fail too it is asked as well, and then none', () => {
+  const { walk } = walkOver(['sure', 'maybe'], 2);
+  walk.start();
+  healthy(walk, 1);
+  assert.deepEqual(kinds(blocked(walk, 0)), ['markDead 0', 'askBackups']);
+  assert.deepEqual(kinds(walk.on({ type: 'closed', backups: true })), ['askBackups'], 'nothing came: the next at once');
+  assert.deepEqual(kinds(walk.on({ type: 'closed', backups: false })), ['prepare 1'], 'none left: the maybe plays');
+});

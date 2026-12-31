@@ -8,6 +8,7 @@ import { Router } from 'express';
 import http from 'http';
 import { getActiveBackend } from '../backends/index.js';
 import { jsonObject } from '../distributor/ipc.js';
+import { sendFailureVideo, SURVEY_VIDEO_PATH } from '../play/streamHandler.js';
 import { Hold } from '../play/heldRequest.js';
 import { evictReadyByVideoPath, markVideoPathBroken } from '../play/streamCache.js';
 import { incrementRedirectCounterOnUrl } from '../play/redirectHelpers.js';
@@ -299,6 +300,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
   }
 
   router.get(PLAY_PATHS.video, async (req, res) => {
+    if (req.query.survey === '1') { await sendFailureVideo(req, res, SURVEY_VIDEO_PATH); return; }
     const asked = req.query.path;
     if (!asked || typeof asked !== 'string') {
       res.status(400).send('Missing path parameter');

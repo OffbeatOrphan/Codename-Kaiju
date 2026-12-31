@@ -239,3 +239,52 @@ async fn two_providers_of_one_priority_are_both_filled_and_neither_is_asked_for_
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn requests_arriving_while_a_reply_is_waited_for_are_sent_at_once() {
+    const TRIP: Duration = Duration::from_millis(100);
+    let provider = Arc::<Provider>::default();
+    provider.far_away(TRIP / 2);
+    let port = provider.start();
+    provider.post("one", &video(12 * PIECE), PIECE);
+    let pool = pool(port, 1).await;
+
+    // 2 STATs flush first while the connection is idle; 8 more arrive mid-trip while the first reply is awaited.
+    // All 10 must share the single round trip rather than waiting for the first 2 replies to come back.
+    let since = std::time::Instant::now();
+    let rest = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let ids: Vec<String> = (2..10).map(|i| format!("one{i}@x")).collect();
+        let futs = ids.iter().map(|id| pool.stat(id));
+        for said in futures_util::future::join_all(futs).await {
+            said.expect("it is there");
+        }
+    };
+    let (a, b, ()) = tokio::join!(pool.stat("one0@x"), pool.stat("one1@x"), rest);
+    a.expect("stat 0");
+    b.expect("stat 1");
+    let took = since.elapsed();
+    let waited = provider.most_waiting("STAT");
+    assert_eq!(waited, 10, "only {waited} of 10 waited together ({took:?})");
+    assert!(took < TRIP * 7 / 4, "took two trips: {took:?}");
+
+    // Same while a BODY reply is being awaited: 7 STATs fit alongside 1 BODY (5 + 7*2 = 19 <= 20).
+    let since = std::time::Instant::now();
+    let stats_beside = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let ids: Vec<String> = (1..8).map(|i| format!("one{i}@x")).collect();
+        let futs = ids.iter().map(|id| pool.stat(id));
+        for said in futures_util::future::join_all(futs).await {
+            said.expect("it is there");
+        }
+    };
+    let (body, ()) = tokio::join!(pool.body("one0@x"), stats_beside);
+    body.expect("body 0");
+    let took = since.elapsed();
+    let waited = provider.most_waiting("STAT");
+    assert_eq!(
+        waited, 7,
+        "only {waited} of 7 waited beside BODY ({took:?})"
+    );
+    assert!(took < TRIP * 7 / 4, "took two trips beside BODY: {took:?}");
+}

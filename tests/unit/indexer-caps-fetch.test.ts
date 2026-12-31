@@ -15,6 +15,8 @@ import { setCapsKeeper, CAPS_RETRY_MS } from '../../src/addon/indexerCaps.ts';
 import { CAPS_VERSION } from '../../src/config/capsMigration.ts';
 import type { IndexerCaps, UsenetIndexer } from '../../src/types.ts';
 import { captureLogs } from './capture-logs.ts';
+import { clearKeptSearches } from '../../src/indexers/searchCache.ts';
+import { line } from '../../src/indexers/line.ts';
 
 const capsFixture = (name: string) => fs.readFileSync(new URL(`../fixtures/indexer-caps/${name}`, import.meta.url), 'utf8');
 const DS_CAPS = capsFixture('drunkenslug-caps.xml');
@@ -72,6 +74,7 @@ beforeEach(() => {
   configData.devDiagnostics = false;
   kept.length = 0;
   clock = 0;
+  clearKeptSearches();
   setCapsKeeper({ keep: keepInMemory, now: () => clock });
 });
 
@@ -100,8 +103,7 @@ test("a search never waits on a caps fetch: an indexer with unknown caps is aske
 
   asked.length = 0;
   await quiet(() => indexerSearch(withTmdb, listRuleOf(withTmdb)));
-  assert.deepEqual(asked.filter(a => a.t === 'movie').map(a => a.ids).sort((a, b) => Object.keys(a)[0].localeCompare(Object.keys(b)[0])),
-    [{ imdbid: '0133093' }, { tmdbid: '603' }], 'the next search asks by every ID the kept caps list');
+  assert.deepEqual(asked.filter(a => a.t === 'movie').map(a => a.ids), [{ tmdbid: '603' }], 'the next search asks by the other ID the kept caps list, and has the answer by IMDb still');
   assert.equal(asked.filter(a => a.t === 'caps').length, 0, 'kept caps are not fetched again');
 });
 
@@ -278,6 +280,25 @@ test("a failed caps fetch keeps IMDb only and nothing is kept; one the indexer a
   await quiet(() => indexerSearch(matrix, listRuleOf(matrix)));
   await fetched();
   assert.equal(asked.filter(a => a.t === 'caps').length, 2, 'asked again once the while is over');
+});
+
+test("a caps fetch that got no turn in the indexer's line was never sent: the next search asks again", async (t) => {
+  const asked: Asked[] = [];
+  configData.indexers = [{ ...indexer('Busy', await listen(fakeIndexer(NINJA_CAPS, asked))), local: true, rateLimits: { maxConcurrent: 1 } }];
+  const done = await line.waitForTurn({ indexer: 'Busy', kind: 'search', for: { what: 'page' }, timeoutMs: 60_000 });
+  const logs = await captureLogs(async () => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const fetching = prefetchIndexerCaps();
+    for (let i = 0; i < 1000 && line.waitingFor('Busy') === 0; i++) await new Promise(r => setImmediate(r));
+    assert.equal(line.waitingFor('Busy'), 1);
+    t.mock.timers.tick(10_000);
+    await fetching;
+    t.mock.timers.reset();
+  });
+  assert.doesNotMatch(logs, /in an hour/);
+  done();
+  await fetched();
+  assert.deepEqual([asked.map(a => a.t), kept], [['caps'], ['Busy']]);
 });
 
 test("a caps fetch that throws before it returns a promise does not stop that indexer's later fetches", async () => {

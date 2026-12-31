@@ -75,6 +75,11 @@ const list = async (wanted: string, biome = key): Promise<Entry[]> => {
   assert.equal(res.status, 200, wanted);
   return ((await res.json()) as { streams: Entry[] }).streams;
 };
+/** Clear cache: the lists saved and the indexers' answers kept for 30 minutes are forgotten, so a title is searched anew. */
+const clearCache = async () => {
+  const cleared = await fetch(`${world.base}/api/status/clear-cache`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(cleared.status, 200);
+};
 /** What a list entry's address carries. */
 const tileOf = (e: Entry) => decodeTileEnvelope(new URL(e.url).searchParams.get('t') ?? '');
 /** The releases a list names, in its order, Pulse Hunt's entry aside. */
@@ -148,6 +153,7 @@ test('a special is asked by its number in season 0, never by one counted straigh
   // Only a search counted straight through asks for this one: the first regular episode.
   indexer.offer([release('Counted.Monsters.E01.1080p.WEB-DL.H.264-REGULAR', { when: (s) => / E\d+$/.test(s.q ?? '') })]);
   for (const episode of [1, 7]) { // TVDB does not know the second
+    await clearCache(); // both ask for the season's pack
     const from = indexer.searches.length;
     assert.deepEqual(await list(`series/tt9300004:0:${episode}`), []);
     const names = new Set(indexer.searches.slice(from).map((s: any) => s.q).filter(Boolean));
@@ -182,8 +188,9 @@ const film = (id: number, title: string, { imdbId = null, ...how }: { imdbId?: s
   tmdb.addFilm(imdbId, { like: 'tt0211915', id, title, language: 'en', released: '2026-05-01', runtime: 100, ...how });
   return `movie/tmdb:${id}`;
 };
-/** What a list asked: each search of the indexer, and the TMDB, TVDB and Cinemeta requests. */
+/** What a list with no kept answers asked: each search of the indexer, and the TMDB, TVDB and Cinemeta requests. */
 const askedBy = async (wanted: string) => {
+  await clearCache();
   const from = [indexer.searches.length, tmdb.asked.length, tvdb.asked.length, cinemetaAsked.length];
   const entries = await list(wanted);
   return { releases: releasesOf(entries), entries, searches: indexer.searches.slice(from[0]), tmdb: tmdb.asked.slice(from[1]), tvdb: tvdb.asked.slice(from[2]), cinemeta: cinemetaAsked.slice(from[3]) };
@@ -268,8 +275,7 @@ test('Pulse Hunt pressed after its list is gone searches such a film again and p
   indexer.offer([own]);
   const [hunt] = await list(wanted);
   assertBytes(await played(hunt), own.media, 'the film, from its list');
-  const cleared = await fetch(`${world.base}/api/status/clear-cache`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-  assert.equal(cleared.status, 200);
+  await clearCache();
   const from = indexer.searches.length;
   assertBytes(await played(hunt), own.media, 'the film, searched again');
   assert.ok(indexer.searches.length > from, 'searched again');

@@ -2,6 +2,7 @@
 // Runs the real Express play route, handleStream, deviceProfiles, and stand-in Yamata Reactor.
 // Run: timeout 120 node --import tsx --test --test-force-exit tests/unit/stream-biome-isolation.test.ts
 import { after, beforeEach, mock, test } from 'node:test';
+import { noneRests } from './local-indexers.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -331,6 +332,7 @@ test('clearProfileStreamState evicts only the target Biome dedup entries and sho
       },
     });
     configData.indexers = [alpha.entry, beta.entry] as never;
+    noneRests();
 
     const entries = await listFor(LIVING_KEY, filmId);
     mock.timers.enable({ apis: ['setTimeout'] });
@@ -349,6 +351,7 @@ test('clearProfileStreamState evicts only the target Biome dedup entries and sho
     for (const r of heldBetaResponses) { r.writeHead(503); r.end('beta down'); }
     await new Promise(r => setImmediate(r));
     alphaRefuses = false;
+    noneRests();
     endProfile(clearKey);
     return { redirectUrl, hd };
   };
