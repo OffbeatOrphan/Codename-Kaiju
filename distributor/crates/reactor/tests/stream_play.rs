@@ -397,7 +397,7 @@ async fn a_repaired_piece_is_played_and_never_a_hole() {
     world
         .configure(json!({"settings": {"check_ahead": true}}))
         .await;
-    same(&world.get("f").await.body, &film, "repaired");
+    same(&world.get("f?biome=tv").await.body, &film, "repaired");
     assert_eq!(world.provider.asks("BODY", "f-2@x"), 0);
     let live = world.ask("GET", "/v1/live", "", "").await.json();
     assert_eq!(live["copies"][0]["missing"], 0, "{live}");

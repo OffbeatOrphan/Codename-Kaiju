@@ -63,6 +63,9 @@ const { saveProfilePicks } = await import('../../src/config/deviceProfiles.ts');
 const { streamsFor, clearSearchCache } = await import('../../src/addon/index.ts');
 const { requestContext } = await import('../../src/requestContext.ts');
 const { handleStream, clearProfileStreamState } = await import('../../src/play/streamHandler.ts');
+const { endProfileSessions } = await import('../../src/play/playEntry.ts');
+/** As the server does when a Biome's answers are saved, its link is renewed, or it is deleted. */
+const endProfile = (key: string) => { endProfileSessions(key); clearProfileStreamState(key); };
 const { createPlayStreamRoutes } = await import('../../src/routes/play.ts');
 const { biomeOf } = await import('../../src/play/biomeHunt.ts');
 const { makePlayContext } = await import('../../src/play/playContext.ts');
@@ -128,6 +131,7 @@ async function makeIndexer(name: string, offered: Offered[], options: { onNzb?: 
 const app = express();
 app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ handleStream }));
 const base = await listen(app);
+servers.at(-1)!.maxRequestsPerSocket = 1; // no idle connection, whose timer a held clock cannot clear (hunt-order-and-backups.test.ts)
 
 const saved = { ...configData }, playDefaults = { ...config.play! };
 beforeEach(() => {
@@ -271,7 +275,7 @@ test('recentDeliveries isolates Biomes and re-checks screen cap after lowering p
   assert.equal(videoOf(await press(entryOf(livingEntries, hdSdr).url)), hdSdr, 'Lowered Living Room cap must not serve cached 4K DV');
 });
 
-test('clearProfileStreamState evicts only the target Biome dedup entries and walk-on state', async () => {
+test('clearProfileStreamState evicts only the target Biome dedup entries and showings', async () => {
   const r = film('tt9200004', 'Coral Line');
   const uhdDv = r('2160p.WEB-DL.DV.HDR10.H.265-UHD4');
   const hdA = r('720p.WEB-DL.H.264-SDRA');
@@ -297,8 +301,8 @@ test('clearProfileStreamState evicts only the target Biome dedup entries and wal
   assert.equal(videoOf(await press(entryOf(bedroomEntries, hdB).url)), hdA, 'Bedroom dedup entry survives Living Room clear');
   assert.equal(videoOf(await press(entryOf(livingEntries, hdB).url)), hdB, 'Living Room dedup entry was evicted');
 
-  // Verify walkOns eviction too: an indexer refusal remembered in walkOns survives clearing another Biome,
-  // but is cleared when clearProfileStreamState targets the owning Biome.
+  // The showings too: an indexer's refusal, kept with the showing's limits, survives clearing another Biome, but is
+  // cleared with its own.
   const runWalkOn = async (filmId: string, name: string, clearKey: string) => {
     const mk = film(filmId, name);
     const uhd = mk('2160p.WEB-DL.DV.HDR10.H.265-W1');
@@ -345,23 +349,23 @@ test('clearProfileStreamState evicts only the target Biome dedup entries and wal
     for (const r of heldBetaResponses) { r.writeHead(503); r.end('beta down'); }
     await new Promise(r => setImmediate(r));
     alphaRefuses = false;
-    clearProfileStreamState(clearKey);
+    endProfile(clearKey);
     return { redirectUrl, hd };
   };
 
-  // Clearing Bedroom leaves Living Room's walkOn refusing-indexer memory intact, so Alpha's 720p copy is passed by.
+  // Clearing Bedroom leaves Living Room's showing as it is, so Alpha's 720p copy is passed by.
   const kept = await runWalkOn('tt9200005', 'Basalt Ridge', BEDROOM_KEY);
   const keptRes = await fetch(kept.redirectUrl.href, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
-  assert.equal(keptRes.status, 200, 'walkOn state survives clearing another Biome');
+  assert.equal(keptRes.status, 200, 'the showing survives clearing another Biome');
   assert.equal(keptRes.headers.get('content-type'), 'video/mp4');
   await keptRes.body?.cancel();
 
-  // Clearing Living Room evicts its walkOn state, so the resumed walk starts fresh and plays Alpha's 720p copy.
+  // Clearing Living Room ends its showing, so the hunt has new limits and plays Alpha's 720p copy.
   const cleared = await runWalkOn('tt9200006', 'Granite Cove', LIVING_KEY);
-  assert.equal(videoOf(await press(cleared.redirectUrl.href)), cleared.hd, 'walkOn state evicted for target Biome');
+  assert.equal(videoOf(await press(cleared.redirectUrl.href)), cleared.hd, 'the showing is cleared for the target Biome');
 });
 
-test('walkOns reached candidates are filtered through current Biome rules after a mid-redirect screen-cap drop', async () => {
+test('a press resumed after the Biome\'s screen cap dropped plays neither its clicked 4K nor what the hunt was at', async () => {
   const r = film('tt9200003', 'Tidal Signal');
   const uhd = r('2160p.WEB-DL.DV.HDR10.H.265-UHD3');
   const fhd = r('1080p.WEB-DL.HDR10.H.265-FHD3');
@@ -381,7 +385,7 @@ test('walkOns reached candidates are filtered through current Biome rules after 
     await until(() => triedSince(from).includes(uhd), '4K started');
     mock.timers.tick(25_000); // first-source switch moves from 4K to 1080p
     await until(() => triedSince(from).includes(fhd), '1080p started');
-    mock.timers.tick(55_000); // keep-alive time up -> self-redirect with ci=1 and walkOns.reached=[uhd]
+    mock.timers.tick(55_000); // keep-alive time up -> self-redirect, both still preparing
     redirectUrl = await pressed;
     assert.match(redirectUrl.pathname, /\/play\/stream\//, 'expected self-redirect');
   } finally {
@@ -389,18 +393,18 @@ test('walkOns reached candidates are filtered through current Biome rules after 
   }
 
   // Lower Living Room's screen cap to 720p/sdr before the player follows the self-redirect.
-  // Mark 720p SDR busy so the resumed walk exhausts later candidates and enters goBack() on candidates[0] (reached[0]).
-  // If walkOns.reached or goBack() still retains the newly-blocked 4K copy, it will serve 4K instead of the failure video!
+  // 720p SDR is busy, so nothing is left to play: were the newly blocked 4K still waited for, it would be played.
   saveProfilePicks('viewer-1', LIVING_KEY, BEDROOM_PICKS);
+  endProfile(LIVING_KEY);
   reactorSays.set(fhd, BUSY).set(hdSdr, BUSY);
 
   const res = await fetch(redirectUrl.href, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
-  assert.equal(res.status, 200, 'resumed walk must serve failure video, never goBack() to newly-blocked 4K from walkOns.reached');
+  assert.equal(res.status, 200, 'the failure video, never the newly blocked 4K');
   assert.equal(res.headers.get('content-type'), 'video/mp4');
   await res.body?.cancel();
 });
 
-test('goBack refuses a warming first candidate when the Biome screen cap drops mid-request', async () => {
+test('a slow clicked 4K is no longer waited for when the Biome\'s screen cap drops mid-request', async () => {
   const r = film('tt9200007', 'Cinder Shoal');
   const uhd = r('2160p.WEB-DL.DV.HDR10.H.265-UHD7');
   const hdSdr = r('720p.WEB-DL.H.264-SDR7');
@@ -409,8 +413,8 @@ test('goBack refuses a warming first candidate when the Biome screen cap drops m
 
   const livingEntries = await listFor(LIVING_KEY, 'tt9200007');
   reactorSays.set(uhd, 'never').set(hdSdr, BUSY);
-  // Lower Living Room's cap while the second candidate is being checked so the request reaches goBack()
-  // with warming=0 pointing at the still-preparing 4K copy at candidates[0].
+  // Lower Living Room's cap while the second candidate is being checked so the hunt finds nothing
+  // while the clicked 4K copy is still preparing.
   onPrepare = (title) => {
     if (title === hdSdr) saveProfilePicks('viewer-1', LIVING_KEY, BEDROOM_PICKS);
   };
@@ -423,9 +427,9 @@ test('goBack refuses a warming first candidate when the Biome screen cap drops m
       signal: AbortSignal.timeout(10_000),
     });
     await until(() => triedSince(from).includes(uhd), '4K warming started');
-    mock.timers.tick(25_000); // first-source switch sets warming=0 and tries hdSdr
+    mock.timers.tick(25_000); // the clicked one is slow: the hunt tries hdSdr beside it
     const res = await responsePromise;
-    assert.equal(res.status, 200, 'goBack must reject newly-blocked warming 4K and serve failure video');
+    assert.equal(res.status, 200, 'the failure video, not the newly blocked 4K');
     assert.equal(res.headers.get('content-type'), 'video/mp4');
     await res.body?.cancel();
   } finally {
@@ -583,4 +587,22 @@ dns.lookup = (host, ...rest) => (host === 'localhost' ? lookup(host, ...rest) : 
     await ended;
     fs.rmSync(appDir, { recursive: true, force: true });
   }
+});
+
+test('Pulse Hunt\'s video is gone: a backup of it that the Biome\'s lowered screen cap leaves out does not play', async () => {
+  const r = film('tt9200011', 'Juniper Strait');
+  const uhd = r('2160p.WEB-DL.DV.HDR10.H.265-UHD11');
+  const fhd = r('1080p.WEB-DL.HDR10.H.265-FHD11');
+  const hdSdr = r('720p.WEB-DL.H.264-SDR11');
+  const idx = await makeIndexer('Main', [{ title: uhd, size: 22 }, { title: fhd, size: 10 }, { title: hdSdr, size: 3 }]);
+  configData.indexers = [idx.entry] as never;
+  const before = await listFor(LIVING_KEY, 'tt9200011');
+  for (const title of [uhd, fhd]) assert.equal(videoOf(await press(entryOf(before, title).url)), title);
+  clearSearchCache();
+  const entries = await listFor(LIVING_KEY, 'tt9200011');
+  const video = await press(entries[0].url);
+  assert.equal(videoOf(video), uhd);
+  reactor.forget(video.searchParams.get('path')!);
+  saveProfilePicks('viewer-1', LIVING_KEY, BEDROOM_PICKS);
+  assert.equal(videoOf(await press(entries[0].url)), hdSdr);
 });

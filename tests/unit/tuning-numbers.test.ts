@@ -55,6 +55,23 @@ test('tuningInt: the value at or above its minimum with the dev switch on, else 
   assert.equal(tuningInt('PLAY_CANDIDATE_COUNT', 3), 3, 'unset');
 });
 
+test('the slow-click time is a saved setting, 5 s when nothing is saved; its env number overrides it with the dev switch on only', () => {
+  const play = configData.play;
+  try {
+    configData.devDiagnostics = false;
+    configData.play = {};
+    assert.equal(config.play!.slowClickSeconds, 5);
+    configData.play = { slowClickSeconds: 12 };
+    withEnv({ PLAY_FIRST_SOURCE_SWITCH_MS: '2000' }, () => {
+      assert.equal(config.play!.slowClickSeconds, 12, 'switch off');
+      configData.devDiagnostics = true;
+      assert.equal(config.play!.slowClickSeconds, 2, 'switch on');
+    });
+    configData.play = { slowClickSeconds: 900 };
+    assert.equal(config.play!.slowClickSeconds, 50, 'written by hand in config.json: still within a first request');
+  } finally { configData.play = play; }
+});
+
 test('the numbers of the deleted video proxy and of AltMount\'s prepare are gone: set in env, nothing names or reads them', () => {
   for (const name of ['ALTMOUNT_PREPARE_TIMEOUT', 'PLAY_STREAM_MAX_RECONNECTS', 'STREAM_MAX_RECONNECTS']) {
     assert.ok(!(TUNING_NUMBERS as readonly string[]).includes(name), name);

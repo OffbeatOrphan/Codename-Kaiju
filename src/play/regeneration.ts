@@ -38,7 +38,6 @@ interface SerializedRegenerationGroup {
   candidates: RegenerationCandidate[];
   context: PlayContext;
   createdAt: number;
-  backupsFrom?: number;
 }
 
 function boundedCandidate(candidate: RegenerationCandidate): RegenerationCandidate {
@@ -102,16 +101,25 @@ export function createRegenerationGroup(id: string, candidates: RegenerationCand
 /**
  * Late candidates: the ones a list's group does not hold yet (same NZB link and release name) are put at its
  * end, so the list's entries keep their places; one it holds takes the late one's fields but its Search Flow mark,
- * so a late copy of a Release joins its Sources (`sources`). `backups`: the answer of the backups asked when every
- * sure Source failed: the group keeps where they begin (`backupsFrom`), the first time. One disk write. Nothing
- * when the group is gone.
+ * so a late copy of a Release joins its Sources (`sources`). The hunts of the group hear of them
+ * (`watchRegenerationGroup`), but not of the backups' (`backups`), which the hunt that asked takes itself. One disk
+ * write. Nothing when the group is gone.
  */
 export function addToRegenerationGroup(id: string, candidates: RegenerationCandidate[], { backups = false } = {}): void {
   const group = getRegenerationGroup(id);
   if (!group) return;
-  if (backups && group.backupsFrom === undefined) group.backupsFrom = group.candidates.length;
   group.candidates.push(...mergeLate(group.candidates, candidates));
   saveRegenerationGroupsToDisk();
+  if (!backups) for (const heard of watchers.get(id) ?? []) heard(candidates);
+}
+
+const watchers = new Map<string, Set<(candidates: RegenerationCandidate[]) => void>>();
+
+/** Tell a hunt under way of the late candidates its list's group takes, until the returned function is called. */
+export function watchRegenerationGroup(id: string, heard: (candidates: RegenerationCandidate[]) => void): () => void {
+  const of = watchers.get(id) ?? new Set();
+  watchers.set(id, of.add(heard));
+  return () => { of.delete(heard); if (of.size === 0) watchers.delete(id); };
 }
 
 /** How many Regeneration groups are held now (the step line of a group write). */

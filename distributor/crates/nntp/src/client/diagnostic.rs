@@ -808,7 +808,7 @@ impl Diagnostic {
 
     /// Permit slots kept free for the reserved workers.
     fn headroom(&self) -> usize {
-        self.protected * self.target.pool().pipeline_depth()
+        self.protected * self.target.pool().room.places()
     }
 
     /// Whether the reserved workers are still idle in production; if not, playback
@@ -906,7 +906,7 @@ impl Diagnostic {
         }
         let pool = self.target.pool();
         let permits = pool
-            .diag_permits(size, self.protected * pool.pipeline_depth())
+            .diag_permits(size, self.headroom())
             .ok_or(Refused::Permits)?;
         let sequence = self.sequence + 1;
         let progress = Arc::new(AtomicU64::new(0));

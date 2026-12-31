@@ -8,7 +8,7 @@
 
 import { getAnimeListsByTvdbId, getManamiByAnidbId } from './animeDatabase.js';
 
-/** An anime's own entry for the requested episode: AniDB's anime (a cour or season of its own), its name (Manami's),
+/** An anime's own entry for the requested episode: AniDB's anime (a cour or season of its own), its name (the anime names list's),
  *  and the episode in it; or, when the Anime-Lists give none, AniList's season entry (`from: 'anilist'`). */
 export interface OwnNumbering { anidbId?: number; name: string; episode: number; from?: 'manami' | 'anilist' }
 
@@ -30,10 +30,10 @@ export interface Absolute { number: number; counted: boolean }
  * (TVDB's count, then Cinemeta's) plus the episode, a first season's episode itself when no count is known. A count
  * misses what TVDB files in season 0 (One Piece's 2013 special is absolute 590, so every One Piece episode after it
  * counts one short: S23E24 counts 1178, TVDB and fansubs say 1179), so a counted number is asked but is no proof that a
- * release is the episode.
+ * release is the episode. None for a special (season 0): it counts in no season.
  */
 export function absoluteOf(n: { season?: number; episode?: number; absoluteEpisodeNumber?: number; tvdbPriorSeasonsCount?: number; priorSeasonsEpisodeCount?: number }): Absolute | undefined {
-  if (n.season === undefined || n.episode === undefined) return undefined;
+  if (!n.season || n.episode === undefined) return undefined;
   if (typeof n.absoluteEpisodeNumber === 'number') return { number: n.absoluteEpisodeNumber, counted: false };
   if (typeof n.tvdbPriorSeasonsCount === 'number') return { number: n.tvdbPriorSeasonsCount + n.episode, counted: true };
   if (typeof n.priorSeasonsEpisodeCount === 'number') return { number: n.priorSeasonsEpisodeCount + n.episode, counted: true };
@@ -44,7 +44,7 @@ export function absoluteOf(n: { season?: number; episode?: number; absoluteEpiso
  * The anime's own entry for TVDB's season and episode, from the Anime-Lists offsets: the entry of that TVDB season
  * whose episode offset is the largest below the episode (a split cour's second half starts after its offset). Undefined
  * when the show has no entry for the season, or the episode is the entry's own with no offset (its numbering is the
- * season's), or Manami has no name for it.
+ * season's), or the anime names list has no name for it.
  */
 export function ownNumbering(tvdbId: number, season: number, episode: number): OwnNumbering | undefined {
   const entry = entryOf(getAnimeListsByTvdbId(tvdbId), season, episode);
@@ -66,7 +66,7 @@ function entryOf<T extends { defaultTvdbSeason?: number; episodeOffset?: number 
 /** An anime episode's numbers: counted straight through (none for TVDB's specials, season 0), and its own entry's when
  *  it has one. */
 export function animeNumbers(n: Parameters<typeof absoluteOf>[0] & { tvdbId?: number }): AnimeNumbers {
-  const absolute = n.season !== undefined && n.season >= 1 ? absoluteOf(n) : undefined;
+  const absolute = absoluteOf(n);
   const own = n.tvdbId && n.season !== undefined && n.episode !== undefined ? ownNumbering(n.tvdbId, n.season, n.episode) : undefined;
   return {
     ...(absolute ? { absolute: absolute.number, ...(absolute.counted ? { counted: true as const } : {}) } : {}),

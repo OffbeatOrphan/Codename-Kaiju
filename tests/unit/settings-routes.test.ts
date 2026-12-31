@@ -30,6 +30,24 @@ test('PUT /api/settings saves the Ambush choice', async () => {
   });
 });
 
+test('PUT /api/settings saves what a clicked entry that fails does, and refuses a value it does not have', async () => {
+  await withRoutes(async (ask, saves) => {
+    assert.equal(await ask('PUT', { play: { clickedFails: 'stop' } }), 200);
+    assert.deepEqual(saves, [{ play: { clickedFails: 'stop' } }]);
+    assert.notEqual(await ask('PUT', { play: { clickedFails: 'next-in-list' } }), 200);
+    assert.equal(saves.length, 1);
+  });
+});
+
+test('PUT /api/settings saves the slow-click time, whole seconds from 0 to 50, and refuses any other', async () => {
+  await withRoutes(async (ask, saves) => {
+    for (const good of [0, 5, 50]) assert.equal(await ask('PUT', { play: { slowClickSeconds: good } }), 200);
+    assert.deepEqual(saves, [0, 5, 50].map(slowClickSeconds => ({ play: { slowClickSeconds } })));
+    for (const bad of [-1, 51, 2.5, '5', null, true]) assert.equal(await ask('PUT', { play: { slowClickSeconds: bad } }), 400, String(bad));
+    assert.equal(saves.length, 3);
+  });
+});
+
 test('POST /api/settings is not a route: nothing is saved', async () => {
   await withRoutes(async (ask, saves) => {
     assert.equal(await ask('POST', { play: { whenToResolve: 'on-tile-selection' } }), 404);

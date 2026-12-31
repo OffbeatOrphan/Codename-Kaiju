@@ -95,8 +95,17 @@ const scenarios = [
       const [dead, healthy] = offerMario(w, [{ kind: 'dead' }, { kind: 'healthy' }]);
       const lines = [];
       (await w.load('utils/stepTiming')).onStepLine(rec => lines.push(rec));
+      const before = w.backend.calls.length;
       const r = await w.tryIt();
       assert.equal(r.json.ok, true, JSON.stringify(r.json));
+      // The check of the video's every piece was begun with the hunt, and ended with it: no Player is to press.
+      const checks = () => w.backend.calls.slice(before).filter(c => c.path.startsWith('/v1/check/'));
+      for (let i = 0; i < 100 && !checks().some(c => c.method === 'POST'); i++) await new Promise(done => setTimeout(done, 20));
+      const begun = checks().find(c => c.method === 'POST');
+      assert.ok(begun, 'its check was begun: ' + JSON.stringify(checks()));
+      const isEnded = () => checks().some(c => c.method === 'DELETE' && c.path === begun.path);
+      for (let i = 0; i < 100 && !isEnded(); i++) await new Promise(done => setTimeout(done, 20));
+      assert.ok(isEnded(), 'its check was ended: ' + JSON.stringify(checks()));
       // The Status page's showing: Poke the Beast's, played, from the healthy Source, title to video in seconds.
       const showing = (await w.load('status/plays')).recentPlays()[0];
       assert.equal(showing.title, 'The Super Mario Bros. Movie (2023)', JSON.stringify(showing));

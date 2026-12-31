@@ -20,6 +20,7 @@ const { kaijuSearch } = await import('../../src/addon/searchOrchestrator.ts');
 const { applyUserFilters } = await import('../../src/addon/resultProcessor.ts');
 const { requestContext } = await import('../../src/requestContext.ts');
 const { handleStream } = await import('../../src/play/streamHandler.ts');
+const { endProfileSessions } = await import('../../src/play/playEntry.ts');
 const { createPlayStreamRoutes } = await import('../../src/routes/play.ts');
 const { clearRegenerationGroups, getRegenerationGroup } = await import('../../src/play/regeneration.ts');
 const { decodeTileEnvelope } = await import('../../src/play/redirectHelpers.ts');
@@ -102,6 +103,7 @@ async function makeIndexer(name: string, offered: Offered[], { held = false, bac
 const app = express();
 app.use('/stremio/:manifestKey/play', createPlayStreamRoutes({ handleStream }));
 const base = await listen(app);
+servers.at(-1)!.maxRequestsPerSocket = 1; // no idle connection, whose timer a held clock cannot clear (hunt-order-and-backups.test.ts)
 
 const PICKS: BiomePicks = {
   screenSharpness: '4k', screenColor: 'dv',
@@ -264,12 +266,15 @@ test('a clicked entry\'s hunt with backups: they come after the list\'s own, eac
   reactorSays.set(a, BUSY).set(b, BUSY);
   let from = reactor.prepares.length;
   assert.equal(videoOf(await press(entryOf(entries, a).url)), p);
-  assert.deepEqual(triedSince(from), [a, b, p]);
-  // HDR first now: the list's own turn round, and so do the backups, still behind them.
+  // Three at a time: the next backup may be checked beside the one that plays.
+  assert.deepEqual(triedSince(from).slice(0, 3), [a, b, p]);
+  // HDR first now: the backups have joined the list, so the hunt has them all in the order of the new answers, and the
+  // first run made this one ready.
   answered({ color: [['hdr'], ['dvHdr']] });
+  endProfileSessions('a-test'); // as the server does when the answers are saved
   from = reactor.prepares.length;
   assert.equal(videoOf(await press(entryOf(entries, b).url)), q);
-  assert.deepEqual(triedSince(from), [b, a, q]);
+  assert.deepEqual(triedSince(from), [b]);
 });
 
 test('Poke the Beast says how many Sources the answers never play, and plays one once they allow it', async () => {
@@ -447,7 +452,7 @@ test('a stale clicked 4K tile after lowering the screen to 1080p never plays: li
   assert.deepEqual(triedSince(from), [], 'expired group still blocks the stale 4K tile');
 });
 
-test('a clicked entry\'s hunt enforces screen caps, upload age, and backup ordering in inAnsweredOrder', async () => {
+test('a clicked entry\'s hunt enforces screen caps, upload age, and backup ordering', async () => {
   answered({ screenSharpness: '4k', sharpness: [['4k'], ['1080p']], color: [] });
   const r = film('tt9100022', 'Salt Wharf');
   const dayMs = 24 * 60 * 60 * 1000;
@@ -478,12 +483,12 @@ test('a clicked entry\'s hunt enforces screen caps, upload age, and backup order
   // Clicking the stale blockedUhd tile drops it and starts at youngSmall (younger beats bigger), then oldBig, then backup bYoungSmall (ahead of bOldBig and skipping bUhd).
   let from = reactor.prepares.length;
   assert.equal(videoOf(await press(entryOf(entries, blockedUhd).url)), bYoungSmall);
-  assert.deepEqual(triedSince(from), [youngSmall, oldBig, bYoungSmall]);
+  assert.deepEqual(triedSince(from).slice(0, 3), [youngSmall, oldBig, bYoungSmall]);
 
-  // Clicking oldBig wraps to youngSmall, skips blockedUhd, then reuses the already-prepared backup bYoungSmall.
+  // Clicking oldBig, busy still: Pulse Hunt's ready bYoungSmall plays, and nothing else is tried.
   from = reactor.prepares.length;
   assert.equal(videoOf(await press(entryOf(entries, oldBig).url)), bYoungSmall);
-  assert.deepEqual(triedSince(from), [oldBig, youngSmall]);
+  assert.deepEqual(triedSince(from), [oldBig]);
 });
 
 

@@ -29,8 +29,10 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::check_ahead::{self, Known, Pieces};
+use crate::check_ahead::Known;
+use crate::checks::{Checked, Listed, Watching};
 use crate::http_range;
+use crate::prepare;
 use crate::state::{AppState, Dirs, ensure_private_dir};
 use crate::types::{
     ApiError, CacheCaps, CatalogFile, ClearRequest, ClearScope, Cleared, Config, Limits,
@@ -93,6 +95,13 @@ impl Streams {
     #[must_use]
     pub const fn cache(&self) -> &Arc<Cache> {
         &self.cache
+    }
+
+    /// Whether a film is open that a viewer watches, or did until less than [`LINGER`] ago. The app's own look at a
+    /// first byte plays nothing.
+    pub(crate) fn is_playing(&self) -> bool {
+        let films = lock(&self.films);
+        films.values().any(|film| lock(&film.watched).by_viewer)
     }
 
     /// A new config was taken: its cache caps hold from now on. (Its limits are read as each stream starts.)
@@ -159,21 +168,23 @@ impl Streams {
         memory + disk
     }
 
-    /// The file's film, opened when no one plays it now. None: its catalog entry makes no sense.
-    fn film(&self, app: &AppState, file: &CatalogFile) -> Option<Viewer> {
+    /// The file's film, opened when no one plays it now. None: its catalog entry makes no sense. `watched`: for a
+    /// viewer, not for the app's own look.
+    fn film(&self, app: &AppState, file: &CatalogFile, watched: bool) -> Option<Viewer> {
         let id = &file.prepared.file_id;
         let mut films = lock(&self.films);
         let known = films.get(id).filter(|film| film.meta == file.meta);
-        let viewer = if let Some(film) = known {
-            Viewer::new(Arc::clone(film))
+        let film = if let Some(film) = known {
+            Arc::clone(film)
         } else {
-            let (film, found) = Film::open(file)?;
-            let film = Arc::new(film);
+            let film = Arc::new(Film::open(app, file)?);
             films.insert(id.clone(), Arc::clone(&film));
-            let viewer = Viewer::new(Arc::clone(&film));
-            tokio::spawn(attend(app.clone(), film, found));
-            viewer
+            tokio::spawn(attend(app.clone(), Arc::clone(&film)));
+            film
         };
+        lock(&film.watched).by_viewer |= watched;
+        let watching = watched.then(|| app.checks.watch(app, &film.copy));
+        let viewer = Viewer::new(film, watching);
         drop(films);
         Some(viewer)
     }
@@ -447,9 +458,12 @@ impl Map {
         })
     }
 
+    fn span_at(&self, posted: u64) -> usize {
+        self.spans.partition_point(|s| s.at + s.len <= posted)
+    }
+
     fn span_of(&self, posted: u64) -> Option<&Span> {
-        self.spans
-            .get(self.spans.partition_point(|s| s.at + s.len <= posted))
+        self.spans.get(self.span_at(posted))
     }
 
     /// The piece that byte `laid` of the layout is in.
@@ -463,7 +477,8 @@ struct Film {
     id: String,
     meta: FileMeta,
     map: Map,
-    pieces: Arc<Pieces>,
+    /// What is known of its pieces, shared with the check before a press.
+    copy: Arc<Checked>,
     gaps: Arc<Gaps>,
     /// What stands in for a missing piece.
     filler: Filler,
@@ -474,87 +489,88 @@ struct Film {
 
 struct Watched {
     streams: usize,
+    /// A viewer had one of them, not only the app for its own look at the first byte.
+    by_viewer: bool,
     /// When a stream began or ended last.
     last: Instant,
 }
 
-type Found = tokio::sync::mpsc::UnboundedReceiver<usize>;
-
 impl Film {
-    fn open(file: &CatalogFile) -> Option<(Self, Found)> {
+    /// Counts as open in `Checks` until [`Checks::film_closed`](crate::checks::Checks::film_closed).
+    fn open(app: &AppState, file: &CatalogFile) -> Option<Self> {
         let map = Map::new(&file.meta)?;
-        let (mut ids, mut missing) = (Vec::new(), Vec::new());
-        for list in file.meta.segment_lists() {
-            let first = ids.len();
-            let known = list.missing.iter().chain(&list.corrupt);
-            missing.extend(known.filter_map(|&i| Some(first + usize::try_from(i).ok()?)));
-            ids.extend(list.items.iter().map(|piece| piece.id.clone()));
-        }
+        let listed = Listed::of(&file.meta);
         let gaps = Gaps::default();
         // Up to 4 pieces in a row are filled in a container that plays on past them, else 2.
         gaps.refresh(
-            missing.iter().copied().collect(),
+            listed.missing.iter().copied().collect(),
             media::is_gap_tolerant(&file.prepared.name),
         );
-        let (pieces, found) = Pieces::new(ids, missing);
-        let film = Self {
+        Some(Self {
             id: file.prepared.file_id.clone(),
             meta: file.meta.clone(),
             map,
-            pieces: Arc::new(pieces),
+            copy: app.checks.film_opened(app, file, listed),
             gaps: Arc::new(gaps),
             filler: Filler::for_name(&file.prepared.name),
             watched: Mutex::new(Watched {
                 streams: 0,
+                by_viewer: false,
                 last: Instant::now(),
             }),
             changed: Notify::new(),
-        };
-        Some((film, found))
+        })
+    }
+
+    /// Playing found `piece` missing or damaged.
+    fn hole(&self, piece: usize) {
+        self.copy.pieces.hole(piece);
     }
 
     fn show(&self, app: &AppState) {
         let playing = lock(&self.watched).streams > 0;
         app.live.update(&self.id, |row| {
             row.playing = playing;
-            self.pieces.show(row);
+            self.copy.pieces.show(row);
         });
     }
 }
 
-/// Keeps the film's row of `/v1/live` true and its check ahead running, until nobody watches it any more.
-async fn attend(app: AppState, film: Arc<Film>, found: Found) {
-    let ahead = check_ahead::run(&app, &film.id, &film.pieces, found);
+/// Keeps the film's row of `/v1/live` true, until nobody watches it any more: its check ahead ends then too.
+async fn attend(app: AppState, film: Arc<Film>) {
     let watch = async {
         while !app.streams.let_go(&app, &film) {
             film.show(&app);
+            let client = Arc::clone(app.usenet.client());
+            tokio::spawn(async move { client.replace_dead().await });
             tokio::select! {
                 () = film.changed.notified() => {}
                 () = tokio::time::sleep(SHOW_EVERY) => {}
             }
         }
     };
-    let checked_and_watched = async {
-        tokio::pin!(watch);
-        tokio::select! {
-            () = &mut watch => return,
-            () = ahead => {}
-        }
-        watch.await;
-    };
     tokio::select! {
-        () = checked_and_watched => {}
+        () = watch => {}
         () = app.stop.cancelled() => {}
+    }
+    app.checks.film_closed(&app, &film.copy);
+    let by_viewer = lock(&film.watched).by_viewer;
+    if by_viewer && !app.stop.is_cancelled() {
+        // What it had open was left to it by the last Prepare or check, and nothing else looks at that again.
+        prepare::give_back(&app);
     }
 }
 
-/// One stream of a film.
-struct Viewer(Arc<Film>);
+/// One stream of a film. The second is there for a viewer's, not for the app's own look.
+struct Viewer(
+    Arc<Film>,
+    #[allow(dead_code, reason = "it counts while it lives")] Option<Watching>,
+);
 
 impl Viewer {
-    fn new(film: Arc<Film>) -> Self {
+    fn new(film: Arc<Film>, watching: Option<Watching>) -> Self {
         Self::count(&film, |n| n + 1);
-        Self(film)
+        Self(film, watching)
     }
 
     fn count(film: &Film, change: impl FnOnce(usize) -> usize) {
@@ -608,7 +624,7 @@ impl Reader {
             .max()
             .unwrap_or(0);
         let pieces = usize::try_from(READ_AHEAD_BYTES / largest.max(1)).unwrap_or(usize::MAX);
-        let told = Arc::clone(&film.pieces);
+        let told = Arc::clone(film);
         let mut segments = SegmentReader::new(
             Arc::clone(app.usenet.client()),
             Arc::clone(&map.layout),
@@ -649,14 +665,18 @@ impl Reader {
         if self.left.is_empty() {
             return Ok(None);
         }
-        let most = self.left.end - self.left.start;
-        let bytes = if self.viewer.0.map.chains.is_some() {
-            self.decrypted(most).await?
-        } else {
-            self.taken(most).await?.0
-        };
+        let bytes = self.some().await?;
         self.left.start += bytes.len() as u64;
         Ok(Some(bytes))
+    }
+
+    async fn some(&mut self) -> io::Result<Bytes> {
+        let most = self.left.end - self.left.start;
+        if self.viewer.0.map.chains.is_some() {
+            self.decrypted(most).await
+        } else {
+            Ok(self.taken(most).await?.0)
+        }
     }
 
     /// At most `most` bytes from the spans, as they were posted, and the hole they are in: all of it.
@@ -760,8 +780,9 @@ impl Film {
     fn mend(&self, span: &Span, laid: u64, bytes: Bytes) -> (Bytes, Option<Range<u64>>) {
         let map = &self.map;
         let piece = map.piece_of(laid);
-        if self.pieces.known(piece) != Known::Missing {
-            self.pieces.read(piece, true);
+        let pieces = &self.copy.pieces;
+        if pieces.known(piece) != Known::Missing {
+            pieces.read(piece, true);
             return (bytes, None);
         }
         let from = piece.checked_sub(1).map_or(0, |i| map.ends[i]);
@@ -772,7 +793,7 @@ impl Film {
         let filled = &filled[size(laid - start)..][..bytes.len()];
         // It may have come after all: from a repair, or from a provider that was away.
         let missing = bytes.iter().all(|&b| b == 0) || bytes == filled;
-        self.pieces.read(piece, !missing);
+        pieces.read(piece, !missing);
         if !missing {
             (bytes, None)
         } else if map.chains.is_some() {
@@ -836,13 +857,17 @@ pub async fn get_stream(
     }
 }
 
+/// The prepared file of this id. The catalog may have to read it from the disk.
+pub(crate) async fn prepared_file(app: &AppState, id: &str) -> Result<Arc<CatalogFile>, ApiError> {
+    let (files, id) = (Arc::clone(&app.files), id.to_owned());
+    let file = tokio::task::spawn_blocking(move || files.file(&id)).await;
+    file.ok().flatten().ok_or_else(unknown_file)
+}
+
 async fn answer(app: &AppState, file_id: &str, request: &Parts) -> Result<Response, ApiError> {
     let Query(query) = Query::<StreamQuery>::try_from_uri(&request.uri)
         .map_err(|_| ApiError::bad_request("a part of the address cannot be read"))?;
-    // The catalog may have to read it from the disk.
-    let (files, id) = (Arc::clone(&app.files), file_id.to_owned());
-    let file = tokio::task::spawn_blocking(move || files.file(&id)).await;
-    let file = file.ok().flatten().ok_or_else(unknown_file)?;
+    let file = prepared_file(app, file_id).await?;
     let etag = format!("\"{file_id}\"");
     let whole = query.no_range.as_deref() == Some("1");
     let asked = |size| {
@@ -855,6 +880,7 @@ async fn answer(app: &AppState, file_id: &str, request: &Parts) -> Result<Respon
         return Ok(with_headers(&file, &etag, asked(size), size, Body::empty()));
     }
     let biome = query.biome.filter(|biome| !biome.is_empty());
+    let watched = biome.is_some();
     let open = Arc::new(Open::new(&app.stop));
     let stream = Stream {
         number: 0,
@@ -865,8 +891,10 @@ async fn answer(app: &AppState, file_id: &str, request: &Parts) -> Result<Respon
     };
     let place = Place::take(&app.streams.under_way, &app.config().limits, stream)
         .ok_or_else(ApiError::busy)?;
-    let viewer = app.streams.film(app, &file).ok_or_else(unknown_file)?;
+    let viewer = app.streams.film(app, &file, watched);
+    let viewer = viewer.ok_or_else(unknown_file)?;
     let film = Arc::clone(&viewer.0);
+    app.checks.give_way(app, &film.copy).await;
     let size = film.map.size;
     let part = asked(size);
     let mut reader = Reader::new(app, viewer, part.clone().unwrap_or(0..size));
@@ -879,9 +907,10 @@ async fn answer(app: &AppState, file_id: &str, request: &Parts) -> Result<Respon
         // Not the film's fault: the player asked anew.
         () = open.ended.cancelled() => return Err(ApiError::busy()),
     };
+    let film = &reader.viewer.0;
     if from_the_start && first.is_some() {
         let piece = film.map.spans.first().map(|s| film.map.piece_of(s.laid));
-        if piece.is_some_and(|i| film.pieces.known(i) == Known::Missing) {
+        if piece.is_some_and(|i| film.copy.pieces.known(i) == Known::Missing) {
             return Err(first_piece_missing());
         }
     }
@@ -963,6 +992,7 @@ pub async fn post_clear(State(app): State<AppState>, request: Request) -> Respon
             )
             .into_response();
         }
+        app.checks.clear(&app);
     }
     let freed_bytes = app.streams.clear().await;
     Json(Cleared { scope, freed_bytes }).into_response()

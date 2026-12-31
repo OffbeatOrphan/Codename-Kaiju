@@ -30,7 +30,7 @@ after(() => { reactor.close(); indexer.close(); });
 test('a prepare writes one import_wait line, with the numbers the Reactor answered', async t => {
   const lines: string[] = [];
   t.mock.method(console, 'log', (...said: unknown[]) => { lines.push(said.join(' ')); });
-  await backend.prepare({ nzbUrl: nzbUrl('one'), title: 'Film.2024', indexerName: 'I' });
+  await backend.prepare({ nzbUrl: nzbUrl('one'), title: 'Film.2024', indexerName: 'I' }, { lane: 'blocking' });
   const steps = lines.filter(l => l.includes('"import_wait"')).map(l => JSON.parse(l.slice(l.indexOf('{'))));
   assert.equal(steps.length, 1);
   const { archive_kind, parse_ms, gate_ms, archive_ms, duration_ms } = steps[0];

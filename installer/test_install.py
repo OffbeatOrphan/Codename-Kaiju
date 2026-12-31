@@ -394,10 +394,18 @@ class FakeLaptop(codename_kaiju.Laptop):
     PS_FORMAT = '{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.project.working_dir"}}'
 
     def docker_ps(self, argv):
-        assert argv[argv.index('--format') + 1] == self.PS_FORMAT, argv
-        project = label(argv)
+        project, form = label(argv), argv[argv.index('--format') + 1]
         found = [c for c in self.containers if c['project'] == project and ('-a' in argv or c['state'] == 'running')]
+        if form == '{{.Ports}}':
+            return 0, ''.join(self.ports_line(c.get('ports')) + '\n' for c in found), ''
+        assert form == self.PS_FORMAT, argv
         return 0, ''.join(f"{c['name']}\t{c['state']}\t{c['working_dir']}\n" for c in found), ''
+
+    @staticmethod
+    def ports_line(ports):
+        """As Docker writes a published port ('1400:1337'), once for each kind of address; an empty line without one."""
+        outside, _, inside = (ports or '').partition(':')
+        return f'0.0.0.0:{outside}->{inside}/tcp, [::]:{outside}->{inside}/tcp' if inside else ''
 
     def docker_rm(self, argv):
         assert argv[2] == '-f', argv

@@ -29,3 +29,7 @@ export function selectTimeoutMs(
 export function formatTimeoutSeconds(seconds: number): string {
   return seconds === 0 ? '∞' : `${seconds}s`;
 }
+
+/** The slow-click time (`play.slowClickSeconds`): how long a clicked entry is waited for alone before Pulse Hunt's next
+ *  Source is prepared beside it. At most 50 s: a play's first request answers within 55 s (keepAlive.ts). */
+export const SLOW_CLICK = { defaultSeconds: 5, maxSeconds: 50 } as const;

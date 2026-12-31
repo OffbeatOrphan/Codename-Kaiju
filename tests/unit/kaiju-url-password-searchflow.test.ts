@@ -60,7 +60,7 @@ async function sent({ head, tail = '', title }: { head?: string; tail?: string; 
   nzbs.set(id, nzbOf(['f3a9.r00'], head));
   const source = { nzbUrl: `${site}/${id}${tail}`, title: title ?? `Film.${n}.2024`, indexerName: 'I' };
   const from = asks().length;
-  const logs = await captureLogs(async () => { await backend.check!(source); await backend.prepare(source); });
+  const logs = await captureLogs(async () => { await backend.check!(source, { lane: 'blocking' }); await backend.prepare(source, { lane: 'blocking' }); });
   const [check, prepare] = asks().slice(from);
   assert.equal(check.password, prepare.password, 'the check and the hand-off send the same');
   return { password: check.password, logs };
@@ -108,7 +108,7 @@ test('no line or error has the address\'s password, in any form it is written in
   const title = 'Film.Refused.2024';
   answers.set(title, { status: 422, body: { error: 'cannot open with s3cret w0rd', isBadSource: true, sourceOnly: false, episodeOnly: false, reason: 'wrong_password' } });
   const source = { nzbUrl: `${site}/refused?password=s3cret%20w0rd`, title, indexerName: 'I' };
-  await captureLogs(() => assert.rejects(backend.prepare(source), (e: Error & { reason?: string }) => {
+  await captureLogs(() => assert.rejects(backend.prepare(source, { lane: 'blocking' }), (e: Error & { reason?: string }) => {
     assert.doesNotMatch(e.message, forms);
     assert.equal(e.reason, 'wrong_password');
     return true;
@@ -118,7 +118,7 @@ test('no line or error has the address\'s password, in any form it is written in
 test('the app\'s log keeps out a password in braces wherever the name or address is repeated, Field Notes on or off', async () => {
   const { logs } = await sent({ tail: '/Film{{redirected-word}}.nzb', title: 'Film.D.2024{{titled-word}}' });
   const id = `n${++n}`;
-  const moved = await captureLogs(() => backend.check!({ nzbUrl: `${site}/moved/${id}/Film%7B%7Bmoved%20word%7D%7D.nzb`, title: 'Film.E.2024', indexerName: 'I' }));
+  const moved = await captureLogs(() => backend.check!({ nzbUrl: `${site}/moved/${id}/Film%7B%7Bmoved%20word%7D%7D.nzb`, title: 'Film.E.2024', indexerName: 'I' }, { lane: 'blocking' }));
   assert.match(moved, /Redirect 302/);
   for (const on of [false, true]) {
     bindDetailedLog(() => on);
@@ -198,7 +198,7 @@ test('the hand-off gives a short one back by the same length', async () => {
   answers.set(title, { name: 'Moana.2016.mkv', archiveKind: 'encrypted', durationSec: 5000 });
   const asked: number[] = [];
   await captureLogs(() => assert.rejects(
-    backend.prepare({ nzbUrl: `${site}/x?password=w`, title, indexerName: 'I' }, { goesLast: s => { asked.push(s); return true; } }), { name: 'GoesLastError' }));
+    backend.prepare({ nzbUrl: `${site}/x?password=w`, title, indexerName: 'I' }, { lane: 'blocking', goesLast: s => { asked.push(s); return true; } }), { name: 'GoesLastError' }));
   assert.deepEqual(asked, [5000]);
 });
 
@@ -230,7 +230,7 @@ test('nothing in the app refuses an archive by its names: each goes to the React
 test('a wrong password is the Reactor\'s word: the Source is bad for its own reason', async () => {
   const title = 'Film.Wrong.2024';
   answers.set(title, badSource('wrong_password'));
-  await captureLogs(() => assert.rejects(backend.check!({ nzbUrl: `${site}/w?password=no`, title, indexerName: 'I' }), { isBadSource: true, reason: 'wrong_password' } as object));
+  await captureLogs(() => assert.rejects(backend.check!({ nzbUrl: `${site}/w?password=no`, title, indexerName: 'I' }, { lane: 'blocking' }), { isBadSource: true, reason: 'wrong_password' } as object));
 });
 
 test('uppercase and mixed-case <HEAD> and <META TYPE="PASSWORD"> tags still extract the NZB\'s own password', async () => {

@@ -13,7 +13,7 @@ import type { Config, SearchConfig, HealthCheckConfig, PlayConfig, FilterConfig 
 import { defaultResultsSettings } from './resultsSettings.js';
 import { DEFAULT_ENTRY_STYLE, type EntryStyle } from './entryStyle.js';
 import { configData } from './schema.js';
-import { PLAY_WAIT_DEFAULTS } from '../play/timeoutDefaults.js';
+import { PLAY_WAIT_DEFAULTS, SLOW_CLICK } from '../play/timeoutDefaults.js';
 import { tuningEnv, tuningInt, type TuningNumber } from './tuning.js';
 
 /** Parse a value as an integer. Returns undefined if not set or invalid. */
@@ -81,6 +81,7 @@ export const config: Config = {
     // How many Sources the Play-time check checks at once, from the top of the list down (default 3).
     const candidateCount = Math.max(1, Math.min(10, tuningInt('PLAY_CANDIDATE_COUNT', 3)));
     const wait = (name: TuningNumber, fallback: number) => Math.max(0, Math.min(90, tuningInt(name, fallback)));
+    const slowClick = typeof saved?.slowClickSeconds === 'number' && saved.slowClickSeconds >= 0 ? saved.slowClickSeconds : SLOW_CLICK.defaultSeconds;
     return {
       whenToResolve,
       candidateCount,
@@ -90,6 +91,9 @@ export const config: Config = {
         seasonPack: wait('PLAY_SEASON_PACK_TIMEOUT', PLAY_WAIT_DEFAULTS.seasonPack),
       },
       oddNamesLookedUp: saved?.oddNamesLookedUp === 'at-play' ? 'at-play' : 'before-list',
+      clickedFails: saved?.clickedFails === 'stop' ? 'stop' : 'pulse-hunt',
+      // PLAY_FIRST_SOURCE_SWITCH_MS, a tuning number, overrides the saved setting with the dev switch on.
+      slowClickSeconds: Math.min(SLOW_CLICK.maxSeconds, tuningInt('PLAY_FIRST_SOURCE_SWITCH_MS', slowClick * 1000, 0) / 1000),
     };
   },
 };

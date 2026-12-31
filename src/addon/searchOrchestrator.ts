@@ -342,7 +342,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
   // names are not asked; a numbering not asked from the start).
   const memory = memoryAsk(ctx, fromStart);
   // `byName`: the title is asked by its main name. A title no place names in Latin letters has no name ingredient, only
-  // its IDs are asked: names are searched in Latin letters only. One no place named in time is never asked by its empty
+  // its IDs are asked: names are searched in Latin letters only; so is a film whose year is not known (`no year`). One no place named in time is never asked by its empty
   // name, which fits any show's episode, but by the real names held for it (`byAnyName`): Search memory's, which is
   // among the other names when they are asked at once, and its own cour's.
   const nameless = ctx.otherNames?.nameless;
@@ -578,11 +578,12 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
   // By name only: ID methods don't use the SxxExx vs E{n} distinction.
   // Downstream isTextSearchMatch still requires the resolved title to
   // appear in the result, so non-matching releases get filtered.
+  // Never for a special (season 0): its number so asked is a regular episode's.
   if (
     results.length === 0
     && byName
     && type === 'series'
-    && season !== undefined
+    && season
     && episode !== undefined
     && SEARCH_SWITCHES.absoluteEpisodeFallback
     && !fromStart
@@ -679,7 +680,7 @@ async function askIndexers(ctx: SearchContext, idOf: IdOf, enabledIndexers: Usen
       if (
         altResults.length === 0
         && type === 'series'
-        && season !== undefined
+        && season
         && episode !== undefined
         && SEARCH_SWITCHES.absoluteEpisodeFallback
         && !fromStart

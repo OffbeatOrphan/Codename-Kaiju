@@ -428,7 +428,7 @@ async function playEntryPlays(w, id, release) {
   return lines;
 }
 
-/** List a title and click the entry of this Release (the Ambush off: the entry walks on alone). */
+/** List a title and click the entry of this Release (the Ambush off: no hunt has begun before the click). */
 async function entryPlays(w, id, clicked, release = clicked) {
   return withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
     const { result: r, lines } = await withLogs(async () => {
@@ -638,8 +638,8 @@ export const playTimeScenarios = [
   },
   {
     // A dead mark written on one indexer's Source, before the upload was found on the other indexer too, covers
-    // the Release: its first Source (the suite's indexer's, never marked) is not grabbed, and a clicked list entry's
-    // walk-on passes the Release by and plays the one below.
+    // the Release: its first Source (the suite's indexer's, never marked) is not grabbed, and Pulse Hunt, taking over
+    // from a clicked list entry, passes the Release by and plays the one below.
     id: 'a-list-entry-walk-on-passes-by-a-release-dead-on-one-indexer',
     run: w => withIndexer(w, w.second.entry, async () => {
       const { id, releases: [dead, ok] } = offerReleases(w, [{ tag: 'entrydead-a', on: 'second', dead: true }, { tag: 'entrydead-ok', on: 'one' }]);
@@ -658,7 +658,7 @@ export const playTimeScenarios = [
     }),
   },
   {
-    // A clicked list entry's walk-on takes a Release's NZB the same way: the first indexer refuses (429),
+    // A clicked list entry takes its Release's NZB the same way: the first indexer refuses (429),
     // the Release's Source on the other indexer plays, checked once, and the Release stays alive.
     id: 'a-list-entry-plays-a-release-from-the-other-indexer-when-the-first-refuses',
     run: w => withIndexer(w, w.second.entry, async () => {
@@ -765,7 +765,7 @@ export const playTimeScenarios = [
   {
     // The list deadline with the list cache on: a second list request while the
     // slow indexer is still out is served from the cache, which holds the fast indexer's answer alone. Its Regeneration
-    // group takes the late Sources too: its entry (On Click) is dead, and the walk-on plays the slow indexer's Source.
+    // group takes the late Sources too: its entry (On Click) is dead, and Pulse Hunt takes over with the slow indexer's Source.
     id: 'a-list-served-from-the-cache-while-a-slow-indexer-is-out-takes-its-late-sources',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
       const { id, fast: [dead], slow: [late] } = offerFastAndSlow(w, 'latecache', [{ tag: 'latecache-fast', kind: 'dead' }], [{ tag: 'latecache-slow' }]);
@@ -1616,8 +1616,8 @@ export const playTimeFailureScenarios = [
   },
   {
     // A list entry is checked when it is clicked: a healthy one plays after its articles are checked; a dead one
-    // is never handed over and the play falls back to the next Source of the list. With the Ambush off, so
-    // nothing is checked before the click.
+    // is never handed over and Pulse Hunt takes over: the Source the first click made ready plays at once. With the
+    // Ambush off, so nothing is checked before the click.
     id: 'list-entry-is-checked-on-click',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
       const { id, sources } = offerMovie(w, [{ tag: 'pick-dead', kind: 'dead' }, { tag: 'pick-next' }, { tag: 'pick-ok' }]);
@@ -1630,7 +1630,7 @@ export const playTimeFailureScenarios = [
       assert.ok(checked('pick-ok') > 0, 'its articles were checked on click');
       const r = await play(streams[1].url);
       assert.equal(r.status, 200);
-      assertBytes(r.body, sources[1].media, 'a dead entry falls back to the next Source');
+      assertBytes(r.body, sources[2].media, 'a dead entry: the Source that is ready plays');
       assert.ok(checked('pick-dead') > 0, 'the dead entry was checked on click');
       assert.equal(w.backend.handedFor('pick-dead'), 0, 'and never reached the Reactor');
     }),
@@ -2010,9 +2010,9 @@ export const playTimeFailureScenarios = [
     run: w => assertRefusingIndexerSkipped(w, w.refusing, 'refused-three', 3),
   },
   {
-    // A clicked list entry's walk-on is a Walk too. Its Sources are walked one at a time, so
-    // an indexer refusing every grab (429) is asked once, then its other Sources are passed by for the rest of the
-    // walk-on, said once; a Healthy Source from another indexer below still plays, and no refused Source is dead.
+    // Pulse Hunt taking over from a clicked list entry that fails is a Walk too. Its Sources are walked one at a time
+    // here, so an indexer refusing every grab (429) is asked once, then its other Sources are passed by for the rest of
+    // the Walk, said once; a Healthy Source from another indexer below still plays, and no refused Source is dead.
     id: 'a-list-entry-walk-on-asks-a-refusing-indexer-once-and-skips-it',
     run: w => assertRefusingIndexerSkipped(w, w.refusing, 'entry-refused', 1, { listEntry: true }),
   },
@@ -2022,8 +2022,8 @@ export const playTimeFailureScenarios = [
     run: w => assertRefusingIndexerSkipped(w, w.limited, 'entry-limited', 1, { listEntry: true }),
   },
   {
-    // 40 Sources the indexer says are gone (404) from a clicked list entry down. The walk-on marks each one it
-    // grabs dead, stops after 30 grabs, says so once, and the play ends as when the list runs out: the failure video.
+    // 40 Sources the indexer says are gone (404), the top one clicked. Pulse Hunt takes over: each one grabbed is marked
+    // dead, the showing stops after 30 grabs, says so once, and the play ends as when the list runs out: the failure video.
     // The 10 below the 30th are not grabbed, so they stay in the list.
     id: 'a-list-entry-walk-on-of-gone-sources-stops-at-30-grabs-and-marks-them-dead',
     run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
@@ -2130,9 +2130,9 @@ export const playTimeFailureScenarios = [
     },
   },
   {
-    // The first-Source switch: a list entry still loading after 25 s gets the next Source
+    // The slow-click time, 5 s with nothing saved: a list entry still loading after it gets Pulse Hunt's next Source
     // prepared beside it, and the one ready first plays. The first is not dead: it keeps preparing.
-    id: 'a-list-entry-still-loading-after-25-s-plays-the-next-source',
+    id: 'a-list-entry-still-loading-after-5-s-plays-the-next-source',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'switch-a' }, { tag: 'switch-b' }]);
       w.backend.slowPrepares('switch-a', 40000);
@@ -2144,7 +2144,7 @@ export const playTimeFailureScenarios = [
         const took = Date.now() - asked;
         assert.equal(r.status, 200);
         assertBytes(r.body, sources[1].media, 'the next Source plays');
-        assert.ok(took >= 24500 && took < 32000, `the next Source played after ${took} ms, from 25 s on`);
+        assert.ok(took >= 4500 && took < 15000, `the next Source played after ${took} ms, from 5 s on`);
         const again = await w.list('movie', id);
         assert.ok(again.some(e => !isPlayEntry(e) && entryTitle(e) === sources[0].title), 'the first Source is not dead');
       } finally {
@@ -2160,10 +2160,10 @@ export const playTimeFailureScenarios = [
  */
 export const keepAliveScenarios = [
   {
-    // The first-Source switch left the first Source preparing, and the next one fails (the Reactor rejects it):
+    // The slow-click time left the clicked Source preparing, and the next one fails (the Reactor rejects it):
     // the play goes back to the first and waits for it in the player's window, instead of the failure video. No Head
     // start, so only the list entry prepares.
-    id: 'after-the-25-s-switch-a-failed-next-source-goes-back-to-the-first',
+    id: 'after-the-slow-click-time-a-failed-next-source-goes-back-to-the-first',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'back-a' }, { tag: 'back-b', kind: 'rejected' }]);
       w.backend.slowPrepares('back-a', 32000);
@@ -2214,32 +2214,32 @@ export const keepAliveScenarios = [
 ];
 
 /**
- * The go-back after the first-Source switch across a self-redirect, the first Source still preparing: in a
+ * The go-back after the slow-click time across a self-redirect, the first Source still preparing: in a
  * suite of its own (parity-go-back-preparing.mjs), since it waits out a player's 60 s window.
  */
 export const goBackPreparingScenarios = [
   {
-    // The switch leaves the first Source preparing (59 s import); the next one is still preparing when the request's
-    // 55 s are up, so the request self-redirects to it. It fails in the next request (first byte 400 at about 57 s).
+    // A slow-click time of 25 s leaves the first Source preparing (59 s import); the next one is still preparing when the request's
+    // 55 s are up, so the request self-redirects. It fails in the next request (first byte 400 at about 57 s).
     // The first is still preparing: the play goes back to it, as it does when the next Source fails within the
     // first request, and plays it once it is ready, instead of the failure video.
-    id: 'after-the-25-s-switch-a-next-source-failing-after-a-self-redirect-goes-back-to-the-first',
+    id: 'after-the-slow-click-time-a-next-source-failing-after-a-self-redirect-goes-back-to-the-first',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'backrd-a' }, { tag: 'backrd-b', kind: 'no-first-byte' }]);
       w.backend.slowPrepares('backrd-a', 59000);
       w.backend.slowPrepares('backrd-b', 30000);
       try {
-        await withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
+        await withSettings(w, { whenToResolve: 'on-tile-selection', slowClickSeconds: 25 }, async () => {
           const streams = await w.list('movie', id);
           const entry = streams.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
           const asked = Date.now();
           const { result: r, lines } = await withLogs(() => play(entry.url, undefined, 100000));
           const took = Date.now() - asked;
-          assert.ok(lines.some(l => l.includes('Self-redirect') && l.includes('resuming at candidate 2')),
-            'the first request ran out of time while the next Source was preparing, and resumed at it');
+          assert.ok(lines.some(l => l.includes('Self-redirect')),
+            'the first request ran out of time while both were preparing');
           assert.equal(w.backend.handedFor('backrd-b'), 1, 'the next Source was tried');
           assert.equal(r.status, 200);
-          assertBytes(r.body, sources[0].media, `the first Source plays once it is ready, not the failure video (answered after ${took} ms); ${lines.filter(l => /User-pick attempt|Decoded rc=|Sending Source to the Reactor|Self-redirect|Every later Source|Stream failed|All \\d+ candidate/.test(l)).join(' | ')}`);
+          assertBytes(r.body, sources[0].media, `the first Source plays once it is ready, not the failure video (answered after ${took} ms); ${lines.filter(l => /User-pick attempt|Decoded rc=|Sending Source to the Reactor|Self-redirect|Pulse Hunt|Stream failed/.test(l)).join(' | ')}`);
           assert.ok(took >= 58000, `it played once the first Source was ready (${took} ms)`);
           assert.equal(w.backend.handedFor('backrd-a'), 1, 'the first Source was prepared once: waited for, not handed over again');
         });
@@ -2252,32 +2252,42 @@ export const goBackPreparingScenarios = [
 ];
 
 /**
- * The go-back after the first-Source switch across a self-redirect, the first Source ready meanwhile: in a
+ * The go-back after the slow-click time across a self-redirect, the first Source ready meanwhile: in a
  * suite of its own (parity-go-back-ready.mjs), since it takes about 60 s and each suite process has 120 s.
  */
 export const goBackReadyScenarios = [
   {
-    // The switch leaves the first Source preparing (ready at 30 s); the next one is still preparing when the first
-    // request's time is up (55 s, a self-redirect resumes at it) and fails at 60 s (the Reactor gives it up as too slow, 35 s in).
-    // Every later Source has failed and the first is ready: the play goes back to it, across the self-redirect too.
-    id: 'after-the-switch-and-a-self-redirect-a-failed-next-source-goes-back-to-the-first',
+    // Whichever is ready first plays, so a clicked Source that is ready waits for no other. Only between two requests can
+    // it be ready with nothing playing: a slow-click time of 25 s leaves it preparing, the next one is prepared beside it,
+    // and both still are when the first request's time is up (55 s, a self-redirect). Before the player follows it, the
+    // next one fails (the Reactor gives it up as too slow) and the clicked one is ready. The request that follows goes
+    // back to the clicked one and plays it at once: neither is prepared again.
+    id: 'after-the-slow-click-time-a-next-source-failing-between-two-requests-goes-back-to-the-ready-first',
     async run(w) {
       const { id, sources } = offerMovie(w, [{ tag: 'backok-a' }, { tag: 'backok-b', kind: 'never-ready' }]);
-      w.backend.slowPrepares('backok-a', 30000);
-      w.backend.slowPrepares('backok-b', 35000);
+      w.backend.slowPrepares('backok-a', 90000);
+      w.backend.slowPrepares('backok-b', 90000);
       try {
-        await withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
+        await withSettings(w, { whenToResolve: 'on-tile-selection', slowClickSeconds: 25, priorityMoviesTimeoutSeconds: 90 }, async () => {
           const streams = await w.list('movie', id);
-          const entry = streams.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
-          const asked = Date.now();
-          const { result: r, lines } = await withLogs(() => play(entry.url, undefined, 100000));
-          const took = Date.now() - asked;
-          assert.ok(lines.some(l => l.includes('Self-redirect') && l.includes('resuming at candidate 2')),
-            'the first request ran out of time while the next Source was preparing, and resumed at it');
-          assert.equal(r.status, 200);
-          assertBytes(r.body, sources[0].media, `the first Source plays, not the failure video (answered after ${took} ms); ${lines.filter(l => /User-pick attempt|Decoded rc=|Self-redirect|Every later Source|Stream failed|All \\d+ candidate/.test(l)).join(' | ')}`);
-          assert.ok(took >= 59000, `it played once the next Source had failed (${took} ms)`);
-          assert.equal(w.backend.handedFor('backok-a'), 1, 'the first Source was prepared once: recalled, not handed over again');
+          const { url } = streams.find(s => !isPlayEntry(s) && entryTitle(s) === sources[0].title);
+          await withLogs(async lines => {
+            const first = await askOnce(url, 70000);
+            assertSelfRedirect(first, url, 1, 'both still preparing at 55 s');
+            assert.deepEqual(['backok-a', 'backok-b'].map(w.backend.preparing), [true, true], 'both go on preparing between the requests');
+            w.backend.finishPrepares('backok-b');
+            await until(() => lines.some(l => /Play entry \[.*\d+ checked · 0 healthy/.test(l)), 'the hunt beside it found nothing');
+            w.backend.finishPrepares('backok-a');
+            await until(() => w.backend.handedFor('backok-a') === 1, 'the clicked Source is ready');
+            const prepares = ['backok-a', 'backok-b'].map(w.backend.preparesFor);
+            const asked = Date.now();
+            const r = await play(first.location);
+            const took = Date.now() - asked;
+            assert.equal(r.status, 200);
+            assertBytes(r.body, sources[0].media, `the clicked Source plays, not the failure video (answered after ${took} ms); ${lines.filter(l => /User-pick attempt|Decoded rc=|Self-redirect|Slow click|Pulse Hunt|Stream failed/.test(l)).join(' | ')}`);
+            assert.ok(took < 5000, `at once (${took} ms)`);
+            assert.deepEqual(['backok-a', 'backok-b'].map(w.backend.preparesFor), prepares, 'neither was prepared again');
+          });
         });
       } finally {
         w.backend.slowPrepares('backok-a', 0);
@@ -2324,7 +2334,7 @@ async function askOnce(url, timeoutMs = 30000) {
  * The skip is logged once, the Play entry plays Healthy, and no refused Source is dead.
  */
 function assertRefusingIndexerSkipped(w, refuser, prefix, candidateCount = 1, { listEntry = false } = {}) {
-  // A clicked list entry walks on alone: the Ambush off, so no run of the Play entry meets the refusal first.
+  // A clicked list entry has the Ambush off, so no run of the Play entry meets the refusal before the click.
   const settings = listEntry ? { candidateCount, whenToResolve: 'on-tile-selection' } : { candidateCount };
   return withSettings(w, settings, () => withIndexer(w, refuser.entry, async () => {
     const id = `tt${nextImdb++}`;
@@ -2674,11 +2684,11 @@ export const tuningScenarios = [
     },
   },
   {
-    // The switch to the next Source (25 s by default): a clicked list entry still loading after it gets the next Source
-    // prepared beside it. Its first Source takes 4 s; the env sets the switch to 1 s. No Ambush, so only the list
-    // entry prepares.
+    // The slow-click time (a saved setting, 5 s by default; 20 s here): a clicked list entry still loading after it gets
+    // Pulse Hunt's next Source prepared beside it. Its own Source takes 4 s; the env sets the time to 1 s. No Ambush, so
+    // only the list entry prepares.
     id: 'the-switch-to-the-next-source-follows-the-dev-switch',
-    run: w => withSettings(w, { whenToResolve: 'on-tile-selection' }, async () => {
+    run: w => withSettings(w, { whenToResolve: 'on-tile-selection', slowClickSeconds: 20 }, async () => {
       const clicked = async (tag, env, wrap) => {
         const { id, sources } = offerMovie(w, [{ tag: `${tag}-a` }, { tag: `${tag}-b` }]);
         w.backend.slowPrepares(`${tag}-a`, 4000);
@@ -2694,7 +2704,7 @@ export const tuningScenarios = [
         }
       };
       const env = { PLAY_FIRST_SOURCE_SWITCH_MS: 1000 };
-      assert.equal(await clicked('tune-switch-off', env, withEnv), 0, 'switch off: the 25 s switch, so the clicked Source plays after 4 s');
+      assert.equal(await clicked('tune-switch-off', env, withEnv), 0, 'switch off: the saved 20 s, so the clicked Source plays after 4 s');
       assert.equal(await clicked('tune-switch-on', env, (e, fn) => withTuning(w, e, fn)), 1, 'switch on: after 1 s the next Source is prepared, and plays first');
     }),
   },

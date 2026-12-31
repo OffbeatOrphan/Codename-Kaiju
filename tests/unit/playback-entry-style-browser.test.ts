@@ -13,6 +13,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 import { REPO_ROOT } from './redirect-config.ts';
+import { SLOW_CLICK } from '../../src/play/timeoutDefaults.ts';
 
 const RELEASE = 'Neon.Horizon.2025.2160p.BluRay.REMUX.HEVC.HDR10+.TrueHD.Atmos-GALAXY';
 
@@ -231,6 +232,46 @@ test('How the list looks on Playback: preview, draft/save/discard, search, old l
     assert.equal(await style('Compact').isChecked(), true);
     assert.equal(await section().getByText('Unsaved changes').count(), 0);
 
+    // 2b. A clicked list entry that fails, or is slow: both settings are for everyone, save at once or by their button,
+    // and the seconds are there only while Pulse Hunt takes over.
+    const clicking = page.getByRole('region', { name: 'Clicking a list entry' });
+    const takesOver = clicking.getByRole('radio', { name: /^Pulse Hunt takes over/ }), stop = clicking.getByRole('radio', { name: /^Stop/ });
+    const seconds = clicking.getByRole('spinbutton', { name: 'Seconds to wait for a slow Source' });
+    const play = async () => (await api('/api/config')).body.play;
+    await takesOver.waitFor();
+    assert.deepEqual([await takesOver.isChecked(), await seconds.inputValue()], [true, String(SLOW_CLICK.defaultSeconds)], 'as Codename: Kaiju comes');
+    await clicking.getByText(`Default: ${SLOW_CLICK.defaultSeconds}. `).waitFor();
+    await seconds.fill(String(SLOW_CLICK.maxSeconds + 1));
+    await clicking.getByRole('button', { name: 'Save' }).click();
+    await clicking.getByText(`Must be a whole number from 0 to ${SLOW_CLICK.maxSeconds}.`).waitFor();
+    assert.equal((await play()).slowClickSeconds, SLOW_CLICK.defaultSeconds, 'nothing saved');
+    await seconds.fill('8');
+    await clicking.getByRole('button', { name: 'Save' }).click();
+    await clicking.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+    assert.equal((await play()).slowClickSeconds, 8);
+    // With Stop there is nothing to prepare beside it, so the field goes. The seconds' own "Saved" can still stand until
+    // then: the field's going says that the choice is saved. Seconds typed but not saved are there again after it.
+    await seconds.fill('12');
+    await stop.click();
+    await seconds.waitFor({ state: 'detached' });
+    assert.deepEqual([(await play()).clickedFails, (await play()).slowClickSeconds], ['stop', 8]);
+    await takesOver.click();
+    await seconds.waitFor();
+    assert.deepEqual([await seconds.inputValue(), (await play()).slowClickSeconds], ['12', 8], 'typed seconds are kept, still not saved');
+    await stop.click();
+    await seconds.waitFor({ state: 'detached' });
+    await page.reload();
+    await stop.waitFor();
+    assert.equal(await stop.isChecked(), true, 'still Stop after a reload');
+    await page.route('**/api/settings', r => r.abort('connectionrefused'));
+    await takesOver.click();
+    await clicking.getByRole('status').filter({ hasText: 'Not saved' }).waitFor();
+    assert.equal(await stop.isChecked(), true, 'it shows what is saved');
+    await page.unroute('**/api/settings');
+    await takesOver.click();
+    await seconds.waitFor();
+    assert.deepEqual([await seconds.inputValue(), (await play()).clickedFails], ['8', 'pulse-hunt']);
+
     // 3. The Biomes page, in Results' place, does not have "How the list looks" or its preview.
     await page.goto(`${base}/results`);
     await page.getByRole('list', { name: 'Biomes' }).waitFor();
@@ -261,9 +302,9 @@ test('How the list looks on Playback: preview, draft/save/discard, search, old l
     await page.locator('[data-search-target="distributor-tuning"]').waitFor();
     await page.waitForFunction(() => Boolean((globalThis as any).document.activeElement?.closest('[data-search-target="distributor-tuning"]')));
     assert.equal(
-      await page.locator('[data-search-target="distributor-tuning"]').getByLabel('Requests per connection').evaluate(e => e === (globalThis as any).document.activeElement),
+      await page.locator('[data-search-target="distributor-tuning"]').getByLabel('Piece downloads per connection').evaluate(e => e === (globalThis as any).document.activeElement),
       true,
-      'focus lands on Requests per connection',
+      'focus lands on Piece downloads per connection',
     );
 
     // 5. Old links redirect to Playback and focus the picked radio.

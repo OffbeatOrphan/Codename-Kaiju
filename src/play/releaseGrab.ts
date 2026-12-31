@@ -1,6 +1,6 @@
 /**
  * A Release's NZB: which indexer it is fetched from, and the Walk's grab of it. One path for
- * The Play entry's Walk (playEntry.ts) and a clicked list entry's walk-on (streamHandler.ts), so both grab a Release alike.
+ * The Play entry's Walk (playEntry.ts) and a clicked list entry (streamHandler.ts), so both grab a Release alike.
  *
  * - The NZB is fetched from the indexer whose recent NZB downloads were fastest (Codename: Kaiju's stats), a tie going to
  *   the indexer listed first (`nzbOrder`).
@@ -10,12 +10,14 @@
  *   sourceMemory.ts). A bad NZB is the upload's: the Release is bad, and no other indexer is asked for it.
  * - An NZB the check found a hole in is that indexer's Source's alone too (`markSourceAlone`): the caller grabs
  *   the Release again, which passes that Source by.
- * - The grab counts once against the Walk's 30, however many indexers it asks: the caller counts it.
+ * - The grab counts once against the Walk's 30, however many indexers it asks: the caller counts it, unless its first
+ *   NZB needs no download (`grabIsFree`).
  */
 
 import { config as globalConfig } from '../config/index.js';
-import { walkGrab, LinkGoneError } from '../backends/nzbGrab.js';
+import { walkGrab, nzbNeedsNoDownload, LinkGoneError } from '../backends/nzbGrab.js';
 import { isSourceFailure, type sourceFailure } from '../backends/types.js';
+import { LineDownError } from '../indexers/lineDown.js';
 import { recentNzbDownloadMs } from '../statsTracker.js';
 import { recall, remember, sourcesOf, type RememberedSource } from './sourceMemory.js';
 import type { PlayContext } from './playContext.js';
@@ -97,25 +99,37 @@ export async function grabRelease(
   let last: Error | undefined;
   for (const [n, s] of order.entries()) {
     if (all.length > 1 && recall(s, play).dead) { passedBy = true; continue; }
-    if (skips?.(s.indexerName)) { passedBy = true; continue; }
+    if (skips?.(s.indexerName) || refused.includes(s.indexerName)) { passedBy = true; continue; }
     try {
       await walkGrab(s.nzbUrl, s.title, logPrefix, s.indexerName, stop);
       return { source: s, refused };
     } catch (err) {
-      // A stop: no other Source is tried.
-      if (stop?.aborted) throw err;
+      // A stop: no other Source is tried, but one found bad as it came is still marked.
+      if (stop?.aborted && !isSourceFailure(err)) throw err;
       last = err as Error;
-      if (!isSourceFailure(err)) refused.push(s.indexerName);
+      // The line stayed down for as long as it is waited for: none of its indexers is asked again in this Walk. A Source
+      // on the other line (at home, or on the internet) still is.
+      if (err instanceof LineDownError) refused.push(...err.indexers);
+      else if (!isSourceFailure(err)) refused.push(s.indexerName);
       else if (!(err instanceof LinkGoneError)) { badNzb = true; break; } // the upload's own fault: no other indexer has a good copy
       // Gone on this indexer: that Source's own mark, so the next play starts at another indexer, and a copy of the
       // Release found later on another indexer is not dead with it (a Release whose every Source is marked is).
       else remember({ source: s, play, dead: err, everyEpisode: true, linkOnly: true });
+      if (stop?.aborted) { passedBy = n < order.length - 1; break; }
       if (n < order.length - 1) console.log(`${logPrefix}↪️ ${s.indexerName}'s NZB not fetched (${(err as Error).message}): trying the Release's other Sources`);
     }
   }
   // A gone Source beside a refusal, or beside one passed by, is no bad Release.
   const bad = badNzb || (last !== undefined && refused.length === 0 && !passedBy);
   throw new ReleaseGrabError(last?.message ?? 'every Source of the Release was passed by: its indexers refused earlier in this Walk', refused, bad, bad && !badNzb);
+}
+
+/** Whether a grab of the Release now (grabRelease) begins with an NZB that is here or already being downloaded, as when
+ *  the Ambush grabbed what is clicked: it is no download of its own, so it is not counted. */
+export function grabIsFree(release: GrabbedRelease, play: PlayContext | undefined, skips?: (indexer: string) => boolean): boolean {
+  const all = sourcesOf(release);
+  const first = nzbOrder(all, appOrder()).find(s => !(all.length > 1 && recall(s, play).dead) && !skips?.(s.indexerName ?? ''));
+  return first !== undefined && nzbNeedsNoDownload(first.nzbUrl);
 }
 
 /**

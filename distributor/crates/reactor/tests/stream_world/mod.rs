@@ -2,14 +2,15 @@
 //! over a real socket.
 #![allow(dead_code, reason = "each test file uses its own part of it")]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
 use infinidysk_core::crypt::{Crypt, Key};
@@ -28,16 +29,20 @@ pub fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// What a provider does with one article.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     None,
     Gone,
     /// Gone too, but that is said only while [`Provider::hold`] is off.
     GoneHeld,
+    /// It is there, and that is said only while [`Provider::hold`] is off.
+    Held,
     /// Its checksum is wrong.
     Corrupt,
     /// It is answered this late.
     Late(Duration),
+    /// Its second half comes this much after the first.
+    Halting(Duration),
     /// It is answered with neither yes nor no.
     Refused,
 }
@@ -55,6 +60,106 @@ pub struct Provider {
     asked: Mutex<Vec<String>>,
     held: Mutex<bool>,
     let_go: Condvar,
+    /// Every connection so far, and the most that were open at once.
+    logins: AtomicUsize,
+    open: AtomicUsize,
+    /// The numbers of the connections that were greeted and are open.
+    greeted: Mutex<HashSet<usize>>,
+    peak: AtomicUsize,
+    /// Connections up to this number died without a sign: they stay open and answer nothing.
+    dead: AtomicUsize,
+    /// The whole line is broken: no connection is answered, a new one neither.
+    broken: AtomicBool,
+    /// So many new connections are still one too many.
+    full: AtomicUsize,
+    /// Connections up to this number answer the time with a goodbye.
+    goodbye: AtomicUsize,
+    /// How late the time is told, by one connection or each.
+    late_date: Mutex<(Option<usize>, Duration)>,
+    /// How often each connection told the time.
+    told_time: Mutex<HashMap<usize, usize>>,
+    /// Connections that died without a sign, by number.
+    fallen: Mutex<HashSet<usize>>,
+    /// The way there and back.
+    away: Mutex<Duration>,
+    /// How many requests wait for their answer, by connection and verb, and the most that did at once.
+    waiting: Mutex<HashMap<(usize, String), (usize, usize)>>,
+    /// Which connection was asked each request last.
+    asked_on: Mutex<HashMap<String, usize>>,
+    /// Every request so far, with those that waited before it on its connection when it came.
+    came: Mutex<Vec<(String, Vec<String>)>>,
+    /// The requests each connection has not answered, in order.
+    unanswered: Mutex<HashMap<usize, Vec<String>>>,
+    /// Whether new connections wait for their greeting.
+    doors_shut: AtomicBool,
+    /// Off until [`Provider::narrow`]: how long a byte takes on the line, and when the line is free again.
+    line: Mutex<Option<(Duration, Instant)>>,
+    /// Off until [`Provider::keep_to_plan`].
+    door: Mutex<Option<Door>>,
+}
+
+/// How a provider keeps an account to its plan.
+#[derive(Default)]
+struct Door {
+    plan: usize,
+    /// So long it goes on counting a connection that was closed.
+    still_counts: Duration,
+    /// The connections the other side has open.
+    open: HashSet<usize>,
+    /// When it stops counting each closed one.
+    closed: Vec<Instant>,
+    peak: usize,
+    refused: usize,
+}
+
+impl Door {
+    fn counted(&mut self) -> usize {
+        let now = Instant::now();
+        self.closed.retain(|&until| until > now);
+        self.open.len() + self.closed.len()
+    }
+
+    /// Counts a new connection. False: it is one too many.
+    fn lets_in(&mut self, number: usize, port: u16) -> bool {
+        self.open.insert(number);
+        let mut open = self.open.len();
+        if open > self.plan {
+            // The thread of one closed before this one may not have seen that yet. The system has, but reads its table
+            // line by line while others come and go: so it has to say it for a few milliseconds.
+            for _ in 0..5 {
+                open = established(port).min(open);
+                if open <= self.plan {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        self.peak = self.peak.max(open);
+        let counted = if self.still_counts.is_zero() {
+            open
+        } else {
+            self.counted()
+        };
+        let let_in = counted <= self.plan;
+        if !let_in {
+            self.open.remove(&number);
+            self.refused += 1;
+        }
+        let_in
+    }
+}
+
+/// How many connections to `port` the other side has open, as the system knows it.
+fn established(port: u16) -> usize {
+    let all = std::fs::read_to_string("/proc/net/tcp").expect("the system's connections");
+    let local = format!(":{port:04X}");
+    all.lines()
+        .filter(|line| {
+            let mut fields = line.split_whitespace().skip(1);
+            // 01: open. It is another as soon as the other side closes.
+            fields.next().is_some_and(|at| at.ends_with(&local)) && fields.nth(1) == Some("01")
+        })
+        .count()
 }
 
 impl Provider {
@@ -65,20 +170,298 @@ impl Provider {
         let shared = Arc::clone(self);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                // Else an answer waits 40 ms for the word that the one before it came, and the line seems twice as long.
+                let _ = stream.set_nodelay(true);
                 let provider = Arc::clone(&shared);
-                thread::spawn(move || provider.serve(&stream));
+                let number = provider.logins.fetch_add(1, SeqCst) + 1;
+                let let_in = lock(&provider.door)
+                    .as_mut()
+                    .is_none_or(|door| door.lets_in(number, port));
+                thread::spawn(move || {
+                    if provider.dead.load(SeqCst) > 0 {
+                        // The thread of a connection closed just before this one sees that first. One left open is
+                        // still counted.
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    let open = provider.open.fetch_add(1, SeqCst) + 1;
+                    provider.peak.fetch_max(open, SeqCst);
+                    if let_in {
+                        provider.serve(&stream, number);
+                    } else {
+                        thread::sleep(*lock(&provider.away));
+                        let _ = (&stream).write_all(b"502 too many connections\r\n");
+                    }
+                    // Whoever still reads it holds the socket too.
+                    let _ = stream.shutdown(Shutdown::Both);
+                    provider.hung_up(number);
+                    provider.open.fetch_sub(1, SeqCst);
+                    lock(&provider.greeted).remove(&number);
+                });
             }
         });
         port
     }
 
-    fn serve(&self, stream: &TcpStream) -> Option<()> {
+    /// From now on one connection more than `plan` is refused, and a closed one is counted for `still_counts` more.
+    pub fn keep_to_plan(&self, plan: usize, still_counts: Duration) {
+        *lock(&self.door) = Some(Door {
+            plan,
+            still_counts,
+            ..Door::default()
+        });
+    }
+
+    /// The other side closed a connection, or this one did.
+    fn hung_up(&self, number: usize) {
+        if let Some(door) = lock(&self.door).as_mut()
+            && door.open.remove(&number)
+            && !door.still_counts.is_zero()
+        {
+            door.closed.push(Instant::now() + door.still_counts);
+        }
+    }
+
+    fn at_door<T>(&self, of: impl FnOnce(&mut Door) -> T) -> T {
+        of(lock(&self.door).as_mut().expect("keep_to_plan came first"))
+    }
+
+    /// The most connections the other side had open at once. This and the next three need [`Provider::keep_to_plan`].
+    pub fn most(&self) -> usize {
+        self.at_door(|door| door.peak)
+    }
+
+    /// [`Provider::most`] counts anew, from what is open now.
+    pub fn most_from_now(&self) {
+        self.at_door(|door| door.peak = door.open.len());
+    }
+
+    /// How many new connections were one too many.
+    pub fn refused(&self) -> usize {
+        self.at_door(|door| door.refused)
+    }
+
+    /// The numbers of the connections that are open, dead ones too, the oldest first.
+    pub fn numbers(&self) -> Vec<usize> {
+        let mut all: Vec<_> = self.at_door(|door| door.open.iter().copied().collect());
+        all.sort_unstable();
+        all
+    }
+
+    /// No connection that died is still open, and none that was closed is still counted.
+    pub fn forgot_the_dead(&self) -> bool {
+        let numbers = self.numbers();
+        !numbers.iter().any(|&n| self.is_dead(n))
+            && self.at_door(|door| door.counted() == door.open.len())
+    }
+
+    fn is_dead(&self, number: usize) -> bool {
+        number <= self.dead.load(SeqCst) || lock(&self.fallen).contains(&number)
+    }
+
+    /// These connections die without a sign.
+    pub fn fell(&self, numbers: &[usize]) {
+        lock(&self.fallen).extend(numbers);
+    }
+
+    /// Everything takes this long there and as long back: the greeting, each answer. Only the TCP connect does not,
+    /// which the system answers by itself. Set it before the first connection.
+    pub fn far_away(&self, each_way: Duration) {
+        *lock(&self.away) = 2 * each_way;
+    }
+
+    /// All connections together get so many bytes a second, each a small piece in turn. No [`Provider::stood_behind`] then.
+    pub fn narrow(&self, bytes_a_second: u32) {
+        *lock(&self.line) = Some((Duration::from_secs(1) / bytes_a_second, Instant::now()));
+    }
+
+    /// Sends an answer, over the narrow line when there is one.
+    fn send(&self, mut out: &TcpStream, answer: &[u8]) -> std::io::Result<()> {
+        /// So much of one connection is on the line at once.
+        const TURN: usize = 2 << 10;
+        for bytes in answer.chunks(TURN) {
+            let over = lock(&self.line).as_mut().map(|(a_byte, free)| {
+                let takes = *a_byte * u32::try_from(bytes.len()).expect("a small piece");
+                *free = (*free).max(Instant::now()) + takes;
+                *free
+            });
+            let Some(over) = over else {
+                return out.write_all(answer);
+            };
+            thread::sleep(over.saturating_duration_since(Instant::now()));
+            out.write_all(bytes)?;
+        }
+        Ok(())
+    }
+
+    /// New connections are taken but not greeted, until this is off again.
+    pub fn shut_doors(&self, on: bool) {
+        self.doors_shut.store(on, SeqCst);
+    }
+
+    /// How often connection `number` told the time.
+    pub fn told_time(&self, number: usize) -> usize {
+        lock(&self.told_time).get(&number).copied().unwrap_or(0)
+    }
+
+    /// The lines of a connection, each with the time its answer may leave. A far provider reads on while its answers are
+    /// on the way, so that those asked together are answered together.
+    fn lines(
+        self: &Arc<Self>,
+        stream: &TcpStream,
+        number: usize,
+        away: Duration,
+    ) -> Option<Box<dyn Iterator<Item = (Option<Instant>, String)>>> {
+        let lines = BufReader::new(stream.try_clone().ok()?)
+            .lines()
+            .map_while(Result::ok);
+        if away.is_zero() {
+            return Some(Box::new(lines.map(|line| (None, line))));
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let provider = Arc::clone(self);
+        thread::spawn(move || {
+            for line in lines {
+                provider.waits(number, &line);
+                if tell.send((Some(Instant::now() + away), line)).is_err() {
+                    break;
+                }
+            }
+            provider.hung_up(number);
+        });
+        Some(Box::new(told.into_iter()))
+    }
+
+    fn waits(&self, number: usize, line: &str) {
+        let verb = line.split(' ').next().unwrap_or_default().to_owned();
+        lock(&self.waiting)
+            .entry((number, verb))
+            .and_modify(|(now, most)| {
+                *now += 1;
+                *most = (*most).max(*now);
+            })
+            .or_insert((1, 1));
+        let counts = lock(&self.line).is_none();
+        if counts && matches!(line.split(' ').next(), Some("BODY" | "STAT")) {
+            let mut unanswered = lock(&self.unanswered);
+            let before = unanswered.entry(number).or_default();
+            lock(&self.came).push((line.to_owned(), before.clone()));
+            before.push(line.to_owned());
+            drop(unanswered);
+        }
+    }
+
+    /// Of each request whose article's name starts with `name`: how many for an article of `other` waited before it on
+    /// its connection when it came. Only a provider that is [`Provider::far_away`] counts them.
+    pub fn stood_behind(&self, name: &str, other: &str) -> Vec<usize> {
+        let of = |line: &String, name: &str| line.contains(&format!(" <{name}"));
+        let came = lock(&self.came);
+        came.iter()
+            .filter(|(line, _)| of(line, name))
+            .map(|(_, before)| before.iter().filter(|b| of(b, other)).count())
+            .collect()
+    }
+
+    /// The most requests of `verb` that waited on one connection at once since this was last asked. Only a provider that
+    /// is [`Provider::far_away`] counts them: another reads one after the other.
+    pub fn most_waiting(&self, verb: &str) -> usize {
+        lock(&self.waiting)
+            .iter_mut()
+            .filter(|((_, of), _)| of == verb)
+            .map(|(_, (now, most))| std::mem::replace(most, *now))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Every connection open now dies without a sign.
+    pub fn die(&self) {
+        self.dead.store(self.logins.load(SeqCst), SeqCst);
+    }
+
+    /// The first `count` connections die without a sign.
+    pub fn die_up_to(&self, count: usize) {
+        self.dead.store(count, SeqCst);
+    }
+
+    /// The next `count` new connections are refused.
+    pub fn refuse(&self, count: usize) {
+        self.full.store(count, SeqCst);
+    }
+
+    /// Every connection open now says goodbye when it is asked the time.
+    pub fn say_goodbye(&self) {
+        self.goodbye.store(self.logins(), SeqCst);
+    }
+
+    pub fn tell_time_late(&self, late: Duration) {
+        *lock(&self.late_date) = (None, late);
+    }
+
+    /// Only connection `number` tells it late.
+    pub fn tell_time_late_on(&self, number: usize, late: Duration) {
+        *lock(&self.late_date) = (Some(number), late);
+    }
+
+    /// The whole line breaks, or is whole again. What was sent meanwhile is lost.
+    pub fn break_line(&self, on: bool) {
+        self.broken.store(on, SeqCst);
+    }
+
+    pub fn logins(&self) -> usize {
+        self.logins.load(SeqCst)
+    }
+
+    pub fn open(&self) -> usize {
+        self.open.load(SeqCst)
+    }
+
+    /// How many connections that work are open.
+    pub fn alive(&self) -> usize {
+        let dead = self.dead.load(SeqCst);
+        lock(&self.greeted).iter().filter(|&&n| n > dead).count()
+    }
+
+    pub fn peak(&self) -> usize {
+        self.peak.load(SeqCst)
+    }
+
+    fn serve(self: &Arc<Self>, stream: &TcpStream, number: usize) -> Option<()> {
         let mut out = stream;
+        let away = *lock(&self.away);
+        thread::sleep(away);
+        while self.broken.load(SeqCst) || self.doors_shut.load(SeqCst) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let one_less = |n: usize| n.checked_sub(1);
+        if self.full.try_update(SeqCst, SeqCst, one_less).is_ok() {
+            out.write_all(b"502 too many connections\r\n").ok()?;
+            return None;
+        }
         out.write_all(b"200 hello\r\n").ok()?;
-        for line in BufReader::new(stream).lines() {
-            let line = line.ok()?;
+        lock(&self.greeted).insert(number);
+        for (due, line) in self.lines(stream, number, away)? {
+            if let Some(due) = due {
+                thread::sleep(due.saturating_duration_since(Instant::now()));
+            }
+            if self.is_dead(number) || self.broken.load(SeqCst) {
+                continue;
+            }
             let (verb, id) = line.split_once(' ').unwrap_or((&line, ""));
             let id = id.trim_matches(['<', '>']);
+            if verb == "DATE" {
+                let (only, late) = *lock(&self.late_date);
+                if only.is_none_or(|only| only == number) {
+                    thread::sleep(late);
+                }
+                *lock(&self.told_time).entry(number).or_default() += 1;
+                if number <= self.goodbye.load(SeqCst) {
+                    out.write_all(b"400 idle for too long\r\n").ok()?;
+                    return None;
+                }
+            }
+            if verb == "QUIT" && lock(&self.door).is_some() {
+                out.write_all(b"205 bye\r\n").ok()?;
+                return None;
+            }
             if !matches!(verb, "BODY" | "STAT") {
                 out.write_all(match verb {
                     "AUTHINFO" if id.starts_with("USER") => b"381 go on\r\n",
@@ -89,13 +472,14 @@ impl Provider {
                 continue;
             }
             lock(&self.asked).push(format!("{verb} {id}"));
+            lock(&self.asked_on).insert(format!("{verb} {id}"), number);
             let fault = lock(&self.articles)
                 .get(id)
                 .map_or(Fault::Gone, |a| a.fault);
             if let Fault::Late(late) = fault {
                 thread::sleep(late);
             }
-            if fault == Fault::GoneHeld {
+            if matches!(fault, Fault::GoneHeld | Fault::Held) {
                 let held = self.let_go.wait_while(lock(&self.held), |held| *held);
                 drop(held.unwrap_or_else(PoisonError::into_inner));
             }
@@ -108,15 +492,39 @@ impl Provider {
                     yenc(id, articles.get(id)?)
                 }
             };
-            out.write_all(&answer).ok()?;
+            // Before the answer, for the next request comes right after it.
+            if let Some((waits, _)) = lock(&self.waiting).get_mut(&(number, verb.to_owned())) {
+                *waits -= 1;
+            }
+            if let Some(before) = lock(&self.unanswered).get_mut(&number)
+                && !before.is_empty()
+            {
+                before.remove(0);
+            }
+            let (now, later) = match fault {
+                Fault::Halting(_) => answer.split_at(answer.len() / 2),
+                _ => (&answer[..], &[][..]),
+            };
+            self.send(out, now).ok()?;
+            if let Fault::Halting(halt) = fault {
+                // Something comes all the time.
+                for bytes in later.chunks(later.len() / 20 + 1) {
+                    thread::sleep(halt / 20);
+                    out.write_all(bytes).ok()?;
+                }
+            }
         }
         None
     }
 
-    /// Whether the answers for [`Fault::GoneHeld`] wait.
+    /// Whether the answers for [`Fault::GoneHeld`] and [`Fault::Held`] wait.
     pub fn hold(&self, on: bool) {
         *lock(&self.held) = on;
         self.let_go.notify_all();
+    }
+
+    pub fn holds(&self) -> bool {
+        *lock(&self.held)
     }
 
     pub fn fault(&self, id: &str, fault: Fault) {
@@ -133,6 +541,11 @@ impl Provider {
             .iter()
             .filter(|a| a.starts_with(&start))
             .count()
+    }
+
+    /// The number of the connection that was asked this last, as `STAT a@x`.
+    pub fn asked_on(&self, request: &str) -> Option<usize> {
+        lock(&self.asked_on).get(request).copied()
     }
 
     pub fn asked(&self) -> Vec<String> {
@@ -335,9 +748,24 @@ impl World {
         let port = provider.start();
         let cache_dir = cache_dir.unwrap_or_else(|| folder.path().join("cache"));
         let films = Arc::default();
-        Self::start(folder, provider, port, films, cache_dir, repairs, "a.sock")
+        Self::start(
+            folder, provider, port, films, cache_dir, repairs, "a.sock", false,
+        )
     }
 
+    /// Without a config, and its films are those that were prepared: the program's own catalog, not [`World::films`].
+    pub fn that_prepares() -> Self {
+        let folder = Arc::new(tempfile::tempdir().expect("a folder"));
+        let provider = Arc::<Provider>::default();
+        let port = provider.start();
+        let cache_dir = folder.path().join("cache");
+        let (films, repairs) = (Arc::default(), Arc::new(NoopRepair));
+        Self::start(
+            folder, provider, port, films, cache_dir, repairs, "a.sock", true,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "all a world is made of")]
     fn start(
         folder: Arc<tempfile::TempDir>,
         provider: Arc<Provider>,
@@ -346,12 +774,14 @@ impl World {
         cache_dir: PathBuf,
         repairs: Arc<dyn RepairLookup>,
         socket: &str,
+        own_catalog: bool,
     ) -> Self {
         let dirs = Dirs {
             data: folder.path().join("data"),
             cache: cache_dir.clone(),
         };
-        let app = AppState::with(dirs, Some(Arc::<Films>::clone(&films)), repairs);
+        let stand_in = (!own_catalog).then(|| Arc::<Films>::clone(&films) as Arc<dyn FileLookup>);
+        let app = AppState::with(dirs, stand_in, repairs);
         let socket = folder.path().join(socket);
         let listener = UnixListener::bind(&socket).expect("a socket");
         let routes = server::router(app.clone());
@@ -367,6 +797,10 @@ impl World {
         }
     }
 
+    pub const fn port(&self) -> u16 {
+        self.port
+    }
+
     /// The program started again over the same folders, without a config.
     pub fn again(&self) -> Self {
         Self::start(
@@ -377,6 +811,7 @@ impl World {
             self.cache_dir.clone(),
             Arc::new(NoopRepair),
             "b.sock",
+            false,
         )
     }
 

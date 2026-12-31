@@ -25,7 +25,7 @@ const END: &str = "film";
 const FIXED: usize = 12;
 const MAX_HEAD: usize = 1 << 20;
 /// The files whose segments stay in memory: a big film's take some MB.
-const HELD: usize = 16;
+pub(crate) const HELD: usize = 16;
 /// The most `.film` entries and total bytes kept on disk in `reactor-catalog/`.
 pub const MAX_CATALOG_FILES: usize = 512;
 pub const MAX_CATALOG_BYTES: u64 = 256 << 20;

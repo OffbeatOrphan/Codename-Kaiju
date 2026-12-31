@@ -49,6 +49,79 @@ What differs from upstream, all of it:
     `state.slots` so a held place does not block letting go of a free idle worker for another login test, `Pool::log_in`
     waits rather than asking when no pool worker is open, and `Pool::quiescent` checks `state.places == 0`.
   - `src/client.rs`: `Client::place`, by a provider's settings id. `src/lib.rs`: `Place` is public.
+- `crates/nntp/`: a connection that died without work costs no freeze. Upstream sends nothing over a connection
+  without work, so one that died without a sign looked healthy, and what was asked of it waited 10 s. Now it is asked the
+  time (`DATE`): in one packet with the first request after 0.1 s without work, and every 10 s without work. Any answer but
+  400 proves it alive. Without one after four times the way there and back (at least 0.1 s) what was asked of it is asked
+  elsewhere, when another one answers or the plan has room for a new one. The way is the shortest time a login step or
+  `DATE` took on that connection, or what answers take now, if that is longer: the TCP connect's time is only the way to
+  a proxy, where there is one. With no other way out it is waited for 0.5 s (longer for a far provider, at most 2 s), and
+  is closed then if no other one that was there when something else was first asked hears anything either. Else it is closed after 2 s. A tenth of the
+  plan, at most 5, stays free (`free_places` in `proof.rs`): only what was asked of a silent or dead connection may open a
+  new one there, one for each silent one that still has its place. If those were only late, as many are closed again after
+  5 s without work. All of the change:
+  - `src/proof.rs` is ours. `src/lib.rs`: `mod proof;`.
+  - `src/connection.rs`: `Connection::ask_proof`, `read_proof`, `proof_wait`, `answered_in`, `round_trip` and `login_step`
+    (which `authenticate` uses), and its fields `connect` and `answer`; `pay` is
+    `pub(crate)`. `Link` has the fields `doubted` and `ask`, and `doubt`, `suspect`, `trust`, `is_doubted`, `last_byte` and
+    `idle_for`.
+  - `src/transport.rs`: `TrackedTcp::confirm_at_once`, or a provider may hold back what follows its answer for 40 ms.
+    It needs the feature `all` of `socket2` (`Cargo.toml`).
+  - `src/pool.rs`: `run_loop` asks (`Idle::Check`, `WorkerRun::idle_until`) and closes a dead one with `bury`; a check does
+    not make the idle time longer. `Request::let_go` sends its caller elsewhere, and gives
+    its download permits back (`Ticket`'s fields `held`, `shared_download` and `download`), or silent connections hold them. `State` has a field `proofs`.
+    `wait_fresh_ready`, `has_fresh_fallback`, `fresh_fallback_candidate`, `stream_ready` and `try_early_body` pass over a
+    doubted connection, and `worker_with_budget` does while a new one can be made or is being made. While the provider
+    still counts the dead ones and none is left (`State::dead_still_count`, `State::next_try`), `blocked` says no, and `worker_with_budget` and
+    `open_with_cancel` wait for the next try, not fail. `open_with_cancel` tells `proofs` how a connect ended, for the log.
+    `RECOVERY_STEPS` begins at 0.1 s, not 0.25 s.
+    A login that hangs, as one does that was under way when the line died, holds others back for eight times the way there
+    and back (0.5 to 2 s), not until it times out (`Recovery::probe_until`), and once a request then tries another one
+    beside its own (`State::hurried_login`), also for a login in a free place; one that was refused does not count.
+    `State::may_open` (`proof.rs`) says how many may be open in `prewarm_inner`, `stream_ready`, `wait_fresh_ready` and
+    `worker_with_budget`, the last two with a new argument `rescue` from `fetch_inner`; the admission's limit is still the
+    whole plan. `Pool::replace_dead` and `State::has_new` are new, and what `proof.rs` needs is `pub(crate)`.
+  - `src/client.rs`: `Client::replace_dead`. The reactor calls it every second while a film is open.
+- `crates/nntp/`: how many connections stay open. A provider's plan is one pot for all, and upstream keeps what one job
+  opened until it has had no work for its idle time. All of the change:
+  - `src/trim.rs` is ours. `src/lib.rs`: `mod trim;`, and `PLAYBACK_MOST` and `playback_limit` are public.
+  - `src/pool.rs`: `Worker::is_open`; `Pool::lock` is `pub(crate)`. `Tag` and `AdmissionBudget` have a field `film`, and
+    `Pool` has `playback_most`: at that many connections `worker_with_budget` opens none for a film's request that no
+    reader waits for (`Pool::makes_do`): that one shares a connection. A reader that has to make do at a start shares one
+    at once, and opens its own when the logins take longer than eight ways there and back (0.5 to 2 s). What was asked of
+    silent connections may open as many others (`State::replaceable`).
+    A second ask for a late article (`fresh`) is a film's too: all of them open `Pool::second_asks` more at most (2, split as
+    playback's share is) and then use one that still answers (`Pool::second_ask_makes_do`, also in `wait_fresh_ready`). One reader
+    on a line with many late articles opened one more for each, until the plan was full.
+    What is let go of may be refused for a while when it is opened again, and that pauses nobody (`State::let_go`), nor
+    does `Pool::replace_dead` bring it back (`Proofs::want_at_most`).
+  - `src/client.rs`: `Client::playback_most` returns playback's cap for the first healthy level (half its plan, 12 to 50), and `Client::open_and_idle` how many connections are open there and how many of them have no work. `Client::let_go_of_spare` closes connections without work down to a number, and `Client::let_go_of_spare_for_playback` trims each provider to its playback share. The reactor calls them after
+    the last Prepare. `Client::prewarm` splits what it is asked for over the providers of a level without opening more in
+    total (`trim::shares`); it rounded up for each. `provider_stream_body_ramping` and the new `film_stat` mark a request
+    as a film's, as `provider_hedge_with` does, `provider_stream_body` does not. `swap` splits playback's limit (`trim::playback_limit`: half the level's plan, 12 to 50) over the providers of each level.
+- `crates/nntp/`: more existence questions than downloads wait on one connection. Upstream sends as many STATs as BODYs
+  down one, and counts both alike. Now a connection has places both numbers divide (4 and 10: 20), and a BODY takes more of
+  them than a STAT (5 and 2). The lanes, the background's headroom and the shared budget count in them, so who goes first is
+  as it was; a pool made without `Pool::with_questions` counts as upstream's. All of the change:
+  - `src/room.rs` is ours. `src/lib.rs`: `mod room;`, and `places` is public, for who makes a shared budget.
+  - `src/pool.rs`: `Pool` and `Slot` have a field `room`, and what took `pipeline_depth` for a connection's worth of the
+    budget takes `Room::places`. `fetch_inner` asks for a STAT's own weight. `run_loop` sends what fits (`Room::fits`) and
+    parks what does not. `Worker` and `Member` have a field `line` (`room::Line`) with the places taken on the connection,
+    which `Load` counts too (`Load::take`, `AdmissionBudget::cost`): `worker_with_budget` picks the connection with the
+    fewest taken, not the fewest requests. `effective_admission`, `Request::command` are `pub(crate)`. `dispatch` puts no
+    more STATs in a connection's line than it carries at once: the others wait for a turn (`Taken::wait_turn`), so that a
+    BODY is not behind all that dead connections left unanswered. `Request::let_go` ends the turn; for that
+    `Ticket::load` lost its underscore.
+  - `src/client.rs`, `src/client/checks.rs`, `src/client/diagnostic.rs`: a connection's worth of the budget is
+    `Room::places`; `checks.rs` counts the slots for checks by a STAT's own places (`Room::cost`).
+- `crates/nntp/`: background work that a press may raise, and stream-lane existence questions behind downloads. All of the change:
+  - `src/client.rs`: `Client::background_body` and `Client::background_stat` ask as upstream's `Workload::Queue` and
+    `Workload::Health` do, and `Client::stream_stat` asks on `Workload::Stream`, each with a `Demand` passed in by the
+    caller (`gate.rs` creates a `Demand::read_ahead()` so existence questions stand behind blocking downloads and ahead of
+    background work until promoted in place via `Demand::block()`, and `Demand::wait_connected` hears when a connection
+    took it).
+  - `src/room.rs`: `background_most`, how many connections of a plan such work may use. `src/lib.rs`: it is public.
+- `crates/stream/src/lib.rs`: `start_prewarm` opens at most `client.playback_most()` ahead of need.
 - `vendor/simd-yenc/`: its `Cargo.lock`, `fuzz/`, `CHANGELOG.md` and `rust-toolchain.toml` are left out.
 - The workspace's own `Cargo.toml` is ours. Its `Cargo.lock` began as upstream's, so shared packages have the versions upstream tests.
 

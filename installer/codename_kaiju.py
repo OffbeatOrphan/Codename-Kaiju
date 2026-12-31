@@ -896,6 +896,11 @@ def helper_unit(folder, port):
         'WantedBy=multi-user.target\n').encode()
 
 
+def with_port(unit, port):
+    """A helper's service file, of whichever Version, with `port` as the one the helper is started with."""
+    return re.sub(rb'^(ExecStart=.* )\d+[ \t]*$', rb'\g<1>%d' % port, unit, flags=re.M)
+
+
 def systemctl(laptop, *steps):
     for step in steps:
         code, _, errors = laptop.run(['systemctl', *step])
@@ -1210,6 +1215,23 @@ def add_icon(laptop, owner, port):
     print('Added a Codename: Kaiju icon to your apps')
 
 
+def move_icon(laptop, owner, port):
+    """Has the icon open Codename: Kaiju on `port`: only the line add_icon wrote for that changes, whatever else the user
+    made of the file. An icon that is gone, or no plain file, is left as it is, and nothing here stops an update."""
+    try:
+        with folder_fd(owner.home, DESKTOP_ENTRY[:-1]) as apps:
+            with open_entry(apps, DESKTOP_ENTRY[-1]) as fd, open(fd, 'rb', closefd=False) as f:
+                st = os.fstat(fd)
+                old = f.read(ENV_LIMIT + 1) if stat.S_ISREG(st.st_mode) else b''
+            new = re.sub(rb'^(Exec=xdg-open http://localhost:)\d+[ \t]*$', rb'\g<1>%d' % port, old, flags=re.M)
+            if new != old and len(old) <= ENV_LIMIT:
+                swap_in(laptop, apps, DESKTOP_ENTRY[-1], new, owner.uid, owner.gid, stat.S_IMODE(st.st_mode))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"The icon's port could not be changed: {e}", file=sys.stderr, flush=True)
+
+
 # --- 8. Three checks that change nothing: each says what to do, and neither is changed.
 def docker_at_boot(laptop):
     if laptop.run(['systemctl', 'is-enabled', 'docker.service'])[1].strip() == 'enabled':
@@ -1479,7 +1501,7 @@ def run(laptop, folder, port):
         new_round = last_round is None or laptop.now() - last_round >= ROUND
         if new_round:
             last_round = laptop.now()
-            tell_address(laptop, folder, port)
+            tell_address(laptop, folder, app_port(laptop, folder, port))
             if not os.path.lexists(os.path.join(laptop.system_path(HELPER_PLACE), BEGUN)):
                 tell_before(laptop, folder, can_go_back_to(laptop, folder))
         awake.look()
@@ -1546,8 +1568,10 @@ class Alive:
 
 
 # The computer's address: a private IPv4 on a real network card, never a bridge's (as Codename: Kaiju finds it outside a
-# container, src/setup/installAddress.ts), written with the port into the helper's file whenever the file's differ.
+# container, src/setup/installAddress.ts), written with app_port into the helper's file whenever the file's differ.
 # With no address (the network down), the last one written stays.
+APP_PORT = 1337  # the one Codename: Kaiju has inside its container, as every Version's compose file says
+PORT_LIMIT = 10  # seconds for Docker to say which port that is outside
 PRIVATE = [ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]
 
 
@@ -1559,6 +1583,24 @@ def laptop_address(laptop):
         except ValueError:
             continue
     return None
+
+
+def app_port(laptop, folder, port):
+    """The port Codename: Kaiju answers on. A port changed in .env by hand counts from the container's next start, so while
+    .env, the helper's own `port` and the one told last are not all the same, Docker says which one its container has. When
+    Docker names none (nothing runs), the one told last stays while it is one of the other two; else it is `port`."""
+    with contextlib.suppress(OSError), settings_folder(folder) as config:
+        ours, told = {port, kept_port(folder) or port}, read_facts(config).get('port')
+        if ours | {told or port} == {port}:
+            return port
+        out = laptop.run(['docker', 'ps', '--filter', PROJECT_LABEL, '--format', '{{.Ports}}'], limit=PORT_LIMIT,
+                         env=docker_env())[1]
+        published = re.search(rf':(\d+)->{APP_PORT}/tcp', out)
+        if published and valid_port(int(published[1])):
+            return int(published[1])
+        if told in ours:
+            return told
+    return port
 
 
 def tell_address(laptop, folder, port):
@@ -2177,7 +2219,7 @@ class HandOver:
 
     def take_over(self, mark):
         try:
-            unit = helper_unit(self.folder, self.port)
+            unit = helper_unit(self.folder, kept_port(self.folder) or self.port)  # the update starts it on that one
             if self.read(UNIT_PLACE, HELPER_UNIT) != unit and not mark.get('ownUnit'):
                 self.keep(UNIT_PLACE, HELPER_UNIT, unit)
                 self.leave({**mark, 'ownUnit': True})  # so it restarts once, whatever it finds then
@@ -2503,6 +2545,8 @@ class Update:
         compose_file_in(self.laptop, NOW)
         files = files_in(self.laptop, BEFORE)
         files.pop(COPY_OF_BEFORE, None)
+        if HELPER_UNIT in files:  # the port may be another since that helper ran
+            files[HELPER_UNIT] = with_port(files[HELPER_UNIT], self.port)
         for ref in image_refs(files[COMPOSE_FILE].decode()):
             if self.laptop.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], env=docker_env())[0] != 0:
                 self.pull(ref)
@@ -2512,6 +2556,7 @@ class Update:
         """Puts in the Version whose files these are, with the settings in the copy `settings`, or the ones there are."""
         self.files_are_whole(settings)
         begun, why = self.begin(files), None
+        self.port_in_units()
         try:
             self.stop()
             self.copy(begun['copy'])
@@ -2534,6 +2579,21 @@ class Update:
         except (Stop, OSError) as e:  # HandOver.look tries again
             print(f'The update could not be finished yet: {e}', file=sys.stderr, flush=True)
             return False
+
+    def port_in_units(self):
+        """Once an update or a going back has begun, whichever Version runs in the end is started on `port`. So the service
+        file in place and the last working helper's have it too: an older helper tells the port its own has. What cannot
+        be written (a full disk) stays, and stops nothing."""
+        try:
+            for place in (f'{HELPER_PLACE}/{LAST_WORKING}', UNIT_PLACE):
+                with open(os.path.join(self.laptop.system_path(place), HELPER_UNIT), 'rb') as f:
+                    unit = f.read()
+                if with_port(unit, self.port) != unit:
+                    write_as_root(self.laptop, place, HELPER_UNIT, with_port(unit, self.port))
+                    if place == UNIT_PLACE:
+                        systemctl(self.laptop, ['daemon-reload'])
+        except (Stop, OSError) as e:
+            print(f"The port in the helper's service file could not be changed: {e}", file=sys.stderr, flush=True)
 
     def files_are_whole(self, copy=None):
         """Stops, with nothing changed yet, when the settings or login file the next Version would start with (those there,
@@ -2714,6 +2774,7 @@ class Update:
             code, _, errors = self.laptop.run(
                 [*compose(self.laptop, self.folder, place), 'up', '-d', '--remove-orphans'],
                 cwd=self.folder, limit=START_LIMIT, env=compose_env(self.owner, self.port))
+            move_icon(self.laptop, self.owner, self.port)
         if code != 0:
             raise Stop(f'Codename: Kaiju {number} did not start: {one_line(errors)}')
 
@@ -2742,9 +2803,8 @@ class Update:
             return f'Codename: Kaiju {number} did not say whether it works.'
         if says.get('config') == 'lost':  # first: nothing else it says counts without them
             return f"Codename: Kaiju {number} does not have its settings: {one_line(says.get('configDetail', ''))}"
-        reactor = 'reactor' if 'reactor' in says else 'altmount'  # 0.9.4's word for the Yamata Reactor, read until 0.9.6
-        if says.get(reactor) != 'reached':
-            return f"Codename: Kaiju {number} can't stream: {one_line(says.get(f'{reactor}Detail', ''))}"
+        if says.get('reactor') != 'reached':  # 0.9.4 and older have another word for it, which no longer counts
+            return f"Codename: Kaiju {number} can't stream: {one_line(says.get('reactorDetail', ''))}"
         if says.get('provider') not in ('logged in', 'not set up'):
             return f"Codename: Kaiju {number} could not log in to the Usenet provider: {one_line(says.get('providerDetail', ''))}"
         return None
@@ -2782,6 +2842,7 @@ class Update:
         old = number_in(files[VERSION_FILE])
         if begun.pop('passed', None):  # writing that failed halfway: from here on no helper may take B for good
             write_as_root(self.laptop, HELPER_PLACE, BEGUN, as_line(begun))
+        self.port_in_units()
         self.keep_why(why)
         self.say_going_back(why)
         if self.has_copy(begun.get('copy')):

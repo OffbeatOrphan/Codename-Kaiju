@@ -852,7 +852,7 @@ class UpdatingFromAndGoingBackTo094(test_update.Update):
                 self.setUp()
                 self.laptop.folder_owner = (2001, 2002)
                 self.mine('.env', 'CODENAME_KAIJU_PORT=1400\nCODENAME_KAIJU_UID=1234\nCODENAME_KAIJU_GID=1235\nMINE=1\n')
-                self.b(helper(then=f'# 0.1.2\ndef stops(self, *a, _real=Update.{part}):\n    _real(self, *a)\n    sys.exit(1)\nUpdate.{part} = stops'))
+                self.b(helper(then=f'# 0.1.2\ndef stops(self, *a, _real=Update.{part}):\n    try:\n        _real(self, *a)\n    finally:\n        sys.exit(1)\nUpdate.{part} = stops'))
                 self.laptop.silent, self.laptop.b_changes = ('0.1.2',), True
                 self.laptop.compose_runs.clear()
                 self.click(14)
@@ -865,21 +865,6 @@ class UpdatingFromAndGoingBackTo094(test_update.Update):
                 folder = self.folder_now()
                 self.assertEqual((folder['.env'], folder['config/config.json']),
                                  ('CODENAME_KAIJU_PORT=1400\nCODENAME_KAIJU_UID=2001\nCODENAME_KAIJU_GID=2002\nMINE=1\n', '{"made": "up"}'))
-
-    def test_0_9_4_updates_to_0_9_5_goes_back_by_hand_and_updates_again(self):
-        self.laptop.folder_owner = (2001, 2002)
-        with open(os.path.join(self.laptop.root, HELPERS, 'now', test_update.SIGNATURE), 'wb') as f:
-            f.write(self.key.sign(self.at(f'now/{test_update.VERSION_FILE}')))
-        self.click()
-        self.assertEqual((self.told()['state'], self.laptop.runs()), ('updated', '0.1.2'), self.said)
-        self.laptop.compose_runs.clear()
-        self.in_a_minute(lambda: self.ask('go back\n'))
-        self.go(8)
-        self.assertEqual((self.told()['state'], self.laptop.runs()), ('went back', '0.1.1'), self.said)
-        self.assertEqual([r['argv'][r['argv'].index('-f') + 1] for r in self.laptop.compose_runs],
-                         [os.path.join(self.laptop.root, HELPERS, '.now.new', 'docker-compose.yml')])
-        self.click()
-        self.assertEqual((self.told()['state'], self.laptop.runs()), ('updated', '0.1.2'), self.said)
 
 
 if __name__ == '__main__':

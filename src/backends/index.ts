@@ -18,6 +18,7 @@ export type {
   PreparedVideo,
   ReactorLane,
   SourceFailureError,
+  WhoWaits,
 } from './types.js';
 export {
   BACKEND_ID,

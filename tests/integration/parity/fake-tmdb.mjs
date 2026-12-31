@@ -12,8 +12,9 @@
 // layout TMDB documents for its episode details, written by hand (no capture holds one yet); an episode it was not given
 // is TMDB's 404, as for an episode TMDB does not have.
 // A film likewise (`addFilm`): a captured film's replies, its id, names, date and runtime replaced, no alternative
-// titles and no release dates.
-// Contract: { url, key, asked[] ("GET /3/<path>?<query>", the key left out), addShow, addEpisode, addFilm }.
+// titles and no release dates. TMDB's search for a film by its name is answered once a scenario has given it a film to
+// find there (`addNamesake`), with the added films of exactly that name; until then it is a 404, as any path not held.
+// Contract: { url, key, asked[] ("GET /3/<path>?<query>", the key left out), addShow, addEpisode, addFilm, addNamesake }.
 
 export const TMDB_KEY = 'synthetic-tmdb-key';
 const REFUSED = { status_code: 7, status_message: 'Invalid API key: You must be granted a valid key.', success: false };
@@ -45,6 +46,8 @@ export async function createFakeTmdb(listen, captures) {
   }
   const asked = [];
   const episodes = new Map(); // "tv/990477/season/1/episode/2" -> the episode's details
+  const films = []; // the films a search by name finds: the added ones and their namesakes
+  let searchable = false; // addNamesake
   const url = await listen((req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
     const key = u.searchParams.get('api_key') ?? (req.headers.authorization ?? '').replace(/^Bearer /, '');
@@ -55,6 +58,11 @@ export async function createFakeTmdb(listen, captures) {
     const path = u.pathname.replace(/^\/3/, '');
     const find = /^\/find\/([^/]+)$/.exec(path);
     if (find) return json(200, found.get(find[1]) ?? FOUND_NOTHING);
+    if (searchable && path === '/search/movie') {
+      const query = (u.searchParams.get('query') ?? '').toLowerCase();
+      const results = films.filter(f => f.title.toLowerCase() === query);
+      return json(200, { page: 1, results, total_pages: 1, total_results: results.length });
+    }
     const episode = /^\/(tv\/\d+\/season\/\d+\/episode\/\d+)$/.exec(path);
     if (episode) return episodes.has(episode[1]) ? json(200, episodes.get(episode[1])) : json(404, NOT_FOUND);
     const m = /^\/(movie|tv)\/(\d+)(?:\/(\w+))?$/.exec(path);
@@ -93,7 +101,8 @@ export async function createFakeTmdb(listen, captures) {
     });
   };
   /** A film TMDB knows under `imdbId`: the captured film found under `like`'s IMDb id, as `id` with this title, date and
-   *  `runtime` (minutes), and optional original title, original language, genre IDs and alternative titles. */
+   *  `runtime` (minutes), and optional original title, original language, genre IDs and alternative titles. No `imdbId`
+   *  (null): TMDB knows no IMDb ID of it, so it is had by its own number alone. */
   const addFilm = (imdbId, { like, id, title, original = title, language, released, runtime, alternatives = [], genreIds }) => {
     const hit = found.get(like).movie_results[0];
     const own = {
@@ -101,10 +110,19 @@ export async function createFakeTmdb(listen, captures) {
       ...(language ? { original_language: language } : {}),
       ...(genreIds ? { genre_ids: genreIds } : {}),
     };
-    found.set(imdbId, { ...FOUND_NOTHING, movie_results: [{ ...hit, ...own }] });
-    details.set(`movie/${id}`, { ...details.get(`movie/${hit.id}`), ...own, imdb_id: imdbId, runtime });
+    if (imdbId) found.set(imdbId, { ...FOUND_NOTHING, movie_results: [{ ...hit, ...own }] });
+    films.push({ ...hit, ...own });
+    const { genre_ids: _ids, ...detail } = own; // a film's details name its genres instead
+    details.set(`movie/${id}`, { ...details.get(`movie/${hit.id}`), ...detail, ...(genreIds ? { genres: genreIds.map(g => ({ id: g, name: `Genre ${g}` })) } : {}), imdb_id: imdbId, runtime });
+    parts.set(`movie/${id}/external_ids`, { ...parts.get(`movie/${hit.id}/external_ids`), imdb_id: imdbId });
+    parts.set(`movie/${id}/translations`, { translations: [] });
     parts.set(`movie/${id}/alternative_titles`, { titles: alternatives.map(t => ({ iso_3166_1: 'US', title: t, type: '' })) });
     parts.set(`movie/${id}/release_dates`, { results: [] });
   };
-  return { url, key: TMDB_KEY, asked, addShow, addEpisode, addFilm };
+  /** Another film TMDB's search by name finds, as `title` of `released`. */
+  const addNamesake = (title, released) => {
+    searchable = true;
+    films.push({ id: 980000 + films.length, title, original_title: title, original_language: 'en', release_date: released, genre_ids: [] });
+  };
+  return { url, key: TMDB_KEY, asked, addShow, addEpisode, addFilm, addNamesake };
 }

@@ -1,4 +1,4 @@
-// Parity suite for the go-back after the first-Source switch across a self-redirect, the first Source
+// Parity suite for the go-back after the slow-click time across a self-redirect, the first Source
 // ready meanwhile, in the play-time world (parity/play-time-world.mjs). Its scenario waits out a player's 60 s window, so
 // it runs in a process of its own (each suite has 120 s). Application modules are real; indexer, news server and
 // Backend are fake.

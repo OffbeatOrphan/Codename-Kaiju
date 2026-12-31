@@ -104,7 +104,7 @@ export async function addressIsLocal(address: string): Promise<boolean> {
 
 /** A name lookup as Node's connections take one: every address the name has is checked, and one local address among
  *  them refuses the name. Node asks for all at once and tries them in turn, so none may be left unchecked. */
-const publicLookup: net.LookupFunction = (hostname, options, callback) => {
+export const publicLookup: net.LookupFunction = (hostname, options, callback) => {
   indexerDns.lookup(hostname, options, (err, address, family) => {
     const found = Array.isArray(address) ? address : [{ address }];
     if (!err && (found.length === 0 || found.some(a => isLocalIp(String(a.address))))) {

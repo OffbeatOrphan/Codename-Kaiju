@@ -19,7 +19,7 @@ const USED = {
     caps: { version: 2, movieSearchParams: ['q', 'imdbid'], tvSearchParams: ['q', 'imdbid'] } }],
   healthChecks: { providers: [{ id: 'p', name: 'P', enabled: true, type: 'pool', ...provider }], verifyTlsCertificates: false },
   searchConfig: { tmdbApiKey: 'synthetic-tmdb-key' },
-  play: { whenToResolve: 'on-tile-selection', oddNamesLookedUp: 'at-play' },
+  play: { whenToResolve: 'on-tile-selection', oddNamesLookedUp: 'at-play', clickedFails: 'stop', slowClickSeconds: 12 },
   entryStyle: 'compact',
   filters: { sortOrder: ['size', 'quality', 'videoTag', 'visualTag', 'audioTag'], enabledPriorities: { resolution: { '480p': false } }, maxStreamsPerResolution: 4 },
   baseUrl: 'http://tv.example:1337',

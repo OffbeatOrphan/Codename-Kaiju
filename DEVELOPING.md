@@ -64,7 +64,7 @@ The tuning numbers are env-only values that change how Codename: Kaiju plays. Th
 | `PLAY_SEASON_PACK_TIMEOUT` | The same for an episode in a season pack | 30 |
 | `PLAY_CANDIDATE_COUNT` | The Sources the Play-time check checks at once, from the top of the list down (1 to 10) | 3 |
 | `PLAY_WHEN_TO_RESOLVE` | When the Play entry begins: `on-results` (the Head start: as soon as a player asks for the list) or `on-tile-selection` (on a press of the Play entry). It overrides the Playback page's Head start setting; with the dev switch off that setting applies | the saved setting, else `on-results` |
-| `PLAY_FIRST_SOURCE_SWITCH_MS` | The switch to the next Source: a clicked list entry still loading after this long gets the next Source prepared beside it, and whichever is ready first plays, in milliseconds (0 turns it off) | 25000 |
+| `PLAY_FIRST_SOURCE_SWITCH_MS` | The slow-click time: a clicked list entry still loading after this long gets Pulse Hunt's next Source prepared beside it, and whichever is ready first plays, in milliseconds (0 turns it off, 50000 at most). It overrides the Playback page's seconds; with the dev switch off that setting applies | the saved setting, else 5000 |
 | `PLAY_MAX_SELF_REDIRECTS` | The self-redirect limit of a play: how often Codename: Kaiju answers a waiting player with a redirect to itself before it stops redirecting | 500 |
 
 The settings env can set for a user are not tuning numbers and work with the dev switch off: the indexers' search timeout (`SEARCH_TIMEOUT`) and the User-Agent override (`CODENAME_KAIJU_USER_AGENT`). They are in [.env.example](.env.example).

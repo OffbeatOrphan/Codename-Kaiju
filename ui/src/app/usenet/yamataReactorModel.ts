@@ -11,6 +11,8 @@ export interface YamataReactorHealthView {
   open: number;
   busy?: number;
   plan?: number;
+  /** How many of the plan's connections playback may use. Left out by a Reactor that does not say. */
+  playback?: number;
   playing?: number;
   copies?: number;
   loginError?: string;
@@ -26,7 +28,8 @@ export interface UsenetEngineStatus {
 
 export interface YamataTuningSettings {
   piece_inflight: number;
-  send_threshold: number;
+  stat_inflight: number;
+  check_ahead_inflight: number;
   gate_threshold: number;
   slow_copy_sec: number;
   retry_late_sec: number;
@@ -53,6 +56,8 @@ export interface YamataTuningGroupSpec {
   id: string;
   title: string;
   note?: string;
+  /** The group's switch. While it is off, the fields it `hides` are neither shown nor saved. */
+  onOff?: { key: 'check_ahead'; label: string; note: string; hides: readonly YamataTuningNumericKey[] };
   fields: readonly YamataNumericFieldSpec[];
 }
 
@@ -70,25 +75,26 @@ export interface YamataReactorRailView {
 }
 
 /**
- * Saved numbers the Yamata Reactor does not use, kept out of the Yamata Reactor tuning form:
- * - `gate_wait_sec`, `silent_provider_sec`: the Yamata Reactor checks them and does not use them (CONTRACT.md).
- * - `stat_inflight`: downloads and checks share `piece_inflight` in the shared pool.
+ * Saved numbers kept out of the Yamata Reactor tuning form: it checks them and does not use them (CONTRACT.md).
  */
 export const HIDDEN_YAMATA_TUNING_KEYS = [
-  'stat_inflight',
   'gate_wait_sec',
   'silent_provider_sec',
 ] as const;
 
 export const YAMATA_TUNING_DEFAULTS: Readonly<YamataTuningSettings> = Object.freeze({
   piece_inflight: 4,
-  send_threshold: 300,
-  gate_threshold: 750,
+  stat_inflight: 10,
+  check_ahead_inflight: 500,
+  gate_threshold: 300,
   slow_copy_sec: 4.5,
   retry_late_sec: 0.5,
   check_ahead: true,
   big_hole_pieces: 5,
 });
+
+/** A number as the page writes it: 1,000. */
+export const count = (n: number) => n.toLocaleString('en-US');
 
 export const YAMATA_TUNING_GROUPS: readonly YamataTuningGroupSpec[] = [
   {
@@ -97,12 +103,54 @@ export const YAMATA_TUNING_GROUPS: readonly YamataTuningGroupSpec[] = [
     fields: [
       {
         key: 'piece_inflight',
-        label: 'Requests per connection',
+        label: 'Piece downloads per connection',
         hint: (d) =>
-          `Default: ${d.piece_inflight} (1–20). Piece downloads and checks sharing each connection. Higher improves speed on fast providers; lower reduces stalls on stricter providers.`,
+          `Default: ${d.piece_inflight} (1–20). Pieces asked for at a time on each connection. Higher improves speed on fast providers; lower reduces stalls on stricter providers.`,
         integer: true,
         min: 1,
         max: 20,
+        step: 1,
+      },
+    ],
+  },
+  {
+    id: 'forewatch',
+    title: 'Forewatch',
+    onOff: {
+      key: 'check_ahead',
+      label: 'Forewatch',
+      note: "Ambush gets a film ready. Forewatch then checks the rest of it in the background, so it doesn't stop halfway. It goes on while you watch.",
+      hides: ['check_ahead_inflight', 'big_hole_pieces'],
+    },
+    fields: [
+      {
+        key: 'check_ahead_inflight',
+        label: 'Pieces to check at once before you press play',
+        hint: (d) =>
+          `Default: ${count(d.check_ahead_inflight)} (4–1,000). Every piece gets checked either way; a higher number is done sooner. Once you press play it drops to 4, so your film goes first.`,
+        integer: true,
+        min: 4,
+        max: 1000,
+        step: 1,
+      },
+      {
+        key: 'stat_inflight',
+        label: 'Piece checks per connection',
+        hint: (d) =>
+          `Default: ${d.stat_inflight} (1–100). Checks whether a piece is there, asked at a time on each connection. Higher checks a release sooner on distant providers; lower is gentler on stricter providers. The Egress check uses it too.`,
+        integer: true,
+        min: 1,
+        max: 100,
+        step: 1,
+      },
+      {
+        key: 'big_hole_pieces',
+        label: 'Big hole threshold (pieces)',
+        hint: (d) =>
+          `Default: ${d.big_hole_pieces} (1–100). This many missing pieces in a row count as a big hole. Higher lets larger gaps pass; lower gives up on a copy sooner.`,
+        integer: true,
+        min: 1,
+        max: 100,
         step: 1,
       },
     ],
@@ -112,16 +160,6 @@ export const YAMATA_TUNING_GROUPS: readonly YamataTuningGroupSpec[] = [
     title: 'Egress',
     note: "Every release waits here until enough of its pieces check out. Then it's let out to play.",
     fields: [
-      {
-        key: 'send_threshold',
-        label: 'Early check threshold (pieces)',
-        hint: (d) =>
-          `Default: ${d.send_threshold} (100 up to “Pieces to check before letting it out”). Verified pieces needed before preparing the video. Higher avoids preparing bad copies; lower starts preparing sooner.`,
-        integer: true,
-        min: 100,
-        max: 2000,
-        step: 1,
-      },
       {
         key: 'gate_threshold',
         label: 'Pieces to check before letting it out',
@@ -142,7 +180,7 @@ export const YAMATA_TUNING_GROUPS: readonly YamataTuningGroupSpec[] = [
         key: 'slow_copy_sec',
         label: 'Slow copy timeout (seconds)',
         hint: (d) =>
-          `Default: ${d.slow_copy_sec} (1–10). Time a copy gets to pass the early check before giving way to the next one. Higher waits longer for slow providers; lower moves on sooner.`,
+          `Default: ${d.slow_copy_sec} (1–10). Time a copy gets to pass its whole check while you wait, before it gives way to the next one. Higher waits longer for slow providers; lower moves on sooner.`,
         integer: false,
         min: 1,
         max: 10,
@@ -157,22 +195,6 @@ export const YAMATA_TUNING_GROUPS: readonly YamataTuningGroupSpec[] = [
         min: 0.1,
         max: 10,
         step: 0.1,
-      },
-    ],
-  },
-  {
-    id: 'check-ahead',
-    title: 'During playback',
-    fields: [
-      {
-        key: 'big_hole_pieces',
-        label: 'Big hole threshold (pieces)',
-        hint: (d) =>
-          `Default: ${d.big_hole_pieces} (1–100). Consecutive missing pieces counted as a big hole while checking ahead. Higher ignores larger gaps; lower flags a copy as broken after fewer missing pieces.`,
-        integer: true,
-        min: 1,
-        max: 100,
-        step: 1,
       },
     ],
   },
@@ -203,7 +225,8 @@ export function pickYamataTuning(raw?: Partial<Record<string, unknown>> | null):
   };
   return {
     piece_inflight: num('piece_inflight'),
-    send_threshold: num('send_threshold'),
+    stat_inflight: num('stat_inflight'),
+    check_ahead_inflight: num('check_ahead_inflight'),
     gate_threshold: num('gate_threshold'),
     slow_copy_sec: num('slow_copy_sec'),
     retry_late_sec: num('retry_late_sec'),
@@ -252,7 +275,8 @@ export function toYamataTuningDraft(settings: Partial<YamataTuningSettings>): Ya
   const merged = pickYamataTuning(settings);
   return {
     piece_inflight: String(merged.piece_inflight),
-    send_threshold: String(merged.send_threshold),
+    stat_inflight: String(merged.stat_inflight),
+    check_ahead_inflight: String(merged.check_ahead_inflight),
     gate_threshold: String(merged.gate_threshold),
     slow_copy_sec: String(merged.slow_copy_sec),
     retry_late_sec: String(merged.retry_late_sec),
@@ -261,24 +285,42 @@ export function toYamataTuningDraft(settings: Partial<YamataTuningSettings>): Ya
   };
 }
 
+/** A group's fields that the form shows now. */
+export const fieldsShown = ({ onOff, fields }: YamataTuningGroupSpec, draft: YamataTuningDraft) =>
+  !onOff || draft[onOff.key] ? fields : fields.filter((field) => !onOff.hides.includes(field.key));
+
+const shownFields = (draft: YamataTuningDraft) => YAMATA_TUNING_GROUPS.flatMap((group) => fieldsShown(group, draft));
+
+/** The form's fields for newly saved settings. A number out of sight, before and after, stays as it was typed. */
+export function redraftYamataTuning(before: YamataTuningDraft | null, settings: YamataTuningSettings): YamataTuningDraft {
+  const after = toYamataTuningDraft(settings);
+  if (!before) return after;
+  const seen = new Set([...shownFields(before), ...shownFields(after)].map((field) => field.key));
+  for (const { key } of ALL_YAMATA_NUMERIC_FIELDS) if (!seen.has(key)) after[key] = before[key];
+  return after;
+}
+
+/** What a save sends: the numbers shown, and the switch. One out of sight is left out, so what is saved stays. */
 export function validateYamataTuningDraft(draft: YamataTuningDraft): {
-  parsed?: YamataTuningSettings;
+  parsed?: Partial<YamataTuningSettings>;
   errors: YamataTuningFieldErrors;
 } {
-  const { numbers, errors } = parseNumbers(ALL_YAMATA_NUMERIC_FIELDS, draft);
-
-  const sendThreshold = numbers.send_threshold;
-  const gateThreshold = numbers.gate_threshold;
-  if (sendThreshold !== undefined && gateThreshold !== undefined && sendThreshold > gateThreshold) {
-    errors.send_threshold = `Cannot exceed “Pieces to check before letting it out” (${gateThreshold}).`;
-  }
+  const { numbers, errors } = parseNumbers(shownFields(draft), draft);
 
   if (Object.keys(errors).length > 0) return { errors };
 
-  return {
-    errors,
-    parsed: { ...(numbers as Record<YamataTuningNumericKey, number>), check_ahead: draft.check_ahead },
-  };
+  return { errors, parsed: { ...numbers, check_ahead: draft.check_ahead } };
+}
+
+/**
+ * How many connections playback has, as the Reactor says it; the page never works it out. Undefined while the look is
+ * under way; null when it does not say (an older Reactor, or none running), and when it says the 50 it gives while no
+ * provider can be asked: there is none, or the plan is smaller.
+ */
+export function playbackConnections(engine: UsenetEngineStatus | null): number | null | undefined {
+  if (engine === null) return undefined;
+  const { configured, playback, plan } = engine.reactor ?? {};
+  return configured && playback && playback <= (plan ?? 0) ? playback : null;
 }
 
 function reactorMetricsOf(reactor?: YamataReactorHealthView): YamataReactorMetric[] {

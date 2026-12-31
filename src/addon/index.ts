@@ -36,7 +36,7 @@ import { profileNameOf, searchScopeOf } from '../config/deviceProfiles.js';
 import { parseAnimeId, resolveAnimeId } from '../anime/animeIdResolver.js';
 import { isDatabaseLoaded, lookupByImdbId } from '../anime/animeDatabase.js';
 import { animeNumbers } from '../anime/animeNumbering.js';
-import { resolveTmdbExternalIds, resolveEpisodeRuntimeFromTmdb } from '../idResolver.js';
+import { resolveTmdbExternalIds, resolveEpisodeRuntimeFromTmdb, tmdbFilmId } from '../idResolver.js';
 import { named } from '../utils/appLog.js';
 
 // Create cache for search results
@@ -183,19 +183,29 @@ async function resolveTitleAndBuildSearchCtx(args: {
  *  indexers it went out without, and whether Kaiju Search asked the backup indexers and why. */
 type ListLine = { cache?: 'hit' | 'miss'; streams?: number; not_waited_for?: string[] } & Partial<BackupFields>;
 
+const VALID_ID: Record<'movie' | 'series', RegExp> = {
+  movie: /^(?:tt\d{1,15}|(?:tmdb|tvdb):[1-9]\d{0,14}|(?:kitsu|mal|anilist|anidb):[1-9]\d{0,14}(?::\d{1,5}){0,2})$/,
+  series: /^(?:tt\d{1,15}|(?:tmdb|tvdb|kitsu|mal|anilist|anidb):[1-9]\d{0,14})(?::\d{1,5}){0,2}$/,
+};
+
+/** Whether `(type, id)` is a whole, exact title id a player may ask for: at most 15 digits for the title number and 5 for a season or episode. */
+const isValidTitleId = (type: string, id: string): boolean =>
+  (type === 'movie' || type === 'series') && VALID_ID[type].test(id);
+
 /** A title's stream list, as a Player asks for it (`type` movie or series, `id` decoded: `tt1:1:2`). */
-export const streamsFor = (type: string, id: string): Promise<{ streams: unknown[] }> => withStepRef(id, async () => {
-  // The list's own step line: the whole request with a trace of the process meanwhile, written after the
-  // answer is handed back (one turn later, so the trace counts the list's last collection and never delays the
-  // answer). `cache` says whether the search was cached.
-  const t0 = performance.now();
-  const endTrace = startProcessTrace();
-  const listLine: ListLine = {};
-  const { streams } = await streamList(type, id, listLine);
-  const ms = performance.now() - t0;
-  setImmediate(() => logStep({ step: 'list', ms, ...listLine, ...endTrace() }));
-  return { streams };
-});
+export const streamsFor = (type: string, id: string): Promise<{ streams: unknown[] }> =>
+  !isValidTitleId(type, id) ? Promise.resolve({ streams: [] }) : withStepRef(id, async () => {
+    // The list's own step line: the whole request with a trace of the process meanwhile, written after the
+    // answer is handed back (one turn later, so the trace counts the list's last collection and never delays the
+    // answer). `cache` says whether the search was cached.
+    const t0 = performance.now();
+    const endTrace = startProcessTrace();
+    const listLine: ListLine = {};
+    const { streams } = await streamList(type, id, listLine);
+    const ms = performance.now() - t0;
+    setImmediate(() => logStep({ step: 'list', ms, ...listLine, ...endTrace() }));
+    return { streams };
+  });
 
 // A Play entry pressed after its list's Regeneration group expired: the list of its title is searched again, as a
 // player's list request (its Ambush begins the Walk the press waits on), in the press's own manifest key.
@@ -205,9 +215,9 @@ setRelist(async sessionKey => {
   const [manifestKey, type] = parts;
   const [season, episode] = parts.slice(-2);
   const imdbId = parts.slice(2, -2).join(':');
-  // Only IDs a list request carries as they are (an anime's own ID was resolved to another before it was kept)
-  if (!/^(tt\d+|tvdb:\d+)$/.test(imdbId) || (type !== 'movie' && type !== 'series')) return undefined;
   const id = season !== '' && episode !== '' ? `${imdbId}:${season}:${episode}` : imdbId;
+  // Only IDs a list request carries as they are (an anime's own ID was resolved to another before it was kept)
+  if (!/^(tt|tvdb:|tmdb:)/.test(imdbId) || !isValidTitleId(type, id)) return undefined;
   const store = requestContext.getStore();
   const listLine: ListLine = {};
   const t0 = performance.now();
@@ -267,7 +277,10 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
       // tmdb ids). Titles resolve better through the imdb pipeline, so look up
       // the record's external ids once and delegate: imdb when present (movies
       // + most series), else tvdb for series. The tmdb id itself is kept for the
-      // indexers that search by it.
+      // indexers that search by it. A movie TMDB answers has no imdb id is
+      // searched by its tmdb id, names and year. A series with neither is not
+      // searched: its releases name no year, so nothing would tell it from
+      // another show of its name.
       const parts = id.split(':');
       const numericTmdb = parseInt(parts[1] ?? '', 10);
       if (!Number.isFinite(numericTmdb) || numericTmdb <= 0) {
@@ -290,6 +303,9 @@ async function streamList(type: string, id: string, listLine: ListLine): Promise
         tvdbIdFromRequest = ext.tvdbId;
         imdbId = `tvdb:${ext.tvdbId}`;
         console.log(`🆔 tmdb:${numericTmdb} → tvdb ${ext.tvdbId}, using TVDB pipeline`);
+      } else if (type === 'movie' && ext) {
+        imdbId = tmdbFilmId(numericTmdb);
+        console.log(`🆔 tmdb:${numericTmdb}: TMDB knows no imdb id of it, searching by its tmdb id, names and year`);
       } else {
         console.warn(`⚠️  tmdb:${numericTmdb}: no imdb/tvdb mapping resolved, returning empty`);
         return { streams: [] };

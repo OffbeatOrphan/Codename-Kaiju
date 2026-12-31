@@ -69,7 +69,7 @@ impl Notices {
 
 /// Starts the film by one byte, `at` it.
 async fn play(world: &World, at: usize) {
-    let got = world.part("f", &format!("{at}-{at}")).await;
+    let got = world.part("f?biome=tv", &format!("{at}-{at}")).await;
     assert_eq!(got.status, 206);
 }
 
@@ -176,7 +176,7 @@ async fn a_hole_that_only_playing_finds_is_told_too() {
     })
     .await;
     assert_eq!(notices.all().await, []);
-    let got = world.part("f", "149000-").await;
+    let got = world.part("f?biome=tv", "149000-").await;
     assert_eq!(got.status, 206);
     assert_eq!(notices.all().await, [hole(150, 1)]);
 }
@@ -186,7 +186,7 @@ async fn nothing_is_checked_when_it_is_off() {
     let world = world(100, json!({"check_ahead": false})).await;
     world.provider.fault("f-50@x", Fault::Gone);
     let mut notices = Notices::listen(&world).await;
-    let mut s = world.open("GET", "/v1/stream/f", "", "").await;
+    let mut s = world.open("GET", "/v1/stream/f?biome=tv", "", "").await;
     let _ = s.read_to_end(&mut Vec::new()).await;
     assert_eq!(notices.all().await, []);
     assert_eq!(world.provider.asks("STAT", ""), 0);

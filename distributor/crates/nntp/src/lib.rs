@@ -12,7 +12,9 @@ mod io_runtime;
 mod missing;
 pub mod patch;
 mod pool;
+mod proof;
 mod resolve;
+mod room;
 mod sim;
 mod socks;
 mod stall;
@@ -20,6 +22,7 @@ mod stats;
 mod task;
 mod tls;
 mod transport;
+mod trim;
 mod usage;
 mod wall_clock;
 
@@ -49,6 +52,7 @@ pub use io_runtime::{IoRuntime, IoRuntimeConfig, IoRuntimeStats, PrimaryHooks};
 pub use pool::{
     Completion, DialFailure, DialProblem, Goodbye, LoginRefused, Place, Pool, PoolConfig,
 };
+pub use room::{background_most, places};
 pub use socks::Proxy;
 pub use stats::{
     LATENCY_BUCKETS, PauseKind, Paused, ProviderStats, Rescue, Workload, WorkloadStats,
@@ -56,6 +60,7 @@ pub use stats::{
 pub use task::{TASK_SPAN_TARGET, spawn_named, spawn_named_in, spawn_named_on};
 #[cfg(fuzzing)]
 pub use transport::fuzz_transport;
+pub use trim::{PLAYBACK_MOST, playback_limit};
 pub use usage::{RunBudget, Usage};
 
 /// Provider login. `Debug` never prints the password.

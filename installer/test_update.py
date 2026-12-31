@@ -28,7 +28,7 @@ from test_signature import rescue_program
 B = helper(then='# the helper of 0.1.2')
 COMPOSE, VERSION_FILE, SIGNATURE = 'docker-compose.yml', 'codename-kaiju-version.json', 'codename-kaiju-version.json.sig'
 GOOD = {'reactor': 'reached', 'provider': 'logged in'}
-OF_0_9_4 = {'altmount': 'reached', 'provider': 'logged in'}  # its word for the Yamata Reactor, which the helper reads until 0.9.6
+OF_0_9_4 = {'altmount': 'reached', 'provider': 'logged in'}  # its word for the Yamata Reactor, which only its own helper reads
 
 
 def images(number):
@@ -53,6 +53,8 @@ def fingerprint(data):
 class UpdateLaptop(test_hand_over.ServiceLaptop):
     """The stand-in computer with a registry to pull from and a Codename: Kaiju that starts."""
 
+    A_SAYS = GOOD  # what A's start-up check says of an A that works
+
     def __init__(self, home):
         super().__init__(home)
         self.registry = {stored(i) for n in ('0.1.0', '0.1.1', '0.1.2') for i in images(n)}
@@ -61,7 +63,7 @@ class UpdateLaptop(test_hand_over.ServiceLaptop):
         self.docker_down = False  # Docker answers nothing
         self.stop_fails = None  # Docker's words when it does not stop Codename: Kaiju
         self.says = [(10, GOOD)]  # what B's start-up check says, each so many seconds after its start
-        self.a_says = [(10, OF_0_9_4)]  # and A's
+        self.a_says = [(10, self.A_SAYS)]  # and A's
         self.answers_with = None  # the number B answers with, when not its own
         self.silent = ()  # the Versions that never answer
         self.up_fails_for = {}  # {a Version: compose's words when it does not start}
@@ -538,24 +540,10 @@ class TheCheck(Update):
     def test_a_check_that_says_nothing_of_the_reactor_fails_it(self):
         self.fails("0.1.2 can't stream:", (5, {'provider': 'logged in'}))
 
-    def test_what_0_9_4_says_of_the_reactor_counts_until_0_9_6(self):
-        not_reached = {**OF_0_9_4, 'altmount': 'not reached', 'altmountDetail': 'refused\n'}
-        self.passes((10, OF_0_9_4))
-        self.fails("0.1.2 can't stream: refused", (5, not_reached))
-        self.fails("Codename: Kaiju 0.1.1 runs again, but: Codename: Kaiju 0.1.1 can't stream: refused", (5, not_reached),
-                   a_says=[(5, not_reached)])
-
-    def test_the_new_word_counts_before_the_old_one(self):
+    def test_the_word_of_0_9_4_for_the_reactor_does_not_count(self):
+        self.fails("0.1.2 can't stream:", (5, OF_0_9_4))
         self.passes((10, {**GOOD, 'altmount': 'not reached'}))
         self.fails("0.1.2 can't stream: refused", (5, {**OF_0_9_4, 'reactor': 'not reached', 'reactorDetail': 'refused'}))
-
-    def test_a_helper_that_knows_only_the_old_word_hands_over_before_any_check(self):
-        """0.9.4's: it is what updates a computer to a Version that writes only the new word."""
-        self.setUp()
-        old = helper(("'reactor' if 'reactor' in says else 'altmount'", "'altmount'"))
-        self.put(f'{HELPERS}/codename_kaiju.py', old.decode())
-        self.click()
-        self.assertEqual((self.told()['state'], self.laptop.runs(), self.ran(old=old, B=B)), ('updated', '0.1.2', ['old', 'B']), self.said)
 
     def test_what_failed_at_first_can_still_turn_good(self):
         self.passes((5, {'reactor': 'not reached', 'provider': 'failed'}), (90, {'reactor': 'reached', 'provider': 'failed'}), (170, GOOD))
@@ -1124,8 +1112,8 @@ class CutOffGoingBack(CutOffLater):
                         self.fails_and_goes_back(silent=('0.1.2',))
 
 
-# How 0.9.4's helper copies, puts settings back and tells whether a copy is whole, as it was published: it leaves nothing out, and
-# also handles AltMount's folder.
+# How 0.9.4's helper copies, puts settings back, reads a start-up check and tells whether a copy is whole, as it was published: it
+# leaves nothing out, handles AltMount's folder too, and knows only its own word for the Yamata Reactor.
 AS_0_9_4 = r'''
 def copy_entry(laptop, owner, source, copy, name, moved=lambda: None):
     moved()
@@ -1212,6 +1200,19 @@ def put_in_place_0_9_4(self, files, number, place=None):
         raise Stop(f'Codename: Kaiju {number} did not start: {one_line(errors)}')
 Update.put_in_place = put_in_place_0_9_4
 Update.settings_to_the_owner = lambda self: None  # 0.9.4's gives nothing away and leaves .env as it is
+def not_working_0_9_4(self, number):
+    with settings_folder(self.folder) as config:
+        says = read_facts(config, STARTUP_CHECK)
+    if says.get('version') != number:
+        return f'Codename: Kaiju {number} did not say whether it works.'
+    if says.get('config') == 'lost':
+        return f"Codename: Kaiju {number} does not have its settings: {one_line(says.get('configDetail', ''))}"
+    if says.get('altmount') != 'reached':
+        return f"Codename: Kaiju {number} can't stream: {one_line(says.get('altmountDetail', ''))}"
+    if says.get('provider') not in ('logged in', 'not set up'):
+        return f"Codename: Kaiju {number} could not log in to the Usenet provider: {one_line(says.get('providerDetail', ''))}"
+    return None
+Update.not_working = not_working_0_9_4
 def way_back(laptop, folder):
     before, now = (installed_number(laptop, place) for place in (BEFORE, NOW))
     if not by_hand({'from': now, 'to': before}):
@@ -1226,11 +1227,84 @@ def way_back(laptop, folder):
 
 
 def a_with_0_9_4s_helper(test):
-    older = helper(then=AS_0_9_4)
-    for where in ('test_update.A', 'test_hand_over.A'):
-        patch = mock.patch(where, older)
+    """A is 0.9.4: its helper, and what its start-up check says."""
+    a_is(test, helper(then=AS_0_9_4), OF_0_9_4)
+
+
+def a_is(test, program, says):
+    """A's helper is `program`, and its start-up check says `says`. Called before the test's setUp."""
+    for patch in (mock.patch('test_update.A', program), mock.patch('test_hand_over.A', program), mock.patch.object(UpdateLaptop, 'A_SAYS', says)):
         patch.start()
         test.addCleanup(patch.stop)
+
+
+# 0.9.5's helper, which also takes 0.9.4's word for the Yamata Reactor when there is no other.
+AS_0_9_5 = """
+def not_working_0_9_5(self, number, _real=Update.not_working):
+    with settings_folder(self.folder) as config:
+        says = read_facts(config, STARTUP_CHECK)
+    if 'reactor' not in says and says.get('altmount') == 'reached' and says.get('version') == number and says.get('config') != 'lost':
+        return None if says.get('provider') in ('logged in', 'not set up') else 'provider'
+    return _real(self, number)
+Update.not_working = not_working_0_9_5"""
+
+
+class From095(Update):
+    """A is 0.9.5, whose helper starts the update."""
+
+    def setUp(self):
+        a_is(self, helper(then=AS_0_9_5), GOOD)
+        super().setUp()
+
+    def signed(self):
+        """A too is signed by the owner, so it can be gone back to by hand."""
+        self.put(f'{HELPERS}/now/{SIGNATURE}', '')
+        with open(os.path.join(self.laptop.root, HELPERS, 'now', SIGNATURE), 'wb') as f:
+            f.write(self.key.sign(self.at(f'now/{VERSION_FILE}')))
+
+    def goes_back_by_hand(self, minutes=14):
+        self.in_a_minute(lambda: self.ask('go back\n'))
+        self.go(minutes)
+
+    def test_it_updates_and_goes_back_by_hand(self):
+        self.signed()
+        self.click()
+        self.assertEqual((self.told()['state'], self.laptop.runs(), self.ran(A=A, B=B)), ('updated', '0.1.2', ['A', 'B']), self.said)
+        self.goes_back_by_hand()
+        self.assertEqual((self.told()['state'], self.laptop.runs(), self.told()['failed']), ('went back', '0.1.1', ''), self.said)
+
+    def test_a_b_that_fails_is_gone_back_from(self):
+        self.fails_and_goes_back("0.1.2 can't stream: refused. Codename: Kaiju 0.1.1 works again.",
+                                 says=[(5, {**GOOD, 'reactor': 'not reached', 'reactorDetail': 'refused'})])
+
+
+class StraightFrom094(From095):
+    """A is 0.9.4, whose helper starts the update. B's helper does not know the word A's start-up check has for the Yamata
+    Reactor, so it never says that A works."""
+
+    CAN_T_TELL = "Codename: Kaiju 0.1.1 can't stream:"
+
+    def setUp(self):
+        a_with_0_9_4s_helper(self)
+        super(From095, self).setUp()
+
+    def test_it_updates_and_goes_back_by_hand(self):
+        """The update loses nothing. The way back by hand ends with B and its settings, for B's helper takes A for broken."""
+        self.signed()
+        before = self.folder_now()
+        self.click()
+        self.assertEqual((self.told()['state'], self.laptop.runs(), self.ran(A=A, B=B)), ('updated', '0.1.2', ['A', 'B']), self.said)
+        self.assertEqual({n: self.folder_now()[n] for n in ('.env', 'config/config.json')}, {n: before[n] for n in ('.env', 'config/config.json')})
+        self.mine('config/config.json', '{"changed": "in B"}')
+        self.goes_back_by_hand()
+        self.assertEqual((self.told()['state'], self.laptop.runs()), ('nothing changed', '0.1.2'), self.said)
+        self.assertEqual(self.folder_now()['config/config.json'], '{"changed": "in B"}')
+        self.assertIn(self.CAN_T_TELL, self.told()['failed'])
+        self.assertIn('Codename: Kaiju 0.1.2 works again.', self.told()['failed'])
+
+    def test_a_b_that_fails_is_gone_back_from(self):
+        """A runs with its settings and its helper, as from any Version; only the words about A are wrong."""
+        self.fails_and_goes_back('0.1.2 did not answer.', f'Codename: Kaiju 0.1.1 runs again, but: {self.CAN_T_TELL}', silent=('0.1.2',))
 
 
 class CutOffGoingBackTo094(CutOffGoingBack):

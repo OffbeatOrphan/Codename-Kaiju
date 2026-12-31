@@ -4,9 +4,9 @@
  * (a maybe that fits one is sure).
  *
  * The order, the most common first: the English name (TVDB's, else TMDB's, else Cinemeta's: the facts' precedence),
- * then the romaji (Manami's title), then the names given most (once by each place, by TMDB once per country that
+ * then the romaji (the anime names list's title), then the names given most (once by each place, by TMDB once per country that
  * gives it, as for a foreign title), among as many in the order the places give them (TVDB's aliases, TMDB's
- * alternative titles, Manami's synonyms), never the shortest first: that took Manami's abbreviations ("OneP", "db s6"),
+ * alternative titles, the anime names list's synonyms), never the shortest first: that took its abbreviations ("OneP", "db s6"),
  * which no release is named by. A name is one spelling: two that differ only in
  * accents, case or punctuation are one ("Sōsō no Frieren", "Soso no Frieren"), the first place that gave it its
  * origin; a spelling of the main name is not another name ("SPY × FAMILY" for "Spy x Family", TVDB's "One Piece
@@ -43,8 +43,10 @@ export interface OtherNames {
   /** The title has no main name to search by, so it is asked by every ID ingredient it has, at once. `other script`: its
    *  main name is in another script, and it is asked by no name at all. `no name`: its main name is empty, as no place
    *  gave one it can use in time, and the real names Codename: Kaiju already holds for it are still asked: Search
-   *  memory's, and an anime's own cour's (not for a `tvdb:` request, whose lookup ends before the anime lists). */
-  nameless?: 'other script' | 'no name';
+   *  memory's, and an anime's own cour's (not for a `tvdb:` request, whose lookup ends before the anime lists).
+   *  `no year`: a film with a TMDB number only that TMDB gives no year: any film of its name would pass for it, so it is
+   *  asked by no name at all. */
+  nameless?: 'other script' | 'no name' | 'no year';
 }
 
 /** A title with no other names, its names asked at once or not. */

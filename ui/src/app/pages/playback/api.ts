@@ -1,8 +1,10 @@
 // The Playback page's calls to Codename: Kaiju's settings API. The Ambush is `play.whenToResolve`:
 // 'on-results' starts checking when a title's list is asked for, 'on-tile-selection' only on a press of the Play entry.
 // The name lookup's setting is `play.oddNamesLookedUp`: 'before-list' looks odd Source names up before the list
-// goes out, 'at-play' when a Source is about to play. Entry style (`entryStyle`) is shared by every Biome.
+// goes out, 'at-play' when a Source is about to play. A clicked entry that fails or is slow: `play.clickedFails`,
+// `play.slowClickSeconds`. Entry style (`entryStyle`) is shared by every Biome.
 import { api } from '@/lib/api';
+import { SLOW_CLICK } from './slowClick';
 
 /** The ready-made entry styles (src/config/entryStyle.ts). */
 export const ENTRY_STYLES = ['detailed', 'compact', 'releaseName'] as const;
@@ -17,12 +19,16 @@ export interface Playback {
   downloads: number;
   /** When odd Source names are looked up: before the list goes out (the default), or when a Source is about to play. */
   oddNamesLookedUp: 'before-list' | 'at-play';
+  /** A clicked entry that fails: Pulse Hunt takes over (the default), or nothing else plays. */
+  clickedFails: 'pulse-hunt' | 'stop';
+  /** The seconds a clicked entry is waited for alone before Pulse Hunt's next Source is prepared beside it. */
+  slowClickSeconds: number;
   /** How each stream list entry reads in a player, shared by every Biome. */
   entryStyle: EntryStyle;
 }
 
 type ConfigBody = {
-  play?: { whenToResolve?: string; oddNamesLookedUp?: string };
+  play?: { whenToResolve?: string; oddNamesLookedUp?: string; clickedFails?: string; slowClickSeconds?: number };
   headStartDownloads?: number;
   entryStyle?: string;
   error?: string;
@@ -33,6 +39,8 @@ const fromConfig = (c: ConfigBody): Playback => ({
   headStart: c.play?.whenToResolve !== 'on-tile-selection',
   downloads: c.headStartDownloads ?? 3,
   oddNamesLookedUp: c.play?.oddNamesLookedUp === 'at-play' ? 'at-play' : 'before-list',
+  clickedFails: c.play?.clickedFails === 'stop' ? 'stop' : 'pulse-hunt',
+  slowClickSeconds: c.play?.slowClickSeconds ?? SLOW_CLICK.defaultSeconds,
   entryStyle: ENTRY_STYLES.includes(c.entryStyle as EntryStyle) ? (c.entryStyle as EntryStyle) : 'detailed',
 });
 
@@ -49,6 +57,20 @@ export async function loadPlayback(): Promise<Playback> {
 /** Save when odd Source names are looked up; resolves with what Codename: Kaiju now holds. */
 export async function saveOddNamesLookedUp(when: Playback['oddNamesLookedUp']): Promise<Playback> {
   const r = await api<ConfigBody>('/api/settings', { method: 'PUT', body: { play: { oddNamesLookedUp: when } } });
+  if (r.status !== 200) throw new Error(why(r.status, r.body));
+  return fromConfig(r.body);
+}
+
+/** Save what a clicked entry that fails does; resolves with what Codename: Kaiju now holds. */
+export async function saveClickedFails(clickedFails: Playback['clickedFails']): Promise<Playback> {
+  const r = await api<ConfigBody>('/api/settings', { method: 'PUT', body: { play: { clickedFails } } });
+  if (r.status !== 200) throw new Error(why(r.status, r.body));
+  return fromConfig(r.body);
+}
+
+/** Save how long a slow clicked entry is waited for alone; resolves with what Codename: Kaiju now holds. */
+export async function saveSlowClickSeconds(slowClickSeconds: number): Promise<Playback> {
+  const r = await api<ConfigBody>('/api/settings', { method: 'PUT', body: { play: { slowClickSeconds } } });
   if (r.status !== 200) throw new Error(why(r.status, r.body));
   return fromConfig(r.body);
 }

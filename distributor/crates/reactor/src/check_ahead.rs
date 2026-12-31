@@ -1,25 +1,32 @@
-//! What is known of each piece of a playing film, and the check of the ones nobody has asked for yet. It tells
+//! What is known of each piece of a film, and the check of the ones nobody has asked for yet: of a playing film, and
+//! before a press of the copy that would play (`checks.rs` says who wants it and how fast it may go). It tells
 //! `/v1/notices` of a hole at its first missing piece, and of a big one when `big_hole_pieces` in a row are missing. The
 //! film is never refused for it.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::{Notify, mpsc};
+use infinidysk_nntp::Error;
+use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
+use crate::checks::Checked;
+use crate::prepare;
 use crate::state::AppState;
 use crate::types::{Lane, LiveCopy, Notice, NoticeKind};
 
-/// Checks under way at once.
+/// Checks under way at once, once a viewer watches.
 pub const AT_ONCE: usize = 4;
 /// Pieces this near after the one that plays are checked as [`Lane::ReadAhead`], the others as [`Lane::Background`].
 pub const SOON: usize = 100;
 /// A piece that got neither yes nor no is asked again after a wait that doubles from the first to the longest.
 const FIRST_AGAIN: Duration = Duration::from_secs(1);
 const LONGEST_AGAIN: Duration = Duration::from_secs(30);
+/// How often it looks whether the first bytes of another copy came, for which it waits.
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
 /// The signs of `LiveCopy::buckets`, at most.
 const BUCKETS: usize = 160;
 
@@ -40,10 +47,8 @@ pub struct Pieces {
     /// Message-IDs. An empty one is a piece the NZB leaves out.
     ids: Vec<String>,
     marks: Mutex<Marks>,
-    /// The player got its first bytes.
-    started: Notify,
-    /// Pieces that playing found missing, for [`run`].
-    found: mpsc::UnboundedSender<usize>,
+    /// Another piece plays, playing found a hole, or [`run`] may ask in another way.
+    changed: Notify,
 }
 
 struct Marks {
@@ -52,15 +57,40 @@ struct Marks {
     plays: Option<usize>,
     /// The furthest piece checked ahead.
     ahead: Option<usize>,
+    /// Pieces that playing found missing, for [`run`].
+    holes: Vec<usize>,
+    /// Where the asking begins, and how often that changed.
+    from: (usize, u64),
+    /// The missing pieces known at the viewer's press.
+    at_press: Option<usize>,
+    /// A viewer waits for the first bytes.
+    waited_for: bool,
+}
+
+/// What is known of a copy, for its line in the log.
+pub struct Said {
+    pub missing: Vec<usize>,
+    /// How many of them were known at the press. None: nobody pressed.
+    pub at_press: Option<usize>,
+    /// The pieces without a sure answer.
+    pub left: usize,
+}
+
+fn is_open(known: Known) -> bool {
+    matches!(known, Known::Open | Known::Unsure)
+}
+
+impl Marks {
+    fn missing(&self) -> impl Iterator<Item = usize> {
+        let all = self.known.iter().enumerate();
+        all.filter(|&(_, &k)| k == Known::Missing).map(|(i, _)| i)
+    }
 }
 
 impl Pieces {
     /// `missing`: the pieces known to be missing before the film plays.
     #[must_use]
-    pub fn new(
-        ids: Vec<String>,
-        missing: impl IntoIterator<Item = usize>,
-    ) -> (Self, mpsc::UnboundedReceiver<usize>) {
+    pub fn new(ids: Vec<String>, missing: impl IntoIterator<Item = usize>) -> Self {
         let mut known: Vec<_> = ids
             .iter()
             .map(|id| {
@@ -76,19 +106,96 @@ impl Pieces {
                 *piece = Known::Missing;
             }
         }
-        let (found, heard) = mpsc::unbounded_channel();
-        let marks = Mutex::new(Marks {
-            known,
-            plays: None,
-            ahead: None,
-        });
-        let pieces = Self {
+        Self {
             ids,
-            marks,
-            started: Notify::new(),
-            found,
-        };
-        (pieces, heard)
+            marks: Mutex::new(Marks {
+                known,
+                plays: None,
+                ahead: None,
+                holes: Vec::new(),
+                from: (0, 0),
+                at_press: None,
+                waited_for: false,
+            }),
+            changed: Notify::new(),
+        }
+    }
+
+    /// What is worth keeping once nobody has the copy open: what is there, and what is missing.
+    pub(crate) fn to_keep(&self) -> Vec<Known> {
+        let mut known = self.marks().known.clone();
+        for piece in &mut known {
+            *piece = match piece {
+                Known::Read | Known::There => Known::There,
+                Known::Open | Known::Unsure => Known::Open,
+                Known::Missing => Known::Missing,
+            };
+        }
+        known
+    }
+
+    /// Takes over what [`Self::to_keep`] gave.
+    pub(crate) fn recall(&self, kept: &[Known]) {
+        for (i, &known) in kept.iter().enumerate() {
+            if known != Known::Open {
+                self.checked(i, known);
+            }
+        }
+    }
+
+    pub(crate) fn found(&self) -> Said {
+        let marks = self.marks();
+        Said {
+            missing: marks.missing().collect(),
+            at_press: marks.at_press,
+            left: marks.known.iter().filter(|&&k| is_open(k)).count(),
+        }
+    }
+
+    /// A viewer wants the film. The first time, the asking begins anew at the piece that plays, once its bytes came.
+    /// [`run`] lets go of what it asked. Whether it was the first time.
+    pub(crate) fn press(&self) -> bool {
+        let mut marks = self.marks();
+        let first = marks.at_press.is_none();
+        if first {
+            marks.at_press = Some(marks.missing().count());
+            marks.waited_for = true;
+            drop(marks);
+            self.wake();
+        }
+        first
+    }
+
+    pub(crate) fn is_pressed(&self) -> bool {
+        self.marks().at_press.is_some()
+    }
+
+    pub(crate) fn is_waited_for(&self) -> bool {
+        self.marks().waited_for
+    }
+
+    /// The film is over: what comes next is before a press again.
+    pub(crate) fn forget_press(&self) {
+        let mut marks = self.marks();
+        (marks.at_press, marks.waited_for) = (None, false);
+    }
+
+    /// No viewer waits for the first bytes any more.
+    pub(crate) fn nobody_waits(&self) {
+        self.marks().waited_for = false;
+        self.wake();
+    }
+
+    /// Whether [`run`] may ask at all: never while a viewer waits for the first bytes, which have the connections for
+    /// themselves. `at_once`: and before anything plays too.
+    pub(crate) fn may_ask(&self, at_once: bool) -> bool {
+        let marks = self.marks();
+        !marks.waited_for && (at_once || marks.plays.is_some())
+    }
+
+    /// [`run`] looks again at how it may ask.
+    pub(crate) fn wake(&self) {
+        self.changed.notify_one();
     }
 
     fn marks(&self) -> MutexGuard<'_, Marks> {
@@ -103,24 +210,33 @@ impl Pieces {
     /// The player got bytes of piece `i`. `whole`: real ones, not filler.
     pub fn read(&self, i: usize, whole: bool) {
         let mut marks = self.marks();
-        if marks.plays.replace(i).is_none() {
-            self.started.notify_one();
-        }
+        let before = marks.plays.replace(i);
         if whole {
             marks.known[i] = Known::Read;
+        }
+        if std::mem::take(&mut marks.waited_for) || before.is_none() {
+            marks.from = (i, marks.from.1 + 1);
+        }
+        drop(marks);
+        if before != Some(i) {
+            self.wake();
         }
     }
 
     /// Playing found piece `i` missing.
     pub fn hole(&self, i: usize) {
-        self.marks().known[i] = Known::Missing;
-        let _ = self.found.send(i); // nobody listens when check ahead is off
+        let mut marks = self.marks();
+        if std::mem::replace(&mut marks.known[i], Known::Missing) != Known::Missing {
+            marks.holes.push(i);
+            drop(marks);
+            self.wake();
+        }
     }
 
     /// Takes the answer of a check, unless playing knew better meanwhile.
-    fn checked(&self, i: usize, now: Known) {
+    pub(crate) fn checked(&self, i: usize, now: Known) {
         let mut marks = self.marks();
-        if matches!(marks.known[i], Known::Open | Known::Unsure) {
+        if is_open(marks.known[i]) {
             marks.known[i] = now;
             if now == Known::There {
                 marks.ahead = marks.ahead.max(Some(i));
@@ -217,9 +333,47 @@ struct Check {
     counted: Vec<bool>,
     gone: usize,
     big: usize,
+    /// How often each piece without a sure answer was asked for.
+    tries: HashMap<usize, u32>,
 }
 
 impl Check {
+    fn new(count: usize, big: usize) -> Self {
+        Self {
+            looked: vec![false; count],
+            bridged: vec![false; count],
+            counted: vec![false; count],
+            gone: 0,
+            big,
+            tries: HashMap::new(),
+        }
+    }
+
+    /// Takes the answer for piece `i`. When it was neither yes nor no: how long to wait before it is asked again.
+    fn take(
+        &mut self,
+        app: &AppState,
+        copy: &Checked,
+        i: usize,
+        answer: &Result<(), Error>,
+    ) -> Option<Duration> {
+        let (now, again) = match answer {
+            Ok(()) => (Known::There, None),
+            Err(Error::NotFound) => (Known::Missing, None),
+            Err(_) => {
+                let tried = self.tries.entry(i).or_default();
+                let wait = (FIRST_AGAIN * (1 << *tried)).min(LONGEST_AGAIN);
+                *tried = (*tried + 1).min(5);
+                (Known::Unsure, Some(wait))
+            }
+        };
+        copy.pieces.checked(i, now);
+        if self.looked[i] {
+            self.look(app, &copy.id, &copy.pieces, i);
+        }
+        again
+    }
+
     fn look(&mut self, app: &AppState, file_id: &str, pieces: &Pieces, i: usize) {
         self.looked[i] = true;
         let now = pieces.known(i);
@@ -259,92 +413,177 @@ impl Check {
 }
 
 /// Asks for every piece nobody asked for yet, from the one that plays to the end and then from the start, until every
-/// one is there or missing; then it listens for the holes that playing finds. It ends when it is dropped.
-pub async fn run(
-    app: &AppState,
-    file_id: &str,
-    pieces: &Pieces,
-    mut found: mpsc::UnboundedReceiver<usize>,
-) {
-    let config = app.config();
+/// one is there or missing; then it listens for the holes that playing finds. While a Prepare is under way it asks
+/// nothing that would stand in the background line. Stopped or turned off, it waits a moment for the answers under way.
+pub async fn run(app: &AppState, copy: &Arc<Checked>, stop: &CancellationToken) {
+    let (file_id, pieces) = (&copy.id, &copy.pieces);
     let count = pieces.ids.len();
-    if !config.settings.check_ahead || count == 0 {
-        return;
+    while count == 0 || !app.config().settings.check_ahead {
+        tokio::select! {
+            () = stop.cancelled() => return,
+            () = pieces.changed.notified() => {}
+        }
     }
+    let config = app.config();
     let late = Duration::from_secs_f64(config.settings.retry_late_sec);
-    // Only now is it known where the film plays, and the first bytes had the connections for themselves.
-    pieces.started.notified().await;
-    let start = pieces.marks().plays.unwrap_or(0);
-    let nth = |n: usize| (start + n) % count;
-    let mut check = Check {
-        looked: vec![false; count],
-        bridged: vec![false; count],
-        counted: vec![false; count],
-        gone: 0,
-        big: config.settings.big_hole_pieces,
-    };
+    let mut preparing = app.prepares.under_way();
+    let mut check = Check::new(count, config.settings.big_hole_pieces);
+    // Where the asking begins; it begins anew when a viewer's film starts elsewhere.
+    let mut from = pieces.marks().from;
+    let nth = |from: (usize, u64), n: usize| (from.0 + n) % count;
     // Counted along `nth`: the pieces asked or passed over, and those looked at.
     let (mut next, mut looked) = (0, 0);
     let mut due = VecDeque::new();
-    let mut tries = HashMap::<usize, u32>::new();
     let mut asked_at = HashMap::<usize, Instant>::new();
-    let mut asks = JoinSet::new();
+    // The questions under way, and their pieces.
+    let (mut asks, mut asking) = (JoinSet::new(), HashSet::new());
     let mut waits = JoinSet::new();
+    let mut under_way = app.checks.under_way();
+    let mut presses = app.checks.presses();
+    let mut seen = *presses.borrow();
+    // When it first asked, whether it ever asked more at once than beside a viewer, and whether every piece is known.
+    let (mut began, mut opened_more, mut done) = (None, false, false);
     loop {
-        while asks.len() < AT_ONCE {
-            let i = if let Some(again) = due.pop_front() {
-                again
-            } else if next < count {
+        if !app.config().settings.check_ahead {
+            break; // It was turned off.
+        }
+        let now = *presses.borrow_and_update();
+        let pressed = std::mem::replace(&mut seen, now) != now;
+        if (pressed || pieces.is_waited_for()) && asks.len() > AT_ONCE {
+            // A press, of this copy or another. A connection sends what stands in its line only after an answer, so the viewer would wait for two
+            // trips to the provider. What is let go of is not sent any more, and only the sent ones are waited for. They
+            // are all asked again.
+            asks.abort_all();
+            while asks.join_next().await.is_some() {}
+            for i in asking.drain() {
+                asked_at.remove(&i);
+            }
+            (next, looked) = (0, 0);
+            tokio::select! {
+                () = stop.cancelled() => break,
+                () = app.checks.enough_free(app, late) => {}
+            }
+        }
+        let now = pieces.marks().from;
+        if now != from {
+            (from, next, looked) = (now, 0, 0);
+        }
+        let pace = app.checks.pace(app, copy);
+        if pace.at_once > 0 {
+            began.get_or_insert_with(Instant::now);
+        }
+        let lane = |i| {
+            if pace.behind {
+                Lane::Background
+            } else {
+                pieces.lane(i)
+            }
+        };
+        let paused = *preparing.borrow_and_update();
+        let waits_for_prepare = |i| paused && lane(i) == Lane::Background;
+        due.retain(|&i| is_open(pieces.known(i)));
+        // One asked for before is under way still, or waits for its next turn.
+        let is_new =
+            |i, asked_at: &HashMap<_, _>| is_open(pieces.known(i)) && !asked_at.contains_key(&i);
+        while asks.len() < pace.at_once {
+            // Passed by first: a piece the film has just played lies behind the viewer, where a question would wait for a
+            // Prepare, and the ones that play next must not wait with it.
+            while next < count && !is_new(nth(from, next), &asked_at) {
                 next += 1;
-                nth(next - 1)
+            }
+            let again = due.iter().position(|&i| !waits_for_prepare(i));
+            let i = if let Some(again) = again.and_then(|at| due.remove(at)) {
+                again
+            } else if next < count && !waits_for_prepare(nth(from, next)) {
+                next += 1;
+                nth(from, next - 1)
             } else {
                 break;
             };
-            if !matches!(pieces.known(i), Known::Open | Known::Unsure) {
-                continue;
-            }
             asked_at.entry(i).or_insert_with(Instant::now);
-            let (app, id, lane) = (app.clone(), pieces.ids[i].clone(), pieces.lane(i));
-            asks.spawn(async move { (i, app.usenet.stat(lane, &id).await) });
+            asking.insert(i);
+            let (app, id, lane) = (app.clone(), pieces.ids[i].clone(), lane(i));
+            asks.spawn(async move { (i, app.usenet.film_stat(lane, &id).await) });
         }
-        while looked < next && pieces.known(nth(looked)) != Known::Open {
-            check.look(app, file_id, pieces, nth(looked));
+        under_way.set(asks.len());
+        opened_more |= asks.len() > AT_ONCE;
+        while looked < next && pieces.known(nth(from, looked)) != Known::Open {
+            check.look(app, file_id, pieces, nth(from, looked));
             looked += 1;
         }
-        // The first piece not looked at holds back the notices of the others this long, no longer.
-        let held = (looked < next)
-            .then(|| asked_at.get(&nth(looked)))
+        if !done && looked == count && asks.is_empty() && pieces.found().left == 0 {
+            done = true;
+            finish(app, copy, "done", began, opened_more);
+        }
+        // The first piece not looked at holds back the notices of the others this long, no longer. With many under way
+        // most are late only because they stand in line, and pieces passed over could join holes far apart into one.
+        let held = (looked < next && asks.len() <= AT_ONCE)
+            .then(|| asked_at.get(&nth(from, looked)))
             .flatten()
             .map(|&at| at + late);
         tokio::select! {
+            () = stop.cancelled() => break,
             Some(Ok((i, answer))) = asks.join_next() => {
-                match answer {
-                    Ok(()) => pieces.checked(i, Known::There),
-                    Err(infinidysk_nntp::Error::NotFound) => pieces.checked(i, Known::Missing),
-                    Err(_) => {
-                        pieces.checked(i, Known::Unsure);
-                        let tried = tries.entry(i).or_default();
-                        let wait = (FIRST_AGAIN * (1 << *tried)).min(LONGEST_AGAIN);
-                        *tried = (*tried + 1).min(5);
-                        waits.spawn(async move {
-                            tokio::time::sleep(wait).await;
-                            i
-                        });
-                    }
-                }
-                if check.looked[i] {
-                    check.look(app, file_id, pieces, i);
+                asking.remove(&i);
+                if let Some(wait) = check.take(app, copy, i, &answer) {
+                    waits.spawn(async move {
+                        tokio::time::sleep(wait).await;
+                        i
+                    });
                 }
             }
             Some(Ok(i)) = waits.join_next() => due.push_back(i),
-            Some(i) = found.recv() => if check.looked[i] {
-                check.look(app, file_id, pieces, i);
-            },
-            () = tokio::time::sleep_until(held.unwrap_or_else(Instant::now)), if held.is_some() => {
-                pieces.checked(nth(looked), Known::Unsure);
+            () = pieces.changed.notified() => {
+                let holes = std::mem::take(&mut pieces.marks().holes);
+                for i in holes {
+                    if check.looked[i] {
+                        check.look(app, file_id, pieces, i);
+                    }
+                }
             }
-            else => return,
+            Ok(()) = preparing.changed() => {}
+            Ok(()) = presses.changed() => {}
+            () = tokio::time::sleep(LOOK_AGAIN), if pace.held => {}
+            () = tokio::time::sleep_until(held.unwrap_or_else(Instant::now)), if held.is_some() => {
+                pieces.checked(nth(from, looked), Known::Unsure);
+            }
         }
+    }
+    let wait = tokio::time::sleep(late);
+    tokio::pin!(wait);
+    while !asks.is_empty() {
+        tokio::select! {
+            Some(Ok((i, answer))) = asks.join_next() => {
+                check.take(app, copy, i, &answer);
+                under_way.set(asks.len());
+            }
+            () = &mut wait => break,
+            () = app.stop.cancelled() => break,
+        }
+    }
+    if !done && began.is_some() && !app.stop.is_cancelled() {
+        // Nothing holds back a notice any more.
+        for i in 0..count {
+            if !check.looked[i] && pieces.known(i) != Known::Open {
+                check.look(app, file_id, pieces, i);
+            }
+        }
+        finish(app, copy, "stopped", began, opened_more);
+    }
+}
+
+/// The check asks no more: its line in the log, and the connections that only it needed.
+fn finish(
+    app: &AppState,
+    copy: &Arc<Checked>,
+    ended: &str,
+    began: Option<Instant>,
+    opened_more: bool,
+) {
+    let took = began.map_or(Duration::ZERO, |began| began.elapsed());
+    app.checks.finished(copy, ended, took);
+    if opened_more {
+        prepare::give_back(app);
     }
 }
 
@@ -354,7 +593,7 @@ mod tests {
 
     fn pieces(known: &str) -> Pieces {
         let ids = (0..known.len()).map(|i| format!("{i}@x")).collect();
-        let (pieces, _) = Pieces::new(ids, []);
+        let pieces = Pieces::new(ids, []);
         for (i, c) in known.chars().enumerate() {
             match c {
                 '4' => pieces.hole(i),
@@ -451,7 +690,7 @@ mod tests {
 
     #[test]
     fn a_piece_the_nzb_leaves_out_is_missing_from_the_start() {
-        let (p, _) = Pieces::new(vec!["a@x".into(), String::new(), "c@x".into()], [2, 9]);
+        let p = Pieces::new(vec!["a@x".into(), String::new(), "c@x".into()], [2, 9]);
         let known: Vec<_> = (0..3).map(|i| p.known(i)).collect();
         assert_eq!(known, [Known::Open, Known::Missing, Known::Missing]);
     }

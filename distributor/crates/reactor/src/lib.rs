@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod check_ahead;
+pub mod checks;
 pub mod config;
 pub mod duration;
 pub mod gate;
@@ -18,3 +19,4 @@ pub mod state;
 pub mod stream;
 pub mod types;
 pub mod usenet;
+pub mod who_waits;

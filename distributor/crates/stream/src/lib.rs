@@ -963,7 +963,7 @@ impl SegmentReader {
     fn start_prewarm(&self, index: usize) {
         let end = self.end.max(index + 1);
         let after = end - index - 1;
-        let target = after.min(self.prefetch);
+        let target = after.min(self.prefetch).min(self.client.playback_most());
         if !self.prewarm
             || target < 2
             || self.layout.start(end) - self.layout.start(index) < MIN_PREWARM_BYTES

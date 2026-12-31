@@ -11,8 +11,8 @@ import { createPlayTimeWorld, PLAY_TIME_BOUNDARIES } from './parity/play-time-wo
 import { assertBytes } from './parity/bytes.mjs';
 import { filmOffers, withIndexers, parity, caught, listed, plays, playEntryPlays, isPlayEntry, entryTitle } from './parity/backups.mjs';
 const root = process.env.A4_APP_ROOT, output = process.env.INTEGRATION_RESULTS;
-// The first-Source switch at 2 s instead of 25 s, so a clicked Source still warming fits the suite's time. A
-// tuning number: it works with the dev switch on, which `caught` turns on for each play.
+// The slow-click time at 2 s instead of the saved setting's 5 s, so a clicked Source still warming fits the suite's
+// time. A tuning number: it works with the dev switch on, which `caught` turns on for each play.
 const SWITCH_MS = 2000;
 process.env.PLAY_FIRST_SOURCE_SWITCH_MS = String(SWITCH_MS);
 assert.ok(root && output && fs.existsSync(root + '/../app-import.started'));
@@ -167,7 +167,7 @@ const scenarios = [
     },
   },
   {
-    // A clicked list entry hunts on alone (Pulse Hunt's Ambush off): down the list from the entry, its two sure
+    // A clicked list entry that fails, Pulse Hunt's Ambush off: Pulse Hunt takes over, the two sure
     // Sources fail, and before the maybe the backup is asked; its sure Source plays.
     name: "a clicked entry's hunt asks the backup when every sure Source failed, and plays its sure Source",
     run: w => {
@@ -179,7 +179,7 @@ const scenarios = [
           await plays(entry.url, sure, assertBytes, 'the clicked entry');
         });
         assert.deepEqual(backupSaid(steps), askedLate, 'the backup was asked');
-        assert.ok(lines.some(l => l.includes('No sure Source left [3/3]: asking the backup indexers before the maybes')), 'by the clicked entry\'s hunt, before the maybe');
+        assert.ok(lines.some(l => l.includes('No sure Source left: asking the backup indexers, the maybes held meanwhile')), 'by the clicked entry\'s hunt, before the maybe');
         assert.equal(askedFor(w, id), 1, 'once');
       }));
     },
@@ -232,7 +232,7 @@ const scenarios = [
   {
     // The backup answers with its own copy of a Release the list already holds (on the first indexer), whose
     // Health check failed, and with a new sure Source. The copy joins the Release and is not hunted again; the new one
-    // plays. Through a press of Pulse Hunt (the Walk) and a clicked entry (its walk-on).
+    // plays. Through a press of Pulse Hunt and of a clicked entry that fails (Pulse Hunt takes over).
     name: "a backup's copy of a Release the list holds is not hunted twice",
     run: async w => {
       for (const clicked of [false, true]) {
@@ -255,11 +255,10 @@ const scenarios = [
     },
   },
   {
-    // A clicked entry's hunt whose clicked sure Source is still warming (the first-Source switch left it
-    // preparing) when the hunt reaches its last sure Source: no sure Source has failed it yet, so the backup waits. The
-    // warming one then fails its Health check: now every sure Source has failed, and the backup is asked before the
-    // maybe; its sure Source plays.
-    name: "a clicked entry's hunt asks the backup when its warming sure Source then fails, and plays the backup's sure Source",
+    // A clicked sure Source still preparing after the slow-click time: Pulse Hunt goes on beside it. The list's other
+    // sure Sources fail, so the backup is asked before the maybe, and its sure Source plays, also when the clicked one
+    // then fails its Health check.
+    name: "beside a slow clicked entry the hunt asks the backup when every other sure Source failed, and plays the backup's sure Source",
     run: w => {
       const { id, first: [clicked], backup: [sure] } = offerFilm(w, 'warming', failingFirst('warming'), [{ tag: 'warming-backup' }]);
       return asBackup(w, () => withPlay(w, { whenToResolve: 'on-tile-selection' }, async () => {
@@ -270,9 +269,9 @@ const scenarios = [
             assert.ok(entry, `${clicked.tag} is listed`);
             return plays(entry.url, sure, assertBytes, 'the clicked entry').catch(e => e);
           });
-          const hunt = lines.filter(l => /warming|🛟|↩️|Trying backup|candidate/.test(l));
+          const hunt = lines.filter(l => /preparing|🛟|Pulse Hunt|candidate/.test(l));
           if (failed) throw new Error(`${failed.message}; the hunt: ${JSON.stringify(hunt)}`);
-          assert.ok(lines.some(l => l.includes('kept warming')), 'the clicked Source was left warming');
+          assert.ok(lines.some(l => l.includes('Slow click, still preparing after 2 s')), 'the clicked Source was left preparing');
           assert.deepEqual(backupSaid(steps), askedLate, 'the backup was asked');
           assert.equal(askedFor(w, id), 1, 'once');
         } finally { w.news.slow(`${clicked.tag}-`, 0); }

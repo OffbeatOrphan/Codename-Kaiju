@@ -193,6 +193,22 @@ try {
         await page.waitForFunction((el) => el.getAttribute('aria-checked') === 'false' && !el.hasAttribute('data-checked')
           && el.getAnimations({ subtree: true }).every((a) => a.playState === 'finished'), await sw.elementHandle());
       },
+      // A clicked entry that fails set to Stop (its save answered here too), and a number of seconds that is refused.
+      'clicked-stop': async (page) => {
+        await page.route('**/api/settings', (r) => r.fulfill({ json: { play: { whenToResolve: 'on-results', oddNamesLookedUp: 'before-list', clickedFails: 'stop', slowClickSeconds: 5 }, headStartDownloads: 3 } }));
+        await page.reload(); // the state before this one said Saved too
+        await page.getByRole('radio', { name: /^Stop/ }).click();
+        await page.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+        await page.evaluate(() => window.scrollTo(0, 0));
+      },
+      'slow-seconds-refused': async (page) => {
+        await page.reload(); // Pulse Hunt takes over again: the state before this one saved nothing on the server
+        const clicking = page.getByRole('region', { name: 'Clicking a list entry' });
+        await clicking.getByRole('spinbutton').fill('70');
+        await clicking.getByRole('button', { name: 'Save' }).click();
+        await clicking.getByText('Must be a whole number from 0 to 50.').waitFor();
+        await page.evaluate(() => window.scrollTo(0, 0));
+      },
       // The entry style's other two previews, picked as a draft.
       compact: async (page) => {
         await page.getByRole('radio', { name: /^Compact/ }).check();

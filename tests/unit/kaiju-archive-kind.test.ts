@@ -45,10 +45,10 @@ const importWaits = async (run: () => Promise<unknown>): Promise<Step[]> =>
 test('each kind is in the import_wait line as the Reactor said it, also on a library hit', async () => {
   for (const [kind] of KINDS) {
     const source = sourceOf(kind);
-    const first = await importWaits(() => backend.prepare(source));
-    const hit = await importWaits(() => backend.prepare(source));
+    const first = await importWaits(() => backend.prepare(source, { lane: 'blocking' }));
+    const hit = await importWaits(() => backend.prepare(source, { lane: 'blocking' }));
     // Codename: Kaiju started again: only the Reactor's catalog knows the video.
-    const afterRestart = await importWaits(() => started().prepare(source));
+    const afterRestart = await importWaits(() => started().prepare(source, { lane: 'blocking' }));
     assert.deepEqual([first, hit, afterRestart].map(lines => lines.map(s => [s.archive_kind, s.library_hit])),
       [[[kind, undefined]], [[kind, true]], [[kind, true]]], kind);
   }
@@ -56,7 +56,7 @@ test('each kind is in the import_wait line as the Reactor said it, also on a lib
 
 test('the Play-time check says each kind too, and whether the video is in an archive', async () => {
   for (const [kind, inArchive] of KINDS) {
-    const checked = await backend.check!(sourceOf(kind));
+    const checked = await backend.check!(sourceOf(kind), { lane: 'blocking' });
     assert.deepEqual([checked.numbers?.archive_kind, checked.inArchive], [kind, inArchive], kind);
   }
 });

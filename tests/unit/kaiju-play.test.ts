@@ -16,7 +16,7 @@ const { createKaijuBackend, setKaijuBackendForTests } = await import('../../src/
 const { SHOWING_OVER_MS } = await import('../../src/backends/kaiju.ts');
 const { config, configData } = await import('../../src/config/index.ts');
 const { prepareStream } = await import('../../src/play/streamHandler.ts');
-const { getSessionPromise, playEntryFromCandidates } = await import('../../src/play/playEntry.ts');
+const { claimSession, getSessionPromise, headStart, playEntryFromCandidates } = await import('../../src/play/playEntry.ts');
 const { makePlayContext } = await import('../../src/play/playContext.ts');
 const { recall, forgetDeadSources } = await import('../../src/play/sourceMemory.ts');
 const { getOrCreateStream, setPrepareFn } = await import('../../src/play/streamCache.ts');
@@ -33,7 +33,9 @@ await new Promise<void>(done => indexer.listen(0, '127.0.0.1', done));
 const nzbUrl = (id: string) => `http://127.0.0.1:${(indexer.address() as AddressInfo).port}/${id}.nzb`;
 
 const answers = new Map<string, PrepareAnswer>();
-const reactor = await standInReactor(asked => answers.get(asked.release.title) ?? {});
+/** Answers that come only once the test gives them. */
+const held = new Map<string, Promise<PrepareAnswer>>();
+const reactor = await standInReactor(asked => held.get(asked.release.title) ?? answers.get(asked.release.title) ?? {});
 const backend = createKaijuBackend({ socketPath: reactor.socketPath, getProviders: () => [] });
 setKaijuBackendForTests(backend);
 /** The videos a notice came for, heard as the app hears them. */
@@ -107,6 +109,51 @@ test('a press of the Play entry plays, and the checks it no longer needs stop in
   assert.equal(steps(logs, 'play_check').some(s => s.title === slow.title), false, 'a check that was stopped answered nothing: no line');
   assert.ok(recall(dead, play).dead);
   assert.equal(recall(slow, play).dead, undefined);
+});
+
+const lanesOf = (title: string) => preparesOf(title).map(p => p.lane);
+const oneAtATime = { ...(config.play as unknown as Parameters<typeof playEntryFromCandidates>[2]), candidateCount: 1 };
+type Candidates = Parameters<typeof playEntryFromCandidates>[1];
+
+test('a Head start says that nobody waits, for its check and its hand-off; a clicked Source and a hunt a press began say that a viewer does', async () => {
+  const early = film('Lane.Early.2024', { durationSec: 6000 });
+  const clicked = film('Lane.Clicked.2024');
+  const pressed = film('Lane.Pressed.2024', { durationSec: 6000 });
+  const listed = makePlayContext({ manifestKey: 'test', type: 'movie', imdbId: 'tt9000021' });
+  const onPress = makePlayContext({ manifestKey: 'test', type: 'movie', imdbId: 'tt9000022' });
+  await captureLogs(async () => {
+    headStart(listed, [{ ...early, size: 1000 }] as Candidates, oneAtATime);
+    await getSessionPromise(listed.sessionKey)!;
+    await prepareStream(clicked);
+    const ended = playEntryFromCandidates(onPress, [{ ...pressed, size: 1000 }] as Candidates, oneAtATime);
+    claimSession(onPress.sessionKey);
+    await getSessionPromise(onPress.sessionKey)!;
+    await ended;
+  });
+  assert.deepEqual(lanesOf(early.title), ['background', 'background']);
+  assert.deepEqual(lanesOf(clicked.title), ['blocking', 'blocking']);
+  assert.deepEqual(lanesOf(pressed.title), ['blocking', 'blocking']);
+  assert.deepEqual(reactor.raised, [], 'nothing was under way at a press');
+});
+
+test('a press on a Head start raises the check under way, once, and what comes after it is asked for as a viewer\'s', async () => {
+  let answer!: (a: PrepareAnswer) => void;
+  const first = film('Raised.First.2024');
+  const next = film('Raised.Next.2024', { durationSec: 6000 });
+  held.set(first.title, new Promise<PrepareAnswer>(done => { answer = done; }));
+  const play = makePlayContext({ manifestKey: 'test', type: 'movie', imdbId: 'tt9000023' });
+  await captureLogs(async () => {
+    headStart(play, [first, next].map(s => ({ ...s, size: 1000 })) as Candidates, oneAtATime);
+    await until(() => preparesOf(first.title).length > 0, 'the Head start checks its first Source');
+    claimSession(play.sessionKey);
+    claimSession(play.sessionKey);
+    await until(() => reactor.raised.length > 0, 'the check is raised');
+    answer(badSource('missing_articles'));
+    await getSessionPromise(play.sessionKey)!;
+  });
+  assert.deepEqual(reactor.raised, preparesOf(first.title).map(p => p.jobId));
+  assert.deepEqual(lanesOf(first.title), ['background'], 'it is not begun again');
+  assert.deepEqual(lanesOf(next.title), ['blocking', 'blocking']);
 });
 
 test('after a blocked check, the Play entry tries a different release before a same-name .mkv re-upload', async () => {
@@ -196,7 +243,7 @@ test('a hole in one indexer\'s NZB marks that Source alone: the Release still pl
   assert.ok(recall(gone).dead, 'missing articles are the Release\'s');
 
   // A play's check marks it first. Refused at the hand-off instead, the mark is getOrCreateStream's own, and as far.
-  setPrepareFn(source => backend.prepare(source));
+  setPrepareFn(source => backend.prepare(source, { lane: 'blocking' }));
   const late = await prepared('Late.Hole.2024', badSource('nzb_hole', { sourceOnly: true, hole: { file: 'a.r03' } }));
   assert.equal(recall(late).dead, undefined);
   const lateGone = await prepared('Late.Gone.2024', badSource('missing_articles'));

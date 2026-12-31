@@ -14,19 +14,21 @@ import { replaceFile } from '../utils/replaceFile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-import { logPrepareStart } from './streamCache.js';
+import { logPrepareStart, isVideoPathBroken, clearVideoPathBroken } from './streamCache.js';
 import { remember, recall, sourcesOf } from './sourceMemory.js';
+import { forgetShowings, showingOf, sourceKey, type Showing } from './showing.js';
 import { devSwitchOn, logPlayFailed, logStep } from '../utils/stepTiming.js';
-import { grabRelease, indexersLeft, markSourceAlone, refusedBy, linkGone } from './releaseGrab.js';
+import { grabIsFree, grabRelease, indexersLeft, markSourceAlone, refusedBy, linkGone } from './releaseGrab.js';
 import { mergeLate, placesOf, shiftPlaces } from './lateSources.js';
-import { getActiveBackend, PrepareCancelledError, type Backend, type BackendSource } from '../backends/index.js';
-import { isBadGrab, LinkGoneError } from '../backends/nzbGrab.js';
+import { getActiveBackend, PrepareCancelledError, type Backend, type BackendSource, type WhoWaits } from '../backends/index.js';
+import { isBadForEveryEpisode, LinkGoneError } from '../backends/nzbGrab.js';
 import { sourceFailure, isSourceFailure, isSourceOnlyFailure, GoesLastError } from '../backends/types.js';
 import { selectTimeoutMs, formatTimeoutSeconds, type TimeoutSet } from './timeoutDefaults.js';
 import type { RegenerationCandidate, ReleaseSource, StreamData } from './types.js';
 import type { PlayConfig } from '../types.js';
 import { formatBytes } from '../parsers/metadataParsers.js';
-import { preparedAgain } from './playingFile.js';
+import { hasBigHole, preparedAgain } from './playingFile.js';
+import { beginPieceCheck, endPieceChecks } from './pieceCheck.js';
 import { Walk, WALK_MAX_GRABS, NZB_WAIT_MS, huntReleaseKey, type WalkDecision, type WalkEvent } from './walk.js';
 import { isGemini } from './gemini.js';
 import { biomeOf, inHuntOrder } from './biomeHunt.js';
@@ -40,7 +42,10 @@ import { named } from '../utils/appLog.js';
 
 // ── Active session tracking ─────────────────────────────────────────
 
-const activeSessions = new Map<string, AbortController>();
+/** A hunt under way. `all` stops it at once, a copy being prepared too; `asking` only its downloads and checks.
+ *  `passBy`: it waits for this Source (its `sourceKey`) no longer. */
+interface HuntRun { all: AbortController; asking: AbortController; passBy?: (source: string) => void }
+const activeSessions = new Map<string, HuntRun>();
 
 // Play-entry-vetted backup metadata for in-session serving (no TTL coupling with Regeneration groups).
 export interface PlayBackupStream {
@@ -66,7 +71,7 @@ interface DeferredStream {
 
 /** A showing's played Source, as its hunt played it (the indexer its grab fetched), and how many Sources above it the
  *  hunt skipped (Walk.skippedAbove: failed, or passed by): Poke the Beast says so. */
-export interface HuntOutcome { source: RegenerationCandidate; skipped: number }
+export interface HuntOutcome { source: RegenerationCandidate; skipped: number; /** The Release as the list has it. */ release: RegenerationCandidate }
 const sessionPromises = new Map<string, DeferredStream>();
 const cleanupTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -116,6 +121,7 @@ function loadSessionsFromDisk(): void {
         cleanupTimers.set(entry.sessionKey, setTimeout(() => {
           sessionPromises.delete(entry.sessionKey);
           cleanupTimers.delete(entry.sessionKey);
+          endPieceChecks(key => key === entry.sessionKey);
           saveSessionsToDisk();
         }, ms));
       }
@@ -186,6 +192,8 @@ export function clearResolvedSessions(): void {
     sessionPromises.delete(sessionKey);
     cleared++;
   }
+  endPieceChecks(key => !sessionPromises.has(key));
+  forgetShowings(key => !activeSessions.has(key));
   if (cleared > 0) {
     console.log(`🧹 Cleared ${cleared} resolved Play entry session(s)`);
     saveSessionsToDisk();
@@ -198,10 +206,12 @@ export function cancelAllPlayEntryWalks(): void {
   if (activeCount > 0) {
     console.warn(`▶️ Cancelling ${activeCount} active Play entry session(s)`);
   }
-  for (const [, controller] of activeSessions) {
-    controller.abort();
+  for (const [, run] of activeSessions) {
+    run.all.abort();
   }
   activeSessions.clear();
+  endPieceChecks(() => true);
+  forgetShowings();
   for (const [, timer] of cleanupTimers) {
     clearTimeout(timer);
   }
@@ -220,6 +230,8 @@ export function cancelAllPlayEntryWalks(): void {
 
 /** Sessions a press of the Play entry is waiting on, or played: claimed. Emptied as each session ends. */
 const claimedSessions = new Set<string>();
+/** Aborted at the press: what a Head start has under way is raised, and what comes after it is asked for as a viewer's. */
+const presses = new Map<string, AbortController>();
 
 /**
  * A Walk ends when a Player on the same Device profile (`manifestKey`) asks for another title's list. Called as the
@@ -229,7 +241,8 @@ const claimedSessions = new Set<string>();
  * session stays). Another profile's Walks go on: a list on one screen never slows another's.
  */
 export function listAsked(manifestKey: string, sessionKey: string): void {
-  for (const [key, controller] of activeSessions) {
+  endPieceChecks(key => key !== sessionKey && sessionOfProfile(key, manifestKey));
+  for (const [key, run] of activeSessions) {
     if (key === sessionKey || !sessionOfProfile(key, manifestKey)) continue;
     const played = sessionPromises.get(key)?.resolvedData !== undefined;
     if (!claimedSessions.has(key)) {
@@ -237,14 +250,53 @@ export function listAsked(manifestKey: string, sessionKey: string): void {
     } else if (played) {
       console.log(`▶️ Play entry [${key}] Walk stopped: its video arrived and a newer list request [${sessionKey}] came`);
     } else continue;
-    controller.abort();
+    run.all.abort();
   }
+}
+
+/** A clicked entry's video arrived: the title's hunt starts nothing more, and what it learned is kept (its ready
+ *  Source, its dead marks, what its checks found healthy). */
+export function stopHunt(sessionKey: string): void {
+  const run = activeSessions.get(sessionKey);
+  if (!run || run.all.signal.aborted) return;
+  console.log(`▶️ Play entry [${sessionKey}] hunt stopped: the clicked entry's video arrived`);
+  run.all.abort();
+}
+
+/** The clicked Source is slow: a hunt under way that holds it too waits for it no longer, and plays its next one. */
+export function passByInHunt(sessionKey: string, source: string): void {
+  activeSessions.get(sessionKey)?.passBy?.(source);
+}
+
+/** The player left: the title's hunt stops its downloads and checks. A copy being prepared finishes, ready for the
+ *  next showing. */
+export function leaveHunt(sessionKey: string): void {
+  const run = activeSessions.get(sessionKey);
+  if (!run || run.asking.signal.aborted) return;
+  console.log(`▶️ Play entry [${sessionKey}] hunt stopped: the player left`);
+  run.asking.abort();
+}
+
+/** Forget a session whose video can no longer be played, its leftover downloads and checks stopped: the next wait on
+ *  the title's hunt begins one. */
+export function dropSession(sessionKey: string): void {
+  activeSessions.get(sessionKey)?.all.abort();
+  activeSessions.delete(sessionKey);
+  claimedSessions.delete(sessionKey);
+  presses.delete(sessionKey);
+  const timer = cleanupTimers.get(sessionKey);
+  if (timer) clearTimeout(timer);
+  cleanupTimers.delete(sessionKey);
+  sessionPromises.delete(sessionKey);
+  endPieceChecks(key => key === sessionKey);
+  saveSessionsToDisk();
 }
 
 /** A replaced link's Play entry sessions end: running ones are stopped, and every one of that profile (played or not) is
  *  forgotten, so nothing is served from them under the old key. */
 export function endProfileSessions(manifestKey: string): void {
-  for (const [key, controller] of activeSessions) if (sessionOfProfile(key, manifestKey)) controller.abort();
+  for (const [key, run] of activeSessions) if (sessionOfProfile(key, manifestKey)) run.all.abort();
+  endPieceChecks(key => sessionOfProfile(key, manifestKey));
   for (const key of [...sessionPromises.keys()]) {
     if (!sessionOfProfile(key, manifestKey)) continue;
     sessionPromises.get(key)?.reject(new Error('Play entry cancelled'));
@@ -254,7 +306,9 @@ export function endProfileSessions(manifestKey: string): void {
     sessionPromises.delete(key);
     activeSessions.delete(key);
     claimedSessions.delete(key);
+    presses.delete(key);
   }
+  forgetShowings(key => sessionOfProfile(key, manifestKey));
   saveSessionsToDisk();
 }
 
@@ -266,6 +320,12 @@ function noHuntFor(play: PlayContext): boolean {
   return true;
 }
 
+/** Has every piece of the session's video checked: it is the one that would play. */
+function checkPieces(sessionKey: string, { resolvedData, hunt }: DeferredStream): void {
+  if (!resolvedData?.videoPath || hasBigHole(resolvedData.videoPath)) return;
+  beginPieceCheck(sessionKey, resolvedData.videoPath, { title: resolvedData.sourceTitle ?? '', indexer: hunt?.source.indexerName });
+}
+
 /**
  * Ambush: a title's stream list was asked for, so the Play entry's check and prepare begin now in the
  * background (listAsked has stopped the one before). A title whose Play entry already runs or is done keeps that
@@ -273,10 +333,15 @@ function noHuntFor(play: PlayContext): boolean {
  * its new ones join the Walk when they come. `looks`: those that had come at each look just after the list.
  */
 export function headStart(play: PlayContext, candidates: RegenerationCandidate[], settings: PlayConfig, more?: Promise<RegenerationCandidate[]>, looks?: Promise<RegenerationCandidate[]>[]): void {
-  if ((candidates.length === 0 && !more) || sessionPromises.has(play.sessionKey)) return;
+  const has = sessionPromises.get(play.sessionKey);
+  // Its video is still the one that would play: the check of its pieces, ended by another title's list, goes on.
+  if (has?.resolvedData) checkPieces(play.sessionKey, has);
+  if ((candidates.length === 0 && !more) || has) return;
   if (noHuntFor(play)) return;
   console.log(`▶️ Play entry [${play.sessionKey}] Ambush: checking its Sources before a press${more ? ' (more to come from a slower indexer)' : ''}`);
-  playEntryFromCandidates(play, candidates, settings, more, looks)
+  const showing = showingOf(play.sessionKey);
+  showing.ambushed();
+  playEntryFromCandidates(play, candidates, settings, more, looks, { showing })
     .catch(err => console.error('❌ Play entry error (Ambush):', err));
 }
 
@@ -286,6 +351,7 @@ export function claimSession(sessionKey: string): void {
   if (!activeSessions.has(sessionKey) || claimedSessions.has(sessionKey)) return;
   console.log(`▶️ Play entry [${sessionKey}] pressed: a play now, no newer list request stops it`);
   claimedSessions.add(sessionKey);
+  presses.get(sessionKey)?.abort();
 }
 
 
@@ -330,7 +396,7 @@ export function isHealthyCheck(result: { status: string }): boolean {
 
 /** The Source failure of a check that blocked: for one episode when the check says so. */
 export function blockedCheckFailure(result: { message: string; episodeOnly?: boolean }): ReturnType<typeof sourceFailure> {
-  return sourceFailure(`Play-time check: ${result.message}`, false, result.episodeOnly === true);
+  return Object.assign(sourceFailure(`Play-time check: ${result.message}`, false, result.episodeOnly === true), { everyEpisode: result.episodeOnly !== true });
 }
 
 /** A clicked Source's check blocked this indexer's NZB alone: its Release's other Sources may still play. */
@@ -346,6 +412,7 @@ export class SourceOnlyCheckError extends Error {
 export async function runBackendCheck(
   check: Backend['check'],
   source: BackendSource,
+  who: WhoWaits,
   stop?: AbortSignal,
 ): Promise<BackendCheckResult> {
   const t0 = Date.now();
@@ -353,7 +420,7 @@ export async function runBackendCheck(
   let numbers: Record<string, unknown> = {};
   try {
     if (!check) throw new Error('the Backend makes no Play-time check: a Source is checked before it is played');
-    const found = await check(source, { stop });
+    const found = await check(source, { ...who, stop });
     numbers = found.numbers;
     result = {
       status: found.inArchive ? 'verified_stored' : 'verified',
@@ -363,7 +430,7 @@ export async function runBackendCheck(
       ...(found.durationSec !== undefined ? { videoLength: found.durationSec } : {}),
     };
   } catch (err) {
-    if (stop?.aborted) throw err;
+    if (stop?.aborted && !isSourceFailure(err)) throw err;
     const { message, isEpisodeSpecific } = err as Error & { isEpisodeSpecific?: boolean };
     result = isSourceFailure(err)
       ? {
@@ -411,6 +478,8 @@ interface SourceRun {
  * Sources). The late ones get no library pre-check.
  * A late sure Source the viewer's sort puts first does not start the Walk again: played side by side on 9 titles, that
  * made the median start 7.8 s instead of 1.6 s, for the same resolution each time.
+ * `showing`: what the hunt shares with the presses of its showing (none: a hunt of its own). `huntKey`: its session's
+ * key, when the title has none (no ID). `late`: hears of the copies that join the list's group while a press hunts.
  */
 export async function playEntryFromCandidates(
   play: PlayContext,
@@ -418,13 +487,23 @@ export async function playEntryFromCandidates(
   settings: PlayConfig,
   more?: Promise<RegenerationCandidate[]>,
   looks: Promise<RegenerationCandidate[]>[] = [],
+  { showing, huntKey, late }: { showing?: Showing; huntKey?: string; late?: (take: (whole: RegenerationCandidate[]) => void) => () => void } = {},
 ): Promise<void> {
-  const { sessionKey, type: contentType, episodesInSeason } = play;
+  const { type: contentType, episodesInSeason } = play;
+  const sessionKey = huntKey ?? play.sessionKey;
   if (activeSessions.has(sessionKey) || noHuntFor(play)) return;
   const { filePattern } = episodeOf(play);
 
   const controller = new AbortController();
-  activeSessions.set(sessionKey, controller);
+  // Aborted with it, or alone when the player left: the grabs, the name lookups and the checks end.
+  const asking = new AbortController();
+  controller.signal.addEventListener('abort', () => asking.abort(), { once: true });
+  const own: HuntRun = { all: controller, asking };
+  activeSessions.set(sessionKey, own);
+  const press = new AbortController();
+  presses.set(sessionKey, press);
+  // Nobody waits for the hunt until its press (claimSession), also when a press began it: that claims it at once.
+  const who: WhoWaits = { lane: 'background', pressed: press.signal };
   const backend = getActiveBackend();
 
   // Create deferred promise — lobby awaits this to get the resolved stream
@@ -449,6 +528,7 @@ export async function playEntryFromCandidates(
   const tag = `▶️ Play entry [${sessionKey}]`;
   // Aborted when the hunt ends, played or not: every Play-time check still under way ends with it.
   const checks = new AbortController();
+  let unwatch: (() => void) | undefined;
 
   try {
     // The Biome's answers as they are now (a list made before they changed is hunted by them too).
@@ -457,7 +537,7 @@ export async function playEntryFromCandidates(
     const list = sureFirst(inHuntOrder(play, candidates));
     // The backups the list's search did not need: asked once no sure Source is left, by whichever hunt of the
     // showing gets there first.
-    const backups = backupsOf(sessionKey);
+    const backups = backupsOf(play.sessionKey);
     if (list.length === 0 && !more && !backups) {
       console.log(`${tag} No eligible candidates`);
       return;
@@ -468,20 +548,34 @@ export async function playEntryFromCandidates(
     const activeSet: TimeoutSet = settings.waitTimes;
     console.log(`${tag} Starting — ${list.length} candidate(s), pool size ${settings.candidateCount}, sure first then list order, wait times: (movies=${formatTimeoutSeconds(activeSet.movies)}, tv=${formatTimeoutSeconds(activeSet.tv)}, pack=${formatTimeoutSeconds(activeSet.seasonPack)})`);
 
-    // Library hits: the Sources the Backend already holds (no NZB download needed).
-    const libraryTasks = list.flatMap((candidate, index) => recall(candidate, play).dead ? [] : [() =>
-      backend.findPrepared(
-        { nzbUrl: candidate.nzbUrl, title: candidate.title, contentType, episodePattern: filePattern, episodesInSeason },
+    // Passed by: remembered dead, or left out of this showing (the clicked Source, one whose video broke).
+    const isOut = (c: RegenerationCandidate): boolean => recall(c, play).dead !== undefined || showing?.leftOut.has(sourceKey(c)) === true;
+    // Library hits: the Sources the Backend already holds (no NZB download needed), under the Release's first link or
+    // the one a check of this showing found healthy. Not a video that broke while it played.
+    const held = async (candidate: RegenerationCandidate, index: number, nzbUrl: string): Promise<StreamData | null> => {
+      const data = await backend.findPrepared(
+        { nzbUrl, title: candidate.title, contentType, episodePattern: filePattern, episodesInSeason },
         { logPrefix: `${tag} [lib #${index + 1}] `, quiet: true },
-      ).then(data => ({ index, data }), () => ({ index, data: null as StreamData | null }))]);
+      ).catch(() => null);
+      return data && !isVideoPathBroken(data.videoPath) && !hasBigHole(data.videoPath) ? data : null;
+    };
+    const runs = new Map<number, SourceRun>();
+    const libraryTasks = list.flatMap((candidate, index) => isOut(candidate) ? [] : [async () => {
+      const first = await held(candidate, index, candidate.nzbUrl);
+      const healthy = first ? undefined : showing?.healthy.get(sourceKey(candidate));
+      const data = healthy && healthy.nzbUrl !== candidate.nzbUrl ? await held(candidate, index, healthy.nzbUrl) : first;
+      if (data && healthy) runs.set(index, { source: healthy });
+      return { index, data };
+    }]);
     const hits = new Map<number, StreamData>();
     for (const r of await runWithConcurrency(libraryTasks, 4)) if (r.data) hits.set(r.index, r.data);
-    if (controller.signal.aborted) return;
+    if (asking.signal.aborted) return;
 
     const walk = new Walk({
       size: list.length,
       inFlight: Math.max(1, settings.candidateCount),
-      isDead: index => recall(list[index], play).dead !== undefined,
+      isDead: index => isOut(list[index]),
+      grabIsFree: (index): boolean => grabIsFree(list[index], play, indexer => walk.skips(indexer)),
       indexersOf: index => sourcesOf(list[index]).map(s => s.indexerName ?? ''),
       releaseKey: index => huntReleaseKey(list[index].title),
       hits: new Map([...hits].map(([index, data]) => [index, data.videoPath])),
@@ -491,9 +585,9 @@ export async function playEntryFromCandidates(
       isGemini: (ready, above) => isGemini(list[ready], list[above], biome),
       isListedLast: index => list[index].listedLast === true,
       backups: backups !== undefined,
+      ...(showing ? { limits: showing.limits } : {}),
       ...(play.length ? { length: play.length } : {}),
     });
-    const runs = new Map<number, SourceRun>();
     const runOf = (index: number): SourceRun => { let r = runs.get(index); if (!r) runs.set(index, r = {}); return r; };
     const name = (index: number) => `#${index + 1} ${list[index].title}`;
     // The Source a Release plays from: the one its grab fetched, or its first (a library hit needs no grab).
@@ -514,7 +608,7 @@ export async function playEntryFromCandidates(
     const check = (index: number): void => {
       // The check reads the file the Backend is told to play: the episode selector it is sent.
       const source = { ...played(index), episodePattern: filePattern, isSeasonPack: list[index].isSeasonPack, episodesInSeason };
-      runBackendCheck(backend.check, source, checks.signal)
+      runBackendCheck(backend.check, source, who, checks.signal)
         .then(result => {
           runOf(index).containerType = result.containerType;
           if (result.status === 'blocked') runOf(index).checkError = blockedCheckFailure(result);
@@ -537,6 +631,7 @@ export async function playEntryFromCandidates(
             else console.log(`${tag} ↪️ #${index + 1} ${played(index).indexerName}'s NZB is at fault alone: the Release's other Sources are kept`);
             alone = { left };
           }
+          if (isHealthyCheck(result)) showing?.healthy.set(sourceKey(list[index]), played(index));
           const sure = proved || runOf(index).namedSure;
           const length = result.videoLength !== undefined ? { length: result.videoLength } : {};
           post({ type: 'checked', index, verdict: isHealthyCheck(result) ? 'healthy' : result.status === 'blocked' ? 'blocked' : 'error', episodeOnly: result.episodeOnly === true, ...(sure ? { sure: true } : {}), ...length, ...alone });
@@ -550,6 +645,7 @@ export async function playEntryFromCandidates(
       const logPrefix = `${tag} [prepare #${index + 1}] `;
       const source = { nzbUrl: c.nzbUrl, title: c.title, contentType, episodePattern: filePattern, episodesInSeason, isSeasonPack: c.isSeasonPack, indexerName: c.indexerName };
       const options = {
+        ...who,
         logPrefix,
         timeoutMs: selectTimeoutMs(activeSet, contentType, c.isSeasonPack === true),
         pollIntervalMs: 250,
@@ -564,13 +660,15 @@ export async function playEntryFromCandidates(
         if (r.cancelled) return;
         await backend.probe(video, { logPrefix, title: c.title, source: c.indexerName });
         preparedAgain(video.videoPath);
+        clearVideoPathBroken(video.videoPath);
         if (r.cancelled) return;
         remember({ source: { ...c, sources: undefined }, play, ready: video });
         r.video = video;
         console.log(`${logPrefix}✅ Stream ready: ${named(c.title)}`);
         post({ type: 'prepared', index, videoPath: video.videoPath });
       } catch (err) {
-        if (err instanceof PrepareCancelledError || r.cancelled) return;
+        // A Source that fails for its own reason after the hunt was stopped is still marked.
+        if (err instanceof PrepareCancelledError || (r.cancelled && !isSourceFailure(err))) return;
         if (err instanceof GoesLastError) {
           // Nothing was uploaded and nothing failed: the hunt puts it last (its `last` line says beside what).
           post({ type: 'tooShort', index, length: err.length });
@@ -602,7 +700,7 @@ export async function playEntryFromCandidates(
     const lookUpAtGrab = async (index: number): Promise<void> => {
       const c = list[index];
       const answer = await (lookUpIn(c) ?? Promise.resolve<NameAnswer>({ verdict: 'unsure' }));
-      if (controller.signal.aborted) return;
+      if (asking.signal.aborted) return;
       if (answer.verdict === 'another') {
         runOf(index).skipped = true;
         console.log(`${tag} ⏭️ ${named(name(index))} skipped: its name is another title's, "${named(answer.other)}" (${answer.service})`);
@@ -627,7 +725,7 @@ export async function playEntryFromCandidates(
           const c = list[d.index];
           if (c.nameCheck === 'unsure' && !runOf(d.index).lookedUp && lookUpIn(c)) {
             runOf(d.index).lookedUp = true;
-            void lookUpAtGrab(d.index).then(() => { if (!controller.signal.aborted && !runOf(d.index).skipped) run(d); });
+            void lookUpAtGrab(d.index).then(() => { if (!asking.signal.aborted && !runOf(d.index).skipped) run(d); });
             return;
           }
           deferred.lastVettedUrl = c.nzbUrl;
@@ -636,13 +734,13 @@ export async function playEntryFromCandidates(
           const slow = setTimeout(() => post({ type: 'slow', index: d.index }), NZB_WAIT_MS);
           // A stop cuts the grab off: its answer is not wanted, so it is no failed grab. The Release's NZB comes
           // from its fastest indexer, or another's when that fetch fails.
-          grabRelease(c, { play, skips: indexer => walk.skips(indexer), logPrefix: `${tag} [grab #${d.index + 1}] `, stop: controller.signal })
+          grabRelease(c, { play, skips: indexer => walk.skips(indexer), logPrefix: `${tag} [grab #${d.index + 1}] `, stop: asking.signal })
             .finally(() => clearTimeout(slow))
             .then(({ source, refused }) => {
               runOf(d.index).source = source;
               post({ type: 'grabbed', index: d.index, refused });
             }, (err: Error) => {
-              if (controller.signal.aborted) return;
+              if (asking.signal.aborted && !isSourceFailure(err)) return;
               runOf(d.index).grabError = err;
               console.log(`${tag} ❌ Grab failed for ${named(name(d.index))}: ${err.message}`);
               post({ type: 'grabFailed', index: d.index, badSource: isSourceFailure(err), refused: refusedBy(err), linkGone: linkGone(err), left: indexersLeft(c, play) });
@@ -670,7 +768,7 @@ export async function playEntryFromCandidates(
         case 'settle': {
           const c = list[d.index];
           checks.abort();
-          deferred.hunt = { source: played(d.index), skipped: walk.skippedAbove(d.index) };
+          deferred.hunt = { source: played(d.index), skipped: walk.skippedAbove(d.index), release: c };
           if (d.via === 'library') {
             const data = hits.get(d.index)!;
             console.log(`${tag} 📚 Library hit — ${named(c.title)} [${c.indexerName}]`);
@@ -681,6 +779,7 @@ export async function playEntryFromCandidates(
             console.log(`${tag} ✅ Resolved in ${seconds()}s — ${named(c.title)} [${played(d.index).indexerName}]`);
             sessionResolve(runOf(d.index).video!, c.title);
           }
+          checkPieces(sessionKey, deferred);
           return;
         }
         case 'backup': {
@@ -720,21 +819,20 @@ export async function playEntryFromCandidates(
           const c = list[d.index];
           failedFor(play, c); // and a way Search memory holds that found it is forgotten
           // A gone link, or a Source the check blocked, is bad for every episode: the mark is the Source's.
-          if (d.cause === 'grab') remember({ source: c, play, dead: runOf(d.index).grabError!, everyEpisode: true });
-          else if (d.cause === 'check') remember({ source: c, play, dead: runOf(d.index).checkError!, everyEpisode: true });
-          // A pack blocked on its wanted episode is remembered for that episode only, as a prepare failure is.
-          else if (d.cause === 'check-episode') remember({ source: c, play, dead: runOf(d.index).checkError! });
-          else {
-            const dead = runOf(d.index).prepareError!;
-            remember({ source: { ...c, size: runOf(d.index).video?.videoSize || c.size }, play, dead, everyEpisode: isBadGrab(dead) });
-          }
+          // A pack blocked on its wanted episode is remembered for that episode only, as a prepare failure is
+          // (isBadForEveryEpisode: one rule, a clicked entry's marks too).
+          const r = runOf(d.index);
+          const dead = d.cause === 'grab' ? r.grabError! : d.cause === 'prepare' ? r.prepareError! : r.checkError!;
+          remember({ source: d.cause === 'prepare' ? { ...c, size: r.video?.videoSize || c.size } : c, play, dead, everyEpisode: isBadForEveryEpisode(dead) });
           return;
         }
       }
     };
 
-    // A stop (a newer list request, a settings change) ends the Walk at once, its checks with it.
-    controller.signal.addEventListener('abort', () => { checks.abort(); post({ type: 'stop' }); }, { once: true });
+    // A stop (a newer list request, a settings change) ends the Walk at once, its checks with it. The player leaving
+    // lets a copy being prepared finish.
+    asking.signal.addEventListener('abort', () => { checks.abort(); post({ type: 'stop', finish: !controller.signal.aborted }); }, { once: true });
+    controller.signal.addEventListener('abort', () => post({ type: 'stop' }), { once: true });
     // Late Sources: put in the list where the Walk takes them, the library hits after them moved along.
     const insert = (at: number, late: RegenerationCandidate[]) => {
       if (late.length === 0) return;
@@ -743,7 +841,7 @@ export async function playEntryFromCandidates(
       post({ type: 'more', at, count: late.length });
     };
     const takeLate = (whole: RegenerationCandidate[], from = 'a slower indexer') => {
-      if (walk.done) return;
+      if (walk.done || asking.signal.aborted) return;
       const ordered = sureFirst(inHuntOrder(play, whole));
       const place = placesOf(ordered);
       const fresh = mergeLate(list, ordered);
@@ -780,6 +878,10 @@ export async function playEntryFromCandidates(
       if (fresh.length > 0) console.log(`${tag} ➕ ${fresh.length} late Source(s) from ${from} joined the Walk`);
     };
 
+    own.passBy = source => {
+      const index = list.findIndex(c => sourceKey(c) === source);
+      if (index >= 0) post({ type: 'passBy', index });
+    };
     for (const d of walk.start()) run(d);
     if (walk.done) finish();
     if (more) {
@@ -788,6 +890,7 @@ export async function playEntryFromCandidates(
       more.then(whole => takeLate(whole)).catch(notTaken)
         .finally(() => { if (!walk.done) post({ type: 'closed' }); });
     }
+    unwatch = late?.(whole => takeLate(whole));
     await finished;
 
     // ── Summary ──────────────────────────────────────────────────
@@ -825,19 +928,25 @@ export async function playEntryFromCandidates(
     sessionReject(err instanceof Error ? err : new Error(String(err)));
   } finally {
     checks.abort();
-    activeSessions.delete(sessionKey);
-    claimedSessions.delete(sessionKey);
+    unwatch?.();
+    if (activeSessions.get(sessionKey) === own) {
+      activeSessions.delete(sessionKey);
+      claimedSessions.delete(sessionKey);
+      presses.delete(sessionKey);
+    }
     // A run that ends with nothing to play settles its session whatever the way out (an early end such as every
     // Source remembered dead, or a stop), so a press waiting on it goes on at once. Settling twice does nothing.
     if (deferred.resolvedData === undefined) {
-      sessionReject(controller.signal.aborted ? new Error('Play entry stopped') : nothingToPlay('The Play entry found no Source to play'));
+      sessionReject(asking.signal.aborted ? new Error('Play entry stopped') : nothingToPlay('The Play entry found no Source to play'));
     }
     // Persist end-of-pipeline state — captures final backup arrays + lastVettedUrl
     // so a Play entry click after addon restart can serve from the vetted backups.
     saveSessionsToDisk();
     // A session that found nothing to play is dropped at once, so the next press of the Play entry checks again
     // (dead Sources stay remembered and are skipped).
-    if (deferred.resolvedData === undefined && sessionPromises.get(sessionKey) === deferred) {
+    if (sessionPromises.get(sessionKey) !== deferred) {
+      // Dropped meanwhile: its video was gone, and another hunt has the title.
+    } else if (deferred.resolvedData === undefined) {
       sessionPromises.delete(sessionKey);
       saveSessionsToDisk();
     } else {
@@ -845,6 +954,7 @@ export async function playEntryFromCandidates(
       const timer = setTimeout(() => {
         sessionPromises.delete(sessionKey);
         cleanupTimers.delete(sessionKey);
+        endPieceChecks(key => key === sessionKey);
         saveSessionsToDisk();
       }, SESSION_TTL_MS);
       cleanupTimers.set(sessionKey, timer);

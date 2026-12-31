@@ -252,7 +252,7 @@ test('a big hole found before the video is remembered as ready is not lost: it i
   // The first byte a prepare reads starts the Reactor's check ahead, so its notice can come before the play goes on.
   const source = film('Boundary.Early.2026');
   await captureLogs(async () => {
-    const video = await backend.prepare(source);
+    const video = await backend.prepare(source, { lane: 'blocking' });
     await until(reactor.heard, 'backend listens to reactor notices');
     t.mock.timers.enable({ apis: ['setTimeout'] });
     reactor.notice({ type: 'big_hole', copy: video.videoPath, missing: 5, at: 50, of: 100 });
@@ -304,9 +304,11 @@ function yencEncode(id: string, data: Buffer, offset: number, totalSize: number)
 
 test('real Rust kaiju-distributor binary + KaijuBackend: 4, 5, 6 consecutive 430s end-to-end', { timeout: 60_000, skip: RUST.skip }, async () => {
   const PIECE = 1024;
-  const PIECES = 20;
+  // Large enough (> default 300-piece gate) that consecutive unchecked pieces remain after prepare for check-ahead to probe.
+  const PIECES = 2000;
   const TOTAL = PIECE * PIECES;
   const missingSet = new Set<string>();
+  const askedByStat = new Set<string>();
   const pieceData = Buffer.alloc(PIECE, 0x41);
 
   const nntp = net.createServer(sock => {
@@ -324,6 +326,7 @@ test('real Rust kaiju-distributor binary + KaijuBackend: 4, 5, 6 consecutive 430
         else if (line.startsWith('STAT ') || line.startsWith('BODY ')) {
           const [verb, rawId] = line.split(' ');
           const id = rawId.replace(/^<|>$/g, '');
+          if (verb === 'STAT') askedByStat.add(id);
           if (missingSet.has(id)) {
             sock.write('430 no such article\r\n');
           } else if (verb === 'STAT') {
@@ -376,16 +379,45 @@ test('real Rust kaiju-distributor binary + KaijuBackend: 4, 5, 6 consecutive 430
       const tag = `real-gone-${gone}`;
       const source = { nzbUrl: `http://127.0.0.1:${nzbPort}/${tag}.nzb`, title: `Real.Gone.${gone}.2026`, indexerName: 'RealIdx' };
       // Prepare while all articles are present (so gate passes cleanly).
-      const prepared = await realBackend.prepare(source);
+      missingSet.clear();
+      askedByStat.clear();
+      const prepared = await realBackend.prepare(source, { lane: 'blocking' });
       remember({ source, ready: prepared });
 
-      // Inject `gone` consecutive 430s at pieces 10..(10 + gone - 1) AFTER prepare, before streaming!
-      missingSet.clear();
-      for (let i = 10; i < 10 + gone; i++) missingSet.add(`${tag}-p-${i}@x`);
+      // Inject `gone` consecutive 430s in a run the gate did not already verify (the gate's answers are remembered).
+      let holeAt = -1;
+      for (let i = 100; i + gone < PIECES; i++) {
+        let unchecked = true;
+        for (let k = 0; k < gone; k++) {
+          if (askedByStat.has(`${tag}-p-${i + k}@x`)) {
+            unchecked = false;
+            break;
+          }
+        }
+        if (unchecked) {
+          holeAt = i;
+          break;
+        }
+      }
+      assert.ok(holeAt >= 100, `found ${gone} consecutive pieces outside the gate`);
+      for (let i = holeAt; i < holeAt + gone; i++) missingSet.add(`${tag}-p-${i}@x`);
 
       const beforeCount = realNotices.length;
       const endStream = videoSending(prepared.videoPath);
-      await realBackend.probe(prepared); // Triggers piece 0 read -> starts Rust check_ahead!
+      // Open a real viewer stream (with `biome`), which starts Rust check_ahead (unwatched probes do not).
+      const req = realBackend.mediaRequest(prepared.videoPath);
+      await new Promise<void>((resolve, reject) => {
+        const clientReq = http.request({
+          socketPath: req.socketPath,
+          path: `${req.url.pathname}?biome=tv-1`,
+          headers: { Range: 'bytes=0-0' },
+        }, res => {
+          res.resume();
+          res.on('end', () => (res.statusCode === 200 || res.statusCode === 206 ? resolve() : reject(new Error(`stream status ${res.statusCode}`))));
+        });
+        clientReq.on('error', reject);
+        clientReq.end();
+      });
 
       // Wait until Rust check-ahead finishes checking every piece of this copy (`ahead + read + missing === PIECES`).
       const deadline = Date.now() + 10_000;

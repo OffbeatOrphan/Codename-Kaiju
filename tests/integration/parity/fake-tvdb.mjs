@@ -8,7 +8,7 @@
 // also answers those as captured: search by IMDb id, a show's or film's extended record and translations, a show's
 // episodes pages; a show a scenario adds under the same IMDb id comes first. A request the captures do not hold for a
 // captured show or film answers 500 naming it: capture it.
-// Contract: { url, key, addShow(imdbId, name, episodes[{ season, episode, aired, absolute? }], native?, aliases?), addShowById(id, name, episodes)
+// Contract: { url, key, addShow(imdbId, name, episodes[{ season, episode, aired, absolute?, name?, runtime? (minutes; null: none) }], native?, aliases?), addShowById(id, name, episodes)
 // (a show found only by its TVDB ID), addTranslation(imdbId, language, name), addNamesake(name, year)
 // (TVDB's search by name finds another show of that name), holdSearch(ms) (its search by name answers that late; 0 at
 // once), holdTranslation(ms) (an added show's English name likewise), hide(imdbId) (TVDB finds no show
@@ -50,7 +50,7 @@ function searchRecord({ id, name, year, translations = {} }) {
 /** An episode as real TVDB writes it in a series' episodes page, synthetic values. */
 function episodeRecord(show, e, i) {
   return {
-    id: show.id * 100 + i, seriesId: show.id, name: `Episode ${e.episode}`, aired: e.aired, runtime: 45,
+    id: show.id * 100 + i, seriesId: show.id, name: e.name ?? `Episode ${e.episode}`, aired: e.aired, runtime: e.runtime === undefined ? 45 : e.runtime,
     nameTranslations: ['eng'], overview: null, overviewTranslations: [], image: null, imageType: null, isMovie: 0,
     seasons: null, number: e.episode, absoluteNumber: e.absolute ?? 0, seasonNumber: e.season, lastUpdated: '2026-11-23 00:00:00',
     finaleType: null, year: e.aired.slice(0, 4),

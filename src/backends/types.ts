@@ -61,7 +61,15 @@ export interface BackendSource {
   nzbHoles?: NzbHole[];
 }
 
-export interface PrepareOptions {
+/** Who waits for a prepare or a check. Every caller says it. */
+export interface WhoWaits {
+  lane: ReactorLane;
+  /** Aborts when a viewer comes to wait for work that began for nobody: what is under way is raised, and what is asked
+   *  for after it is a viewer's. */
+  pressed?: AbortSignal;
+}
+
+export interface PrepareOptions extends WhoWaits {
   logPrefix?: string;
   /** How long to wait for the Backend job, in ms. 0 = no limit. */
   timeoutMs?: number;
@@ -80,8 +88,6 @@ export interface PrepareOptions {
   password?: string;
   /** Known NZB holes forwarded to the Yamata Reactor on prepare. */
   nzbHoles?: NzbHole[];
-  /** Priority lane for Yamata Reactor NNTP calls (default 'blocking'). */
-  lane?: ReactorLane;
   /** Biome identifier (manifestKey) for per-Biome limits. */
   biome?: string;
 }
@@ -127,6 +133,8 @@ export interface BackendHealth {
   open: number;
   busy: number;
   plan: number;
+  /** On how many of the plan's connections the check of every piece before a press asks. */
+  playback: number;
   playing: number;
   loginError: string;
 }
@@ -147,14 +155,14 @@ export interface Backend {
    * The Play-time check, made by the Backend itself on its own connections. A healthy Source's prepare then finds the
    * work done. Throws as prepare does; `stop` ends it.
    */
-  check?(source: BackendSource, opts?: { stop?: AbortSignal; logPrefix?: string }): Promise<CheckedSource>;
+  check?(source: BackendSource, opts: WhoWaits & { stop?: AbortSignal; logPrefix?: string }): Promise<CheckedSource>;
 
   /**
    * Prepare: hand the Source to the Backend and wait until its video is found.
    * Does not probe. Throws a Source failure (see isSourceFailure) when the
    * Source is bad, or another error when the Backend is unreachable/misconfigured.
    */
-  prepare(source: BackendSource, opts?: PrepareOptions): Promise<PreparedVideo>;
+  prepare(source: BackendSource, opts: PrepareOptions): Promise<PreparedVideo>;
 
   /** Probe: confirm the first byte is servable. Throws a Source failure for 404/410, 5xx and timeouts; a 400 or a refused/dropped connection is a plain error. */
   probe(video: PreparedVideo, opts?: ProbeOptions): Promise<void>;
@@ -192,6 +200,10 @@ export interface Backend {
 
   /** Hear each hole the Backend finds ahead of a video that plays (`copy` is its mediaPath). Returns the listener's end. Optional. */
   onNotice?(listener: (n: DistributorNotice) => void): () => void;
+
+  /** This video would play: have every piece of it checked, behind everything else. Returns the check's end; a big hole
+   *  found until then marks the video dead only at that end. Optional. */
+  checkEveryPiece?(videoPath: string, release: { title: string; indexer?: string }): () => void;
 
   /** Provider pool health snapshot for Status connections. Optional. */
   reactorHealth?(): Promise<BackendHealth | null>;

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::Client;
 use crate::downloads::{Downloads, Permit, Request};
-use crate::pool::Pool;
+use crate::pool::Command;
 
 /// Bound speculative work even for very large configured connection limits.
 const MAX_CHECKS: usize = 256;
@@ -123,19 +123,17 @@ impl Client {
             }
             let providers = self.snapshot();
             let active = Self::active_level(&providers);
-            let permits = Self::sum_permits(
-                &active,
-                Downloads::background_total_permits,
-                Pool::background_total_permits,
-            );
+            let permits = Self::sum_permits(&active, Downloads::background_total_permits, |p| {
+                p.background_total_permits() / p.room.cost(Command::Stat)
+            });
             let total_connections = Self::sum_permits(&active, Downloads::total_permits, |p| {
                 // The permit pass synced the throttle. Divide before applying
                 // a shared budget, which may be smaller than a single depth.
-                p.admission().total_permits() / p.pipeline_depth()
+                p.admission().total_permits() / p.room.places()
             });
             let background_connections =
                 Self::sum_permits(&active, Downloads::background_total_permits, |p| {
-                    p.admission().background_total_permits() / p.pipeline_depth()
+                    p.admission().background_total_permits() / p.room.places()
                 });
             let streaming = self.checks.streaming.get().is_some_and(|f| f());
             self.checks.slots.update_limits(

@@ -7,7 +7,8 @@
  *
  * Databases:
  *  1. Fribb anime-lists     — Primary cross-reference (MAL↔Kitsu↔AniDB↔AniList↔IMDB↔TMDB↔TVDB)
- *  2. Manami DB              — Titles, synonyms, year
+ *  2. Anime names list       — Titles, synonyms, year: Manami's anime-offline-database, continued by cedya77 since
+ *                              Manami's stopped on 2026-07-04; "manami" stays its name in the code and the ways
  *  3. Kitsu-IMDB Mapping     — Kitsu→IMDB with season/episode offsets
  *  4. Anitrakt Movies        — MAL→Trakt movie mappings with TMDB/IMDB
  *  5. Anitrakt TV            — MAL→Trakt TV with season info, split-cour
@@ -43,8 +44,8 @@ const SOURCES = {
   animeLists: 'https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml',
 } as const;
 
-// Manami uses GitHub releases, URL includes a dated tag
-const MANAMI_RELEASES_API = 'https://api.github.com/repos/manami-project/anime-offline-database/releases/latest';
+// The anime names list comes as GitHub releases, URL includes a dated tag
+const MANAMI_RELEASES_API = 'https://api.github.com/repos/cedya77/anime-offline-database/releases/latest';
 
 // ─── In-memory indexes (keyed by ID for O(1) lookup) ───────────────────────
 // Wrapped in a single object for atomic swap during daily refresh.
@@ -203,6 +204,9 @@ function extractIdFromUrl(url: string, service: string): number | undefined {
   return match ? parseInt(match[1], 10) : undefined;
 }
 
+/** The anime names list as saved: its entries, the release they came in and the day it was made. */
+interface ManamiList { release?: string; lastUpdate?: string; data: ManamiEntry[] }
+
 function indexManami(entries: ManamiEntry[], idx: AnimeIndexes): number {
   for (const e of entries) {
     for (const src of e.sources) {
@@ -302,14 +306,35 @@ async function loadAndIndex<T>(
   }
 }
 
-async function getManamiUrl(): Promise<string | null> {
+async function getManamiRelease(): Promise<{ tag: string; url: string } | null> {
   try {
     const res = await axios.get(MANAMI_RELEASES_API, { timeout: 10000 });
     const asset = res.data?.assets?.find((a: any) => a.name === 'anime-offline-database-minified.json');
-    return asset?.browser_download_url || null;
+    return asset?.browser_download_url ? { tag: res.data.tag_name, url: asset.browser_download_url } : null;
   } catch {
     return null;
   }
+}
+
+/** The newest release of the anime names list; null when it cannot be had or holds no entries, so the saved copy is used. */
+async function downloadManamiList(): Promise<ManamiList | null> {
+  const release = await getManamiRelease();
+  const raw = release && await downloadJson<ManamiList>(release.url, 'Anime names list');
+  if (!release || !raw) return null;
+  if (!Array.isArray(raw.data) || raw.data.length === 0) {
+    console.warn(`⚠️  Anime names list: release ${release.tag} holds no entries, so it is not used`);
+    return null;
+  }
+  return { release: release.tag, lastUpdate: raw.lastUpdate, data: raw.data };
+}
+
+/** Index the anime names list, downloaded or saved (an older saved copy is only its entries). The log says which release
+ *  it is and from when, so a list that stops being published is seen. */
+function indexManamiList(list: ManamiList | ManamiEntry[], idx: AnimeIndexes): number {
+  const { release, lastUpdate, data } = Array.isArray(list) ? { data: list } as ManamiList : list;
+  if (!Array.isArray(data)) throw new Error('it holds no entries');
+  console.log(`   📅 Anime names list: ${release ? `release ${release}` : 'an unknown release'} of ${lastUpdate ?? 'an unknown date'}`);
+  return indexManami(data, idx);
 }
 
 // ─── Public API ─────────────────────────────────────────────────────────────
@@ -325,15 +350,7 @@ export async function initAnimeDatabase(): Promise<void> {
       () => downloadJson<FribbRawEntry[]>(SOURCES.fribb, 'Fribb'),
       indexFribb, 'fribb', newDb),
 
-    loadAndIndex('Manami', 'manami.json',
-      async () => {
-        const url = await getManamiUrl();
-        if (!url) return loadFromDisk<{ data: ManamiEntry[] }>('manami.json') as any;
-        const raw = await downloadJson<{ data: ManamiEntry[] }>(url, 'Manami');
-        return raw?.data || null;
-      },
-      (data: any, idx) => indexManami(Array.isArray(data) ? data : data, idx),
-      'manami', newDb),
+    loadAndIndex<ManamiList | ManamiEntry[]>('Anime names list', 'manami.json', downloadManamiList, indexManamiList, 'manami', newDb),
 
     loadAndIndex('Kitsu-IMDB', 'kitsu-imdb.json',
       () => downloadJson<KitsuImdbEntry[]>(SOURCES.kitsuImdb, 'Kitsu-IMDB'),

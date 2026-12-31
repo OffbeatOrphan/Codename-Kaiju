@@ -1,5 +1,6 @@
 // The fake offline anime lists must answer as GitHub does for them. tests/fixtures/anime-lists/ holds the real lists
-// downloaded on 2026-12-01, trimmed to the entries of the 10 anime proof titles (README there), Manami's latest-release
+// downloaded on 2026-12-01 (the anime names list on 2026-12-30), trimmed to the entries of the 10 anime proof titles
+// (README there), the names list's latest-release
 // reply and GitHub's not-found answers: each list is served as downloaded, and the release reply and the not-found
 // answers keep the captured status and layout.
 // Run: npm run test:unit
@@ -33,9 +34,9 @@ for (const [real, file] of LISTS) {
   });
 }
 
-test('Manami\'s latest release: the captured layout, and its minified download served', async () => {
+test('the anime names list\'s latest release: the captured layout, and its minified download served', async () => {
   const captured = JSON.parse(fixture('manami-releases-latest.json'));
-  const res = await fetch(fake.rewrite('https://api.github.com/repos/manami-project/anime-offline-database/releases/latest'));
+  const res = await fetch(fake.rewrite('https://api.github.com/repos/cedya77/anime-offline-database/releases/latest'));
   const body = (await res.json()) as { assets: { name: string; browser_download_url: string }[] };
   assert.equal(res.status, captured.status);
   assertLayout(body, captured.body);
@@ -54,7 +55,7 @@ test('a raw file GitHub does not have: its 404 text', async () => {
 
 test('a GitHub API path it does not have: its 404 JSON', async () => {
   const captured = JSON.parse(fixture('github-api-not-found.json'));
-  const res = await fetch(fake.rewrite('https://api.github.com/repos/manami-project/anime-offline-database/releases/no-such'));
+  const res = await fetch(fake.rewrite('https://api.github.com/repos/cedya77/anime-offline-database/releases/no-such'));
   assert.equal(res.status, captured.status);
   assertLayout(await res.json(), captured.body);
 });

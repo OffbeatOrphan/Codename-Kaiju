@@ -218,9 +218,9 @@ const scenarios = [
     }),
   },
   {
-    // A clicked list entry that fails walks on down the list; at play, the other show's episode below it
+    // Pulse Hunt takes over from a clicked list entry that fails; at play, the other show's episode
     // is looked up before it is tried, and skipped.
-    name: "at play: a clicked entry that fails walks on, and skips another show's episode below it: nothing plays",
+    name: "at play: Pulse Hunt takes over from a clicked entry that fails, and skips another show's episode: nothing plays",
     run: w => withSetting(w, 'at-play', async () => {
       const { id, sources: [right, other] } = offerShow(w, 'Codename Kaiju Pick Ward', [
         { tag: 'pickright', title: 'Codename.Kaiju.Pick.Ward.S01E02.1080p.WEB.H264-CKRIGHT', dead: true },
@@ -232,7 +232,7 @@ const scenarios = [
       const { result: r, lines } = await withLogs(() => play(entry.url));
       assertFailureVideo(r);
       assert.equal(grabbed(w, other.tag), 0, 'the other show\'s episode is never grabbed');
-      assert.ok(lines.some(l => l.includes('Skipped') && l.includes('"Codename Kaiju Pick Ward 1900s" (TVDB)')), `the walk says why: ${lines.filter(l => l.includes('1900s')).join('\n')}`);
+      assert.ok(lines.some(l => l.includes('skipped') && l.includes('"Codename Kaiju Pick Ward 1900s" (TVDB)')), `the walk says why: ${lines.filter(l => l.includes('1900s')).join('\n')}`);
     }),
   },
   {

@@ -11,6 +11,7 @@ import { Router } from 'express';
 import type { Config } from '../types.js';
 import { withoutPicks } from '../config/resultsSettings.js';
 import { entryStylePreviews } from '../addon/entryStylePreview.js';
+import { SLOW_CLICK } from '../play/timeoutDefaults.js';
 
 interface SettingsDeps {
   config: Config;
@@ -30,7 +31,10 @@ function buildConfigResponse(config: Config) {
     detailedLog: config.detailedLog,
     // Only the saved settings: the wait times and the Sources checked at once are env only. The name lookup: when
     // odd Source names are looked up, before the list or at play.
-    play: { whenToResolve: config.play?.whenToResolve, oddNamesLookedUp: config.play?.oddNamesLookedUp },
+    play: {
+      whenToResolve: config.play?.whenToResolve, oddNamesLookedUp: config.play?.oddNamesLookedUp,
+      clickedFails: config.play?.clickedFails, slowClickSeconds: config.play?.slowClickSeconds,
+    },
     // What the Ambush costs, for the Playback page's switch: the NZBs it grabs a title, the Sources checked
     // at once (env only). Read only, and outside play so a save that sends the group back can't store it.
     headStartDownloads: config.play?.candidateCount,
@@ -39,9 +43,10 @@ function buildConfigResponse(config: Config) {
 
 const WHEN_TO_RESOLVE = ['on-results', 'on-tile-selection'];
 const ODD_NAMES_LOOKED_UP = ['before-list', 'at-play'];
+const CLICKED_FAILS = ['pulse-hunt', 'stop'];
 
 /**
- * What a page's save may change: the entry style, the Ambush, the name lookup's setting and Field Notes. Anything else an old page sends is not saved, the old Results page's three settings among it. Refused in words when the Ambush's value isn't one Codename: Kaiju has.
+ * What a page's save may change: the entry style, the Ambush, the name lookup's setting, what a clicked entry that fails or is slow does, and Field Notes. Anything else an old page sends is not saved, the old Results page's three settings among it. Refused in words when the Ambush's value isn't one Codename: Kaiju has.
  */
 function pageSave(body: unknown): Record<string, unknown> {
   const b: Record<string, unknown> = body && typeof body === 'object' ? { ...(body as Record<string, unknown>) } : {};
@@ -51,7 +56,7 @@ function pageSave(body: unknown): Record<string, unknown> {
     if (typeof b.detailedLog !== 'boolean') throw new Error('Field Notes is on or off (true or false).');
     out.detailedLog = b.detailedLog;
   }
-  const play = (b.play ?? {}) as { whenToResolve?: unknown; oddNamesLookedUp?: unknown };
+  const play = (b.play ?? {}) as { whenToResolve?: unknown; oddNamesLookedUp?: unknown; clickedFails?: unknown; slowClickSeconds?: unknown };
   const saved: Record<string, unknown> = {};
   if (play.whenToResolve !== undefined) {
     if (!WHEN_TO_RESOLVE.includes(play.whenToResolve as string)) throw new Error('The Ambush is on (on-results) or off (on-tile-selection).');
@@ -60,6 +65,15 @@ function pageSave(body: unknown): Record<string, unknown> {
   if (play.oddNamesLookedUp !== undefined) {
     if (!ODD_NAMES_LOOKED_UP.includes(play.oddNamesLookedUp as string)) throw new Error('Source names are checked before the list (before-list) or at play (at-play).');
     saved.oddNamesLookedUp = play.oddNamesLookedUp;
+  }
+  if (play.clickedFails !== undefined) {
+    if (!CLICKED_FAILS.includes(play.clickedFails as string)) throw new Error('When a clicked entry fails, Pulse Hunt takes over (pulse-hunt) or nothing else plays (stop).');
+    saved.clickedFails = play.clickedFails;
+  }
+  if (play.slowClickSeconds !== undefined) {
+    const s = play.slowClickSeconds;
+    if (!Number.isInteger(s) || (s as number) < 0 || (s as number) > SLOW_CLICK.maxSeconds) throw new Error(`The time a clicked entry gets alone is a whole number of seconds from 0 to ${SLOW_CLICK.maxSeconds}.`);
+    saved.slowClickSeconds = s;
   }
   if (Object.keys(saved).length > 0) out.play = saved;
   return out;

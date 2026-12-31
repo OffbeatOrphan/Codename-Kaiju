@@ -744,6 +744,14 @@ export function oddNameQuery(release: string, title: FlowTitle): { name: string;
   return { name, kind: title.type, ...(year !== undefined ? { year } : {}) };
 }
 
+/** Whether an odd name's release says another year, season or episode than the title's (`saysAnother`; a film's year is the
+ *  one after the name looked up, whichever name that is, and may be one off): that a service gives its name for the title
+ *  is then no proof. */
+export function oddNameSaysAnother(release: string, title: FlowTitle): boolean {
+  const said = oddNameQuery(release, title)?.year, year = Number(title.year?.slice(0, 4));
+  return (said !== undefined && !!year && Math.abs(said - year) > 1) || saysAnother(release, title);
+}
+
 /** The Play entry's Walk order: the sure Sources first, those Search memory's way found before the rest, then the
  *  maybe ones, and last the odd names the name lookup left unsure, each in list order. A Source with no mark (a
  *  list from before Search Flow) counts as sure, so an old list keeps its order. */

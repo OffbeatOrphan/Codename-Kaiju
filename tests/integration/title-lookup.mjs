@@ -32,8 +32,8 @@ async function withTvdb(w, fn) {
 
 const LIST_DOWNLOADS = [
   'https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-full.json',
-  'https://api.github.com/repos/manami-project/anime-offline-database/releases/latest',
-  'https://github.com/manami-project/anime-offline-database/releases/download/2026-27/anime-offline-database-minified.json',
+  'https://api.github.com/repos/cedya77/anime-offline-database/releases/latest',
+  'https://github.com/cedya77/anime-offline-database/releases/download/2026-50/anime-offline-database-minified.json',
   'https://raw.githubusercontent.com/TheBeastLT/stremio-kitsu-anime/master/static/data/imdb_mapping.json',
   'https://raw.githubusercontent.com/rensetsu/db.trakt.extended-anitrakt/main/json/output/movies_ex.json',
   'https://raw.githubusercontent.com/rensetsu/db.trakt.extended-anitrakt/main/json/output/tv_ex.json',

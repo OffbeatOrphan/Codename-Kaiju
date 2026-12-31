@@ -30,7 +30,7 @@ export const PLAYING_FILE = path.join(path.dirname(CONFIG_FILE), 'playing');
 export interface DistributorSettings {
   piece_inflight?: number;
   stat_inflight?: number;
-  send_threshold?: number;
+  check_ahead_inflight?: number;
   gate_threshold?: number;
   slow_copy_sec?: number;
   gate_wait_sec?: number;
@@ -82,6 +82,10 @@ export interface ConfigData {
     whenToResolve?: 'on-results' | 'on-tile-selection';
     /** When odd names are looked up: before the list goes out (the default) or when a Source is about to play. */
     oddNamesLookedUp?: 'before-list' | 'at-play';
+    /** A clicked entry that fails: Pulse Hunt takes over (the default), or nothing else plays. */
+    clickedFails?: 'pulse-hunt' | 'stop';
+    /** The seconds a clicked entry is waited for alone before Pulse Hunt's next Source is prepared beside it (0: always alone). */
+    slowClickSeconds?: number;
   };
 }
 

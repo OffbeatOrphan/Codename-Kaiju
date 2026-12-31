@@ -2,9 +2,13 @@
 // A link the indexer took down (a 404, or an error payload with code 300) is that indexer's Source alone: the
 // Release's Source on the next indexer is fetched. A refusal (429) names the indexer, and the Source stays alive.
 // Run: npm run test:unit
-import { test, after } from 'node:test';
+import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import type dns from 'node:dns';
 import http from 'node:http';
+import { configData } from '../../src/config/index.ts';
+import { lineTimes } from '../../src/indexers/lineDown.ts';
+import { indexerDns } from '../../src/localAddress.ts';
 import { grabRelease, ReleaseGrabError } from '../../src/play/releaseGrab.ts';
 import { recall } from '../../src/play/sourceMemory.ts';
 import { isSourceFailure } from '../../src/backends/types.ts';
@@ -84,4 +88,29 @@ test('a refusal names the indexer and leaves the Source alive; refused everywher
   assert.ok(err instanceof ReleaseGrabError, String(err));
   assert.deepEqual(err.refused, [`A${run}-${n}`, `B${run}-${n}`]);
   assert.equal(isSourceFailure(err), false);
+});
+
+test('the internet line stays down: a Release\'s Sources there are waited for once, and its Source at home is fetched', async () => {
+  const usual = { ...lineTimes };
+  Object.assign(lineTimes, { longestMs: 60, nextLookMs: 20 });
+  const looked: string[] = [];
+  const names = mock.method(indexerDns, 'lookup', ((name: string, _options: unknown, done: (e: Error) => void) => {
+    looked.push(name);
+    done(Object.assign(new Error('no such name'), { code: 'ENOTFOUND' }));
+  }) as typeof dns.lookup);
+  const net = ['Net1', 'Net2'].map(name => `${name}-${run}`);
+  for (const name of net) configData.indexers.push({ name, url: `http://${name.toLowerCase()}.test/api`, apiKey: 'k', enabled: true, local: false });
+  try {
+    const home = release('/ok', '/ok').sources[0];
+    const sources = [...net.map((indexerName, i) => ({ ...home, indexerName, nzbUrl: `http://nzbs${i + 1}.test/${n}.nzb` })), home];
+    const { out, err } = await grab({ ...sources[0], sources });
+    assert.equal(err, undefined, String(err));
+    assert.equal(out?.source.indexerName, home.indexerName);
+    assert.deepEqual(out?.refused, net, 'none on the line that is down is asked again');
+    assert.ok(looked.includes('nzbs1.test') && !looked.includes('nzbs2.test'), looked.join(', '));
+  } finally {
+    names.mock.restore();
+    configData.indexers = configData.indexers.filter(i => !net.includes(i.name));
+    Object.assign(lineTimes, usual);
+  }
 });

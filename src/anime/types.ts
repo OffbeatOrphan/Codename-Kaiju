@@ -83,7 +83,7 @@ export interface KitsuImdbEntry {
   nonImdbEpisodes?: number[];
 }
 
-// Manami anime-offline-database entry
+// An entry of the anime names list (anime-offline-database: Manami's, continued by cedya77)
 export interface ManamiEntry {
   sources: string[];
   title: string;

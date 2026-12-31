@@ -136,7 +136,7 @@ async fn big_hole_threshold_4_5_6_consecutive_430s_on_default_setting() {
         }
 
         let mut notices = Notices::listen(&world).await;
-        let first = world.part("f", "0-999").await;
+        let first = world.part("f?biome=tv", "0-999").await;
         assert_eq!(first.status, 206);
         same(&first.body, &film_bytes[0..1000], "first piece");
 
@@ -144,7 +144,7 @@ async fn big_hole_threshold_4_5_6_consecutive_430s_on_default_setting() {
         wait_missing(&world, gone).await;
 
         // Active stream finishes reading intact regions uninterrupted even after big_hole.
-        let tail = world.part("f", "90000-90999").await;
+        let tail = world.part("f?biome=tv", "90000-90999").await;
         assert_eq!(tail.status, 206);
         same(&tail.body, &film_bytes[90_000..91_000], "tail after hole");
     }
@@ -204,7 +204,7 @@ async fn wrap_around_merge_crosses_big_hole_threshold_once() {
     world.provider.fault("f-60@x", Fault::Refused);
 
     let mut notices = Notices::listen(&world).await;
-    let first = world.part("f", "0-999").await;
+    let first = world.part("f?biome=tv", "0-999").await;
     assert_eq!(first.status, 206);
 
     // 56..59 (4 missing) + 60 (Unsure) + 61 (5th missing across Unsure) => hole at 56, big_hole at 56.
@@ -235,7 +235,7 @@ async fn corrupt_middle_piece_merging_two_small_holes_emits_big_hole_once() {
     world.provider.fault("f-54@x", Fault::Corrupt);
 
     let mut notices = Notices::listen(&world).await;
-    let first = world.part("f", "0-999").await;
+    let first = world.part("f?biome=tv", "0-999").await;
     assert_eq!(first.status, 206);
 
     // Check-ahead sees two separate 4-piece holes: no big_hole yet.
@@ -243,7 +243,7 @@ async fn corrupt_middle_piece_merging_two_small_holes_emits_big_hole_once() {
     wait_missing(&world, 8).await;
 
     // Now streaming reads across piece 54 (corrupt BODY -> pieces.hole(54)), merging 50..53 + 54 + 55..58 into 9 missing!
-    let mid = world.part("f", "53000-55999").await;
+    let mid = world.part("f?biome=tv", "53000-55999").await;
     assert_eq!(mid.status, 206);
     assert_eq!(
         notices.all().await,
@@ -270,7 +270,7 @@ async fn a_piece_first_unsure_then_there_then_missing_still_makes_a_big_hole() {
         let late = Fault::Late(Duration::from_millis(600));
         world.provider.fault("f-53@x", late);
         let mut notices = Notices::listen(&world).await;
-        assert_eq!(world.part("f", "0-999").await.status, 206);
+        assert_eq!(world.part("f?biome=tv", "0-999").await.status, 206);
         assert_eq!(notices.all().await, [hole(from, 1, 100)]);
         let gone = 53 - from;
         let row = async || world.ask("GET", "/v1/live", "", "").await.json()["copies"][0].clone();
@@ -302,7 +302,7 @@ async fn a_piece_first_unsure_then_there_then_missing_still_makes_a_big_hole() {
             ),
         ] {
             world.provider.fault(&format!("f-{i}@x"), Fault::Corrupt);
-            world.part("f", &format!("{i}000-{i}999")).await;
+            world.part("f?biome=tv", &format!("{i}000-{i}999")).await;
             assert_eq!(notices.all().await, says, "from {from}, piece {i}");
         }
     }

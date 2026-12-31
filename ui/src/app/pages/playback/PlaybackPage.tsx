@@ -1,5 +1,5 @@
 // The Playback page: the Ambush switch and the name lookup's switch, each worded by what it costs, saving at
-// once; "How the list looks" (the shared Entry style, edited as a draft with its preview in the rail); and the
+// once; what a clicked list entry that fails or is slow does; "How the list looks" (the shared Entry style, edited as a draft with its preview in the rail); and the
 // Yamata Reactor's tuning numbers. The rail shows the Play entry as a player lists it, then the list preview.
 import { useEffect, useState } from 'react';
 import { Block, MainAndRail, PageHead } from '@/components/layout';
@@ -9,6 +9,7 @@ import { useAuth } from '@/auth/auth';
 import { SignInForm } from '@/auth/SignIn';
 import type { Page } from '@/pages';
 import { loadPlayback, saveEntryStyle, saveHeadStart, saveOddNamesLookedUp, type EntryStyle, type Playback } from './api';
+import { ClickedEntry } from './ClickedEntry';
 import { DistributorTuning } from './DistributorTuning';
 import { EntryStylePicker, EntryStylePreview, useEntryPreviews } from './EntryStyle';
 
@@ -147,6 +148,9 @@ export function PlaybackPage({ page }: { page: Page }) {
               <>
                 <Block title="Checking names" note="Saves at once">
                   <NameLookup playback={load.playback} setPlayback={(playback) => setLoad({ state: 'ready', playback })} />
+                </Block>
+                <Block title="Clicking a list entry" note="For any entry but Pulse Hunt. The choice saves at once.">
+                  <ClickedEntry playback={load.playback} setPlayback={(playback) => setLoad({ state: 'ready', playback })} />
                 </Block>
                 <EntryStylePicker
                   value={style}

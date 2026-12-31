@@ -56,13 +56,13 @@ function lookupFribb(prefix: ParsedAnimeId['prefix'], id: string): FribbEntry | 
 }
 
 /**
- * Get title from Manami DB for an anime.
+ * Get title from the anime names list for an anime.
  */
 function getTitle(prefix: ParsedAnimeId['prefix'], id: string, fribb?: FribbEntry): string | undefined {
   const numId = parseInt(id, 10);
   if (isNaN(numId)) return undefined;
 
-  // Try Manami by the original ID type
+  // Try the anime names list by the original ID type
   if (prefix === 'mal') {
     const manami = getManamiByMalId(numId);
     if (manami?.title) return manami.title;
@@ -71,7 +71,7 @@ function getTitle(prefix: ParsedAnimeId['prefix'], id: string, fribb?: FribbEntr
     if (manami?.title) return manami.title;
   }
 
-  // Fall back to Manami via MAL ID from Fribb
+  // Fall back to the anime names list via MAL ID from Fribb
   if (fribb?.mal_id) {
     const manami = getManamiByMalId(fribb.mal_id);
     if (manami?.title) return manami.title;
@@ -163,7 +163,7 @@ function resolveEpisodeOffset(
 }
 
 /**
- * Get year from Anitrakt or Manami databases.
+ * Get year from Anitrakt or the anime names list.
  */
 function getYear(prefix: ParsedAnimeId['prefix'], id: string, fribb?: FribbEntry): string | undefined {
   const numId = parseInt(id, 10);
@@ -176,7 +176,7 @@ function getYear(prefix: ParsedAnimeId['prefix'], id: string, fribb?: FribbEntry
     if (tvEntries.length > 0 && tvEntries[0].release_year) return String(tvEntries[0].release_year);
   }
 
-  // Manami has animeSeason.year
+  // The anime names list has animeSeason.year
   if (prefix === 'mal' && !isNaN(numId)) {
     const manami = getManamiByMalId(numId);
     if (manami?.animeSeason?.year) return String(manami.animeSeason.year);

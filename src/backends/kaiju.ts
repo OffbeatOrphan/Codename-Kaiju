@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { KAIJU_CAPABILITIES } from './capabilities.js';
 import { passwordOf } from './nzbPassword.js';
@@ -32,6 +33,7 @@ import {
   type PrepareOptions,
   type PreparedVideo,
   type ProbeOptions,
+  type WhoWaits,
 } from './types.js';
 import { appProvider, config, configData, CONFIG_FILE } from '../config/index.js';
 import { CALL_TIMEOUT_MS, errorOf, jsonObject, openSocketStream, socketCall, worked, type OpenStream, type SocketReply } from '../distributor/ipc.js';
@@ -53,6 +55,8 @@ const NOT_RUNNING = 'the Yamata Reactor is not running';
 const LOGIN_TEST_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 10_000;
 const CANCEL_TIMEOUT_MS = 5_000;
+/** A press on a job the Reactor does not know yet, for it still reads the request: it is raised again after this. */
+const RAISE_AGAIN_MS = 50;
 const CLEAR_TIMEOUT_MS = 30_000;
 const DEFAULT_PREPARE_TIMEOUT_MS = 300_000;
 const CONFIG_RETRY_MS = { first: 1_000, most: 30_000 };
@@ -85,6 +89,7 @@ export interface ReactorLimits {
 
 export interface ReactorPoolHealth {
   plan: number;
+  playback: number;
   open: number;
   busy: number;
   login_error?: string;
@@ -426,6 +431,10 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
   const loggedHoles = new Map<string, Set<string>>();
   /** Videos marked dead for a big hole. */
   const holed = new Set<string>();
+  /** The videos whose every piece is checked, and for how many Device profiles each: two can have the same one. */
+  const piecesChecked = new Map<string, number>();
+  /** A check's begin and end reach the program in the order they were asked for. */
+  let checkCalls: Promise<unknown> = Promise.resolve();
   /** Each video's length, for the log's playing times: the newest ones. */
   const lengths = new Map<string, number>();
   function noteLength(p: ReactorPrepared | null): void {
@@ -498,7 +507,8 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     if (n.type !== 'big_hole') return;
     const showing = showingOf(n.copy);
     showing.bigHole ??= n;
-    if (showing.open > 0 || showing.over) return;
+    // Nor is the copy that would play changed under way: a press plays it, and the hole counts once its check ends.
+    if (showing.open > 0 || showing.over || piecesChecked.has(n.copy)) return;
     // Nobody watches it: it is dead at once. A video not yet remembered as ready is still being prepared, and there is
     // nothing to mark: the hole is kept for the end of its showing.
     if (readySourceOf(n.copy)) showingOver(n.copy, showing);
@@ -672,6 +682,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
       configured: raw.configured,
       pool: {
         plan: typeof pool.plan === 'number' ? pool.plan : 0,
+        playback: typeof pool.playback === 'number' ? pool.playback : 0,
         open: typeof pool.open === 'number' ? pool.open : 0,
         busy: typeof pool.busy === 'number' ? pool.busy : 0,
         ...(typeof pool.login_error === 'string' && pool.login_error ? { login_error: redact(pool.login_error) } : {}),
@@ -701,6 +712,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
       open: h.pool.open,
       busy: h.pool.busy,
       plan: h.pool.plan,
+      playback: h.pool.playback,
       playing,
       loginError: h.pool.login_error ?? '',
     };
@@ -763,6 +775,42 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
   async function cancel(jobId: string): Promise<void> {
     if (!ready.path || !jobId) return;
     await socketCall(ready.path, 'DELETE', `/v1/jobs/${encodeURIComponent(jobId)}`, undefined, CANCEL_TIMEOUT_MS).catch(() => {});
+  }
+
+  /** Tells the Reactor that a viewer waits for job `jobId` now, while `isOut` says that it is still asked for. */
+  async function raise(socketPath: string, jobId: string, isOut: () => boolean): Promise<void> {
+    while (isOut()) {
+      const reply = await socketCall(socketPath, 'POST', `/v1/jobs/${encodeURIComponent(jobId)}/raise`, undefined, CANCEL_TIMEOUT_MS).catch(() => null);
+      if (reply && (worked(reply) || jsonObject(reply.body)?.reason !== 'unknown_job')) return;
+      await delay(RAISE_AGAIN_MS);
+    }
+  }
+
+  function askCheck(method: 'POST' | 'DELETE', videoPath: string, body?: unknown): void {
+    // Without it nothing is worse than before: a playing film is checked by the program itself.
+    checkCalls = checkCalls.then(async () => {
+      if (ready.path) await socketCall(ready.path, method, `/v1/check/${encodeURIComponent(videoPath)}`, body, CANCEL_TIMEOUT_MS);
+    }).catch(() => {});
+  }
+
+  function checkEveryPiece(videoPath: string, release: { title: string; indexer?: string }): () => void {
+    const before = piecesChecked.get(videoPath) ?? 0;
+    piecesChecked.set(videoPath, before + 1);
+    if (before === 0) askCheck('POST', videoPath, { release });
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      const left = piecesChecked.get(videoPath)! - 1;
+      if (left > 0) {
+        piecesChecked.set(videoPath, left);
+        return;
+      }
+      piecesChecked.delete(videoPath);
+      const showing = showings.get(videoPath);
+      if (showing && showing.open === 0 && !showing.over) showingOver(videoPath, showing);
+      askCheck('DELETE', videoPath);
+    };
   }
 
   async function findPrepared(source: BackendSource): Promise<PreparedVideo | null> {
@@ -860,12 +908,15 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
       ...(se ? { episode: { season: se.season, episode: se.episode, ...(source.episodePattern ? { pattern: source.episodePattern } : {}) } } : {}),
       ...(episodes !== undefined ? { episodes } : {}),
       ...(holes && holes.length > 0 ? { nzbHoles: holes } : {}),
-      lane: opts.lane ?? 'blocking',
+      lane: opts.pressed?.aborted ? 'blocking' : opts.lane,
       ...(biome ? { biome } : {}),
     };
 
     const onAbort = () => { void cancel(jobId); };
     stop?.addEventListener('abort', onAbort, { once: true });
+    let isOut = true;
+    const onPress = () => { void raise(sock, jobId, () => isOut && !isCancelled()); };
+    if (body.lane !== 'blocking') opts.pressed?.addEventListener('abort', onPress, { once: true });
 
     let reply: SocketReply;
     try {
@@ -878,7 +929,9 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
       if (err instanceof PrepareCancelledError || isCancelled()) throw new PrepareCancelledError();
       throw new Error(redact((err as Error).message, password));
     } finally {
+      isOut = false;
       stop?.removeEventListener('abort', onAbort);
+      opts.pressed?.removeEventListener('abort', onPress);
     }
 
     if (isCancelled()) {
@@ -893,8 +946,8 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
   }
 
   /** The Play-time check: the Reactor's whole prepare, kept in its catalog, so the hand-off after it is a library hit. */
-  async function check(source: BackendSource, opts: { stop?: AbortSignal; logPrefix?: string } = {}): Promise<CheckedSource> {
-    const { stop, logPrefix } = opts;
+  async function check(source: BackendSource, opts: WhoWaits & { stop?: AbortSignal; logPrefix?: string }): Promise<CheckedSource> {
+    const { stop, logPrefix, lane, pressed } = opts;
     let nzb: string;
     try {
       nzb = await grabSourceNzb(source, { logPrefix, stop, untimed: true });
@@ -902,7 +955,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
       if (stop?.aborted) throw new PrepareCancelledError();
       throw err;
     }
-    const prepared = await askPrepare(source, nzb, crypto.randomUUID(), { stop });
+    const prepared = await askPrepare(source, nzb, crypto.randomUUID(), { stop, lane, pressed });
     return {
       name: prepared.name,
       ...(typeof prepared.durationSec === 'number' ? { durationSec: prepared.durationSec } : {}),
@@ -911,7 +964,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     };
   }
 
-  async function prepare(source: BackendSource, opts: PrepareOptions = {}): Promise<PreparedVideo> {
+  async function prepare(source: BackendSource, opts: PrepareOptions): Promise<PreparedVideo> {
     const { logPrefix = '', stop, goesLast } = opts;
     const isCancelled = () => opts.isCancelled?.() === true || stop?.aborted === true;
     if (isCancelled()) throw new PrepareCancelledError();
@@ -1063,6 +1116,7 @@ export function createKaijuBackend(options: KaijuBackendOptions = {}): KaijuBack
     prepare,
     probe,
     cancel,
+    checkEveryPiece,
     mediaRequest,
     status,
     start,

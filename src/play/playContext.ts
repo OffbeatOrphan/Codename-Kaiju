@@ -15,7 +15,7 @@ export interface PlayContext {
    *  without an IMDb id (empty `sessionKey`) and expired-group tiles stay bound to their own Biome. */
   manifestKey?: string;
   type: string;
-  /** The title's IMDb id (an episode's show's): the name lookup at play knows the title asked for by it. Absent
+  /** The title's IMDb id (an episode's show's), or what stands for it (`tvdb:<id>`, a film's `tmdb:<id>`): the name lookup at play knows the title asked for by it. Absent
    *  in a group saved by an older Version and in a tile's envelope: no lookup at play then. */
   imdbId?: string;
   season?: number;

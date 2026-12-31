@@ -1,6 +1,8 @@
 //! `/v1/prepare` on the real program, from the socket to a stand-in provider and the catalog on disk. Each archive is made
 //! here, and what the catalog keeps is put together again from the articles: the same bytes as the video.
 
+mod stream_world;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -475,6 +477,11 @@ fn rar4_set(film: &[u8]) -> Files {
 
 /// A set encrypted with "word": RAR5 with AES-256, RAR4 with AES-128.
 fn locked_set(film: &[u8], old: bool) -> Files {
+    locked_as("Film.2024.mkv", film, old)
+}
+
+/// The same, with the video under this name.
+fn locked_as(name: &str, film: &[u8], old: bool) -> Files {
     if old {
         let salt = [5; 8];
         let made = Kdf::Rar4 { salt: Some(salt) }
@@ -483,7 +490,7 @@ fn locked_set(film: &[u8], old: bool) -> Files {
         let data = encrypted(film, &made.key, made.iv.expect("RAR4 makes it"));
         return named(
             &["f.rar", "f.r00", "f.r01"],
-            volumes(&data, film.len(), |c| rar4(c, Some(salt))),
+            volumes(&data, film.len(), |c| rar4(Cut { name, ..c }, Some(salt))),
         );
     }
     let (salt, iv) = ([3; 16], [9; 16]);
@@ -497,7 +504,8 @@ fn locked_set(film: &[u8], old: bool) -> Files {
     let data = encrypted(film, &made.key, iv);
     let record = [&[1, 0, 0, 4][..], &salt, &iv].concat();
     let record = [vint(record.len()), record].concat();
-    named(&RAR5, volumes(&data, film.len(), |c| rar5(c, &record)))
+    let set = volumes(&data, film.len(), |c| rar5(Cut { name, ..c }, &record));
+    named(&RAR5, set)
 }
 
 // ---- the tests
@@ -608,6 +616,61 @@ fn every_kind_of_post_gives_the_videos_own_bytes_and_says_its_kind() {
     };
     replayed(&p, "at once");
     replayed(&Program::on(p.stop(), port, &json!({})), "after a restart");
+}
+
+/// The video's name says nothing, so its first 256 KB are looked at to tell what it is; and they lie in nine articles, one
+/// more than a volume keeps.
+#[test]
+fn the_videos_start_is_fetched_once() {
+    const PIECE: usize = 30_000;
+    let bare = "d41d8cd98f00b204e9800998ecf8427e";
+    let provider = Arc::<stream_world::Provider>::default();
+    let port = provider.start();
+    let p = Program::start(port, &json!({}));
+    // An article that is late on a busy computer is not asked for again.
+    let config = json!({
+        "providers": [{"id": "a", "host": "127.0.0.1", "port": port, "tls": false, "connections": 8}],
+        "settings": {"slow_copy_sec": 10.0, "retry_late_sec": 10.0},
+    });
+    assert_eq!(p.ask("POST", "/v1/config", &config).0, 200);
+    let film = film(PIECE * 30);
+    let whole = seven(bare, &film);
+    let split = whole.chunks(PIECE * 11).map(<[u8]>::to_vec).collect();
+    let rar5s = volumes(&film, film.len(), |c| rar5(Cut { name: bare, ..c }, &[]));
+    let rar4s = volumes(&film, film.len(), |c| rar4(Cut { name: bare, ..c }, None));
+    let sets = [
+        ("loose", named(&[bare], vec![film.clone()])),
+        ("rar5", named(&RAR5, rar5s)),
+        ("rar4", named(&["f.rar", "f.r00", "f.r01"], rar4s)),
+        ("7z", named(&["f.7z"], vec![whole])),
+        (
+            "7zsplit",
+            named(&["f.7z.001", "f.7z.002", "f.7z.003"], split),
+        ),
+        ("locked5", locked_as(bare, &film, false)),
+        ("locked4", locked_as(bare, &film, true)),
+    ];
+    for (key, files) in sets {
+        let mut nzb = "<nzb>".to_owned();
+        for (f, (name, data)) in files.iter().enumerate() {
+            write!(nzb, "<file subject='\"{name}\" yEnc (1/1)'><segments>").expect("a string");
+            let posted = provider.post(&format!("{key}-{f}-"), data, PIECE);
+            for (i, piece) in posted.items.iter().enumerate() {
+                let (bytes, number, id) = (piece.size + 30, i + 1, &piece.id);
+                write!(
+                    nzb,
+                    "<segment bytes='{bytes}' number='{number}'>{id}</segment>"
+                )
+                .expect("a string");
+            }
+            nzb.push_str("</segments></file>");
+        }
+        nzb.push_str("</nzb>");
+        let (status, said) = p.prepare(&nzb, json!({"key": key, "password": "word"}));
+        assert_eq!(status, 200, "{key}: {said}");
+        let fetched = (0..9).map(|i| provider.asks("BODY", &format!("{key}-0-{i}@x")));
+        assert_eq!(fetched.collect::<Vec<_>>(), [1; 9], "{key}");
+    }
 }
 
 /// Around each edge between two volumes, where the next byte is in another file: a part that starts one byte before it, on
@@ -841,7 +904,11 @@ fn a_post_whose_pieces_come_late_is_slow_and_not_bad() {
         (status, &said["reason"], &said["isBadSource"]),
         (504, &"slow".into(), &false.into())
     );
-    assert!(p.log().contains(r#""step":"gate_send""#), "{}", p.log());
+    let line = &gate_lines(&p)[0];
+    assert_eq!(
+        (&line["ok"], &line["ended"], &line["reason"]),
+        (&false.into(), &"slow".into(), &"slow_copy".into())
+    );
 }
 
 #[test]
@@ -850,7 +917,7 @@ fn an_episodes_own_file_is_not_gated_as_the_whole_season() {
     let p = Program::start(provider(&held), &json!({}));
     let config = json!({
         "providers": [{"id": "a", "host": "127.0.0.1", "port": provider(&held), "tls": false, "connections": 8}],
-        "settings": {"send_threshold": 100, "gate_threshold": 300},
+        "settings": {"gate_threshold": 300},
     });
     assert_eq!(p.ask("POST", "/v1/config", &config).0, 200);
     let film = film(PART * 700);
@@ -858,16 +925,25 @@ fn an_episodes_own_file_is_not_gated_as_the_whole_season() {
     let nzb = post(&held, "season", &pack);
     let more = json!({"episode": {"season": 1, "episode": 1}, "episodes": 2});
     assert_eq!(p.prepare(&nzb, more).0, 200);
+    let lines = gate_lines(&p);
+    assert_eq!(lines.len(), 1, "one line for the gate: {lines:?}");
+    assert_eq!(
+        (&lines[0]["ok"], &lines[0]["ended"], &lines[0]["reason"]),
+        (&true.into(), &"open".into(), &Value::Null)
+    );
+    assert_eq!(lines[0]["yes"], 300, "the gate of one episode, not of two");
+}
+
+/// The step lines the gate wrote, whatever they are called.
+fn gate_lines(p: &Program) -> Vec<Value> {
     let log = p.log();
-    let open = log
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("[KAIJU-STEP] ")
-                .filter(|l| l.contains("gate_open"))
-        })
-        .expect("a step line");
-    let open: Value = serde_json::from_str(open).expect("JSON");
-    assert_eq!(open["yes"], 300, "the gate of one episode, not of two");
+    let lines = log.lines().filter_map(|l| l.strip_prefix("[KAIJU-STEP] "));
+    let lines = lines.map(|l| serde_json::from_str::<Value>(l).expect("JSON"));
+    let gates: Vec<_> = lines
+        .filter(|l| l["step"].as_str().is_some_and(|s| s.starts_with("gate")))
+        .collect();
+    assert!(gates.iter().all(|l| l["step"] == "gate"), "{gates:?}");
+    gates
 }
 
 #[test]
@@ -1225,5 +1301,48 @@ fn equal_unnamed_volumes_prepare_from_eight_characters_and_not_seven() {
                 "{tag}: {said}"
             );
         }
+    }
+}
+
+#[test]
+fn the_check_of_every_piece_writes_one_line_that_says_where_the_missing_ones_are() {
+    let held = Held::default();
+    let nzb = post(&held, "loose", &[("Film.2024.mkv".into(), film(PART * 40))]);
+    let first = Program::start(provider(&held), &json!({}));
+    assert_eq!(first.prepare(&nzb, json!({})).0, 200);
+    // Started again it does not know what the gate found, and since then pieces went.
+    let p = Program::on(first.stop(), provider(&held), &json!({}));
+    for gone in [5, 6, 7, 30] {
+        let id = format!("loose-0-{gone}@x");
+        held.lock().expect("no panic").remove(&id).expect("posted");
+    }
+    let id = p.prepare(&nzb, json!({})).1["fileId"]
+        .as_str()
+        .expect("a file")
+        .to_owned();
+    let path = format!("/v1/check/{id}");
+    let release = json!({"release": {"title": "Film.2024.{{secret}}", "indexer": "Indexer"}});
+    assert_eq!(p.ask("POST", &path, &release).0, 204);
+    let lines = || {
+        let log = p.log();
+        let lines = log.lines().filter_map(|l| l.strip_prefix("[KAIJU-STEP] "));
+        let lines = lines.map(|l| serde_json::from_str::<Value>(l).expect("JSON"));
+        lines
+            .filter(|l| l["step"] == "forewatch")
+            .collect::<Vec<_>>()
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(15);
+    while lines().is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(p.ask("DELETE", &path, &json!({})).0, 200);
+    let lines = lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = &lines[0];
+    let want = json!({"step": "forewatch", "source": "Indexer", "title": "Film.2024.{{***}}", "ok": false,
+                      "copy": id, "kind": "plain", "of": 40, "parts": "40", "missing": 4, "at": "5-7 30",
+                      "before_press": 4, "pressed": false, "left": 0, "gate": 0, "ended": "done"});
+    for (name, value) in want.as_object().expect("an object") {
+        assert_eq!(&line[name], value, "{name}: {line}");
     }
 }

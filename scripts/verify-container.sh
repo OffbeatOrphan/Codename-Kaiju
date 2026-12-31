@@ -150,12 +150,12 @@ fi
 echo "Root HTML check OK."
 
 # The Backend it starts by itself (the Yamata Reactor, with no BACKEND_ID set) answers: the file the helper reads says so,
-# as `reactor`, or in an image of 0.9.4 as `altmount`
+# as `reactor`
 startup_check=""
 backend_reached=0
 for _ in $(seq 1 "${VERIFY_STARTUP_TRIES:-60}"); do
   startup_check="$(docker exec "$CONTAINER_NAME" cat /app/config/startup-check.json 2>/dev/null || true)"
-  if node -e 'try { const says = JSON.parse(process.argv[1]); process.exit((says.reactor ?? says.altmount) === "reached" ? 0 : 1); } catch { process.exit(1); }' "$startup_check"; then
+  if node -e 'try { const says = JSON.parse(process.argv[1]); process.exit(says.reactor === "reached" ? 0 : 1); } catch { process.exit(1); }' "$startup_check"; then
     backend_reached=1
     break
   fi

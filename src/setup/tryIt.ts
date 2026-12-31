@@ -15,6 +15,7 @@
 import { config } from '../config/index.js';
 import { findSources } from '../addon/index.js';
 import { claimSession, getSessionHunt, getSessionPromise, playEntryFromCandidates, walkFoundNothing } from '../play/playEntry.js';
+import { endPieceChecks } from '../play/pieceCheck.js';
 import type { StreamData } from '../play/types.js';
 import { pressOf } from '../status/plays.js';
 import { showingPlayed } from '../play/streamHandler.js';
@@ -102,6 +103,8 @@ async function showing(): Promise<TryResult> {
   try {
     if (!hunting) throw new Error('its hunt did not start');
     video = await hunting;
+    // Nobody plays this video, so its other pieces need no check.
+    endPieceChecks(key => key === play.sessionKey);
   } catch (err) {
     const recorded = press.didNotPlay();
     // Pulse Hunt's words only where a Player's press shows the failure video: its Walk found nothing to play

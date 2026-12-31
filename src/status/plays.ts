@@ -106,11 +106,12 @@ onStepLine((rec) => {
   }
 });
 
-/** The Stremio id a session key names ("<manifest>:<type>:<imdb>:<season>:<episode>" -> "tt1" or "tt1:3:2"). */
+/** The Stremio id a session key names ("<manifest>:<type>:<id>:<season>:<episode>" -> "tt1", "tt1:3:2" or "tmdb:1"). */
 function stremioIdOf(sessionKey: string): string | undefined {
-  const [, , imdb, season, episode] = sessionKey.split(':');
-  if (!imdb) return undefined;
-  return season && episode ? `${imdb}:${season}:${episode}` : imdb;
+  const parts = sessionKey.split(':');
+  const id = parts.slice(2, -2).join(':'), [season, episode] = parts.slice(-2);
+  if (!id) return undefined;
+  return season && episode ? `${id}:${season}:${episode}` : id;
 }
 
 export interface PressInfo {

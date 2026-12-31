@@ -173,7 +173,10 @@ async fn a_second_tv_opens_its_film_while_the_first_takes_all_it_can() {
             let mut readers = tokio::task::JoinSet::new();
             for from in [0, 2_000_000, 4_000_000] {
                 let head = format!("Range: bytes={from}-\r\n");
-                let mut player = house.world.open("GET", "/v1/stream/one", &head, "").await;
+                let mut player = house
+                    .world
+                    .open("GET", "/v1/stream/one?biome=tv", &head, "")
+                    .await;
                 readers.spawn(async move {
                     let mut buf = vec![0; 1 << 16];
                     while !matches!(player.read(&mut buf).await, Ok(0) | Err(_)) {}
@@ -213,6 +216,62 @@ async fn a_second_tv_opens_its_film_while_the_first_takes_all_it_can() {
     }
 }
 
+/// The most existence questions one connection is asked at once: `stat_inflight`.
+const QUESTIONS: usize = 10;
+
+/// Another TV's Gate asks for far more pieces than the connections carry at once, and a film's reader waits for each of
+/// its own: a piece of the film waits for the questions that were on the way, never for the whole Gate. The same with a Head
+/// start beside both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_film_plays_on_beside_a_gate_that_asks_all_it_may() {
+    let cases = [1, 2, 3, 4, 5]
+        .into_iter()
+        .flat_map(|plan| [(plan, false), (plan, true)]);
+    let cases = cases.map(|(plan, head_start)| {
+        tokio::spawn(async move {
+            let house = House::new(plan, false).await;
+            let film = house.film(20 * plan);
+            let second = house.second("two", 120 * plan);
+            let provider = &house.world.provider;
+            let mut early = house.second("early", 120 * plan);
+            early["lane"] = "background".into();
+            let gates = async {
+                let early = async {
+                    if head_start {
+                        house.prepare(&early).await;
+                    }
+                };
+                tokio::join!(house.prepare(&second), early)
+            };
+            let play = async {
+                stream_world::until("the Gate asks", || {
+                    provider.asks("STAT", "two") > plan * QUESTIONS
+                })
+                .await;
+                house.world.get("one?biome=tv").await
+            };
+            let (_, played) = tokio::join!(gates, play);
+            same(&played.body, &film, "the film");
+            // How many questions went between one piece of the film and the next.
+            let asked = provider.asked();
+            let of_film = |a: &String| a.starts_with("BODY one-");
+            let first = asked.iter().position(of_film).expect("the film's first");
+            let last = asked.iter().rposition(of_film).expect("the film's last");
+            let gaps = asked[first..=last].split(of_film).map(<[_]>::len);
+            let longest = gaps.max().unwrap_or(0);
+            assert!(longest > 0, "{plan}, {head_start}: the Gate went on");
+            assert!(
+                longest <= 2 * plan * QUESTIONS,
+                "{plan}, {head_start}: {longest} questions went before one piece of the film"
+            );
+            assert_eq!(house.door.refused.load(SeqCst), 0, "plan {plan}");
+        })
+    });
+    for case in cases.collect::<Vec<_>>() {
+        case.await.expect("this plan");
+    }
+}
+
 /// Prepare, a film and its check ahead at once, and a login test while they are under way: of the saved login, or
 /// `changed`, of the same account with another password.
 async fn all_at_once(plan: usize, changed: bool) {
@@ -223,10 +282,14 @@ async fn all_at_once(plan: usize, changed: bool) {
         login["password"] = "another".into();
     }
     let all = async {
-        tokio::join!(house.prepare(&second), house.world.get("one"), async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            house.world.post("/v1/login-test", &login).await
-        },)
+        tokio::join!(
+            house.prepare(&second),
+            house.world.get("one?biome=tv"),
+            async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                house.world.post("/v1/login-test", &login).await
+            },
+        )
     };
     let (_, played, tried) = tokio::time::timeout(Duration::from_secs(30), all)
         .await
@@ -270,7 +333,7 @@ async fn a_film_on_a_plan_of_one_plays_whole_while_a_changed_login_is_tested_at_
         async {
             // The test has the place by now.
             tokio::time::sleep(Duration::from_millis(300)).await;
-            house.world.get("one").await
+            house.world.get("one?biome=tv").await
         },
         house.world.post("/v1/login-test", &login)
     );
@@ -353,7 +416,7 @@ async fn a_login_test_gives_up_within_its_own_time_limit_and_returns_the_place()
             tokio::join!(
                 async {
                     tokio::time::sleep(Duration::from_millis(300)).await;
-                    house.world.get("one").await
+                    house.world.get("one?biome=tv").await
                 },
                 house.world.post("/v1/login-test", &login)
             )
@@ -393,7 +456,7 @@ async fn a_login_test_gives_up_within_its_own_time_limit_and_returns_the_place()
             tokio::join!(
                 async {
                     tokio::time::sleep(Duration::from_millis(300)).await;
-                    world.get("one").await
+                    world.get("one?biome=tv").await
                 },
                 world.post("/v1/login-test", &login)
             )

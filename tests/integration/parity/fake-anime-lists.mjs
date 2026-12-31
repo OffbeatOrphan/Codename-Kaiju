@@ -1,7 +1,7 @@
 // The offline anime lists Codename: Kaiju downloads from GitHub (src/anime/animeDatabase.ts: Fribb, Kitsu-IMDB, Anitrakt
-// films and TV, Anime-Lists, and Manami through its latest GitHub release), served from files on loopback for the
-// integration world. tests/fixtures/anime-lists/ holds the real lists downloaded on 2026-12-01,
-// trimmed to the 10 anime proof titles' entries, Manami's latest-release reply, and GitHub's not-found answers, which
+// films and TV, Anime-Lists, and the anime names list, "manami", through its latest GitHub release), served from files on loopback for the
+// integration world. tests/fixtures/anime-lists/ holds the real lists downloaded on 2026-12-01
+// (the anime names list on 2026-12-30), trimmed to the 10 anime proof titles' entries, its latest-release reply, and GitHub's not-found answers, which
 // the fake gives for any other file. The release's minified download is served directly (GitHub redirects it to its
 // asset host first).
 // `rewrite(url)` sends a GitHub URL (raw.githubusercontent.com, api.github.com, github.com) to the fake, keeping
@@ -24,7 +24,7 @@ const FILES = {
   'raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml': 'anime-lists-anime-list-master.xml',
 };
 const ANIME_LISTS = 'raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml';
-const MANAMI_RELEASE = 'api.github.com/repos/manami-project/anime-offline-database/releases/latest';
+const MANAMI_RELEASE = 'api.github.com/repos/cedya77/anime-offline-database/releases/latest';
 const HOSTS = /^https:\/\/(raw\.githubusercontent\.com|api\.github\.com|github\.com)\//;
 
 const fribbEntry = a => ({ type: 'TV', kitsu_id: a.kitsu, ...(a.anidb ? { anidb_id: a.anidb } : {}), ...(a.imdb ? { imdb_id: [a.imdb] } : {}), ...(a.tvdb ? { tvdb_id: a.tvdb } : {}), ...(a.season !== undefined ? { season: { tvdb: a.season } } : {}) });

@@ -1,9 +1,10 @@
 //! Turns an NZB into a file that can be streamed: reads the NZB, picks the video, and at once runs the gate and finds where
-//! the video's bytes are, in a loose file, joined parts, a RAR set or a 7z. Nothing is unpacked or written but the catalog.
+//! the video's bytes are, in a loose file, joined parts, a RAR set or a 7z, and reads its start. Nothing is unpacked or
+//! written but the catalog.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -13,7 +14,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use bytes::Bytes;
-use futures_util::{StreamExt, TryStreamExt, stream};
+use futures_util::future::{BoxFuture, Shared, WeakShared};
+use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use infinidysk_archive::crypt::{BLOCK, Cipher, Derived, Encryption, Kdf};
 use infinidysk_archive::{Error as ArchiveError, Format, detect, rar, sevenzip};
 use infinidysk_core::crypt::Crypt;
@@ -23,18 +25,20 @@ use infinidysk_core::{
 use infinidysk_nntp::Body;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tokio::sync::OnceCell;
+use tokio::runtime::Handle;
+use tokio::sync::{OnceCell, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::duration::{self, Said};
-use crate::gate::{self, Gate, Reached};
+use crate::gate::{self, Gate};
 use crate::names::{self, Episode, Naming, Unreadable};
 use crate::nzb::{self, Nzb, NzbFile};
 use crate::state::{AppState, Dirs};
 use crate::types::{
     ApiError, ArchiveKind, CatalogFile, Config, Lane, MAX_PREPARE_BODY_BYTES, NzbHole,
-    PrepareRequest, Prepared, Timings, read_json, without_secrets,
+    PrepareRequest, Prepared, Release, Timings, read_json, without_secrets,
 };
+use crate::who_waits::{Pressed, WhoWaits};
 
 /// The longest a prepare may take while someone waits for it, and otherwise.
 const MOST_WAITED: Duration = Duration::from_secs(30);
@@ -56,22 +60,105 @@ const HELD_ARTICLES: usize = 8;
 /// Where a disc image says that it is one.
 const DISC_MARK: usize = (32 << 10) + 1;
 
+/// So many connections stay open after a Prepare: enough for the film's start, which most often comes next.
+pub(crate) const SPARE: usize = 12;
+/// A Prepare that comes this soon after the last one finds all of its connections open.
+const PAUSE: Duration = Duration::from_secs(1);
+
 /// The jobs under way.
 #[derive(Default)]
 pub struct Prepares {
-    jobs: Mutex<HashMap<String, CancellationToken>>,
-    gates: AtomicUsize,
+    jobs: Mutex<Jobs>,
+    pressed: Pressed,
+    gates: gate::Running,
+    /// From the start of a Prepare until [`PAUSE`] after the last one. Only changed while `jobs` is held.
+    busy: watch::Sender<bool>,
+}
+
+/// The making of one file, which every job that asks for the same key waits for. It ends with the last of them.
+type Making = BoxFuture<'static, Result<Prepared, ApiError>>;
+
+#[derive(Default)]
+struct Jobs {
+    under_way: HashMap<String, Asker>,
+    /// By key.
+    makings: HashMap<String, UnderWay>,
+    /// How many jobs ever began.
+    begun: u64,
+}
+
+#[derive(Clone)]
+struct Asker {
+    cancelled: CancellationToken,
+    /// Who waits for what it asks for, the other jobs' askers among them.
+    who: WhoWaits,
+}
+
+struct UnderWay {
+    made: WeakShared<Making>,
+    who: WhoWaits,
+}
+
+impl UnderWay {
+    fn has_ended(&self) -> bool {
+        self.made.upgrade().is_none()
+    }
 }
 
 struct Job<'a> {
-    prepares: &'a Prepares,
+    app: &'a AppState,
     id: String,
     cancelled: CancellationToken,
+    /// It found its file already in the making.
+    joined: bool,
 }
 
 impl Drop for Job<'_> {
     fn drop(&mut self) {
-        self.prepares.jobs().remove(&self.id);
+        let mut jobs = self.app.prepares.jobs();
+        jobs.under_way.remove(&self.id);
+        jobs.makings.retain(|_, making| !making.has_ended());
+        let last = jobs.under_way.is_empty().then_some(jobs.begun);
+        drop(jobs);
+        // Without a runtime the program is stopping.
+        if let (Some(begun), Ok(runtime)) = (last, Handle::try_current()) {
+            runtime.spawn(let_go_of_spare(self.app.clone(), begun));
+        }
+    }
+}
+
+/// Gives back what a check ahead opened for itself, or a film that is over, as after a Prepare. While one is under way, its
+/// end sees to it.
+pub(crate) fn give_back(app: &AppState) {
+    let jobs = app.prepares.jobs();
+    if let (true, Ok(runtime)) = (jobs.under_way.is_empty(), Handle::try_current()) {
+        runtime.spawn(let_go_of_spare(app.clone(), jobs.begun));
+    }
+}
+
+/// Gives back the connections the Prepares opened for themselves, once the last one is over and no other began since.
+async fn let_go_of_spare(app: AppState, begun: u64) {
+    loop {
+        tokio::select! {
+            () = app.stop.cancelled() => return,
+            () = tokio::time::sleep(PAUSE) => {}
+        }
+        // No Prepare begins while this is held.
+        let jobs = app.prepares.jobs();
+        if jobs.begun != begun {
+            return; // that one sees to it
+        }
+        app.prepares.busy.send_replace(false);
+        let over = if app.streams.is_playing() || app.checks.is_asking(&app) {
+            app.usenet.client().let_go_of_spare_for_playback()
+        } else {
+            app.usenet.client().let_go_of_spare(SPARE)
+        };
+        drop(jobs);
+        if over == 0 {
+            return;
+        }
+        // The rest is still at work: on what a cancelled Prepare had asked for, or for a film.
     }
 }
 
@@ -85,30 +172,106 @@ impl Prepares {
     #[allow(clippy::unused_async, reason = "the shared state awaits it")]
     pub async fn configure(&self, _config: &Config) {}
 
-    fn jobs(&self) -> MutexGuard<'_, HashMap<String, CancellationToken>> {
-        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Whether what nobody waits for has to give way to a Prepare, now and at each change.
+    pub(crate) fn under_way(&self) -> watch::Receiver<bool> {
+        self.busy.subscribe()
     }
 
-    fn begin(&self, id: &str, most: Option<usize>) -> Result<Job<'_>, ApiError> {
-        let mut jobs = self.jobs();
-        if jobs.contains_key(id) {
-            return Err(ApiError::bad_request("a job with this jobId is under way"));
-        }
-        if most.is_some_and(|most| jobs.len() >= most) {
-            return Err(ApiError::busy());
-        }
-        let cancelled = CancellationToken::new();
-        jobs.insert(id.to_owned(), cancelled.clone());
-        drop(jobs);
-        Ok(Job {
-            prepares: self,
-            id: id.to_owned(),
-            cancelled,
-        })
+    fn jobs(&self) -> MutexGuard<'_, Jobs> {
+        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// `POST /v1/prepare`. The job ends with its request too: nothing of it runs on for a caller that is gone.
+impl<'a> Job<'a> {
+    /// Gives the job, and what it waits for: the file its key is already made for, else a new one's making. Let go of the
+    /// job last, for it looks which makings have ended.
+    fn begin(
+        app: &'a AppState,
+        config: Arc<Config>,
+        asked: PrepareRequest,
+        started: Instant,
+    ) -> Result<(Self, Shared<Making>), ApiError> {
+        let mut jobs = app.prepares.jobs();
+        if jobs.under_way.contains_key(&asked.job_id) {
+            return Err(ApiError::bad_request("a job with this jobId is under way"));
+        }
+        let under_way = jobs
+            .makings
+            .get(&asked.key)
+            .and_then(|making| Some((making.made.upgrade()?, making.who.clone())));
+        let joined = under_way.is_some();
+        let (id, key, lane) = (asked.job_id.clone(), asked.key.clone(), asked.lane);
+        let (made, who) = if let Some(under_way) = under_way {
+            under_way
+        } else {
+            jobs.makings.retain(|_, making| !making.has_ended());
+            let most = config.limits.max_prepares;
+            if most.is_some_and(|most| jobs.makings.len() >= most) {
+                return Err(ApiError::busy());
+            }
+            let who = WhoWaits::new(lane, started.into(), &app.prepares.pressed);
+            let made = in_time(app.clone(), config, asked, started, who.clone())
+                .boxed()
+                .shared();
+            if let Some(weak) = made.downgrade() {
+                let who = who.clone();
+                jobs.makings.insert(key, UnderWay { made: weak, who });
+            }
+            (made, who)
+        };
+        if lane == Lane::Blocking {
+            who.raise();
+        }
+        let cancelled = CancellationToken::new();
+        let asker = Asker {
+            cancelled: cancelled.clone(),
+            who,
+        };
+        jobs.under_way.insert(id.clone(), asker);
+        jobs.begun += 1;
+        app.prepares.busy.send_replace(true);
+        drop(jobs);
+        if lane == Lane::Blocking {
+            app.checks.press();
+        }
+        let job = Self {
+            app,
+            id,
+            cancelled,
+            joined,
+        };
+        Ok((job, made))
+    }
+}
+
+/// [`prepare`], for as long as it may take. Who waits, waits [`MOST_WAITED`]: for a file already in the making counted from
+/// the press, and never past [`MOST`] from its start.
+async fn in_time(
+    app: AppState,
+    config: Arc<Config>,
+    asked: PrepareRequest,
+    started: Instant,
+    who: WhoWaits,
+) -> Result<Prepared, ApiError> {
+    let last = tokio::time::Instant::from(started) + MOST;
+    let too_long = async {
+        tokio::select! {
+            since = who.raised() => tokio::time::sleep_until(last.min(since + MOST_WAITED)).await,
+            () = tokio::time::sleep_until(last) => {}
+        }
+    };
+    tokio::select! {
+        biased;
+        made = prepare(&app, &config, asked, started, &who) => made,
+        () = too_long => Err(ApiError::new(
+            StatusCode::GATEWAY_TIMEOUT, "slow", "it could not be prepared in time",
+        )),
+        never = who.count() => match never {},
+    }
+}
+
+/// `POST /v1/prepare`. The job ends with its request too: nothing of it runs on for a caller that is gone, unless another
+/// job waits for the same file.
 pub async fn post_prepare(
     State(app): State<AppState>,
     request: Request,
@@ -124,12 +287,17 @@ pub async fn post_prepare(
         ));
     }
     let (catalog, key) = (Arc::clone(&app.catalog), asked.key.clone());
-    if let Some(mut known) = blocking(move || catalog.prepared(&key)).await? {
-        known.timings = Timings {
+    // Another's work is not counted as this one's.
+    let by_another = |mut prepared: Prepared| {
+        prepared.library_hit = true;
+        prepared.timings = Timings {
             total_ms: ms(started),
             ..Timings::default()
         };
-        return Ok(Json(known));
+        Json(prepared)
+    };
+    if let Some(known) = blocking(move || catalog.prepared(&key)).await? {
+        return Ok(by_another(known));
     }
     let config = app.config();
     if config.providers.is_empty() {
@@ -139,37 +307,37 @@ pub async fn post_prepare(
             "no provider is set",
         ));
     }
-    let job = app
-        .prepares
-        .begin(&asked.job_id, config.limits.max_prepares)?;
-    let most = if asked.lane == Lane::Blocking {
-        MOST_WAITED
-    } else {
-        MOST
-    };
+    let (job, made) = Job::begin(&app, config, asked, started)?;
     let cancelled = || ApiError::new(StatusCode::CONFLICT, "cancelled", "the job was cancelled");
     tokio::select! {
         biased;
         () = job.cancelled.cancelled() => Err(cancelled()),
         () = app.stop.cancelled() => Err(cancelled()),
-        made = tokio::time::timeout(most, prepare(&app, &config, asked, started)) => made
-            .unwrap_or_else(|_| Err(ApiError::new(
-                StatusCode::GATEWAY_TIMEOUT, "slow", "it could not be prepared in time",
-            )))
-            .map(Json),
+        made = made => made.map(|made| if job.joined { by_another(made) } else { Json(made) }),
     }
+}
+
+/// `POST /v1/jobs/{id}/raise`: a viewer waits for it from now on.
+pub async fn post_raise(State(app): State<AppState>, Path(id): Path<String>) -> Response {
+    let job = app.prepares.jobs().under_way.get(&id).cloned();
+    job.map_or_else(unknown_job, |job| {
+        job.who.raise();
+        app.checks.press();
+        StatusCode::NO_CONTENT.into_response()
+    })
 }
 
 /// `DELETE /v1/jobs/{id}`
 pub async fn delete_job(State(app): State<AppState>, Path(id): Path<String>) -> Response {
-    let job = app.prepares.jobs().get(&id).cloned();
-    job.map_or_else(
-        || ApiError::new(StatusCode::NOT_FOUND, "unknown_job", "no such job").into_response(),
-        |job| {
-            job.cancel();
-            StatusCode::NO_CONTENT.into_response()
-        },
-    )
+    let job = app.prepares.jobs().under_way.get(&id).cloned();
+    job.map_or_else(unknown_job, |job| {
+        job.cancelled.cancel();
+        StatusCode::NO_CONTENT.into_response()
+    })
+}
+
+fn unknown_job() -> Response {
+    ApiError::new(StatusCode::NOT_FOUND, "unknown_job", "no such job").into_response()
 }
 
 fn ms(since: Instant) -> u64 {
@@ -537,8 +705,7 @@ struct Layout {
 /// The parts are all as long as the first but the last: every poster's do. Checked by the count, else guessed from what
 /// the NZB says each has, and never trusted.
 fn layout(file: &NzbFile, first: &Body) -> Layout {
-    let size = first.file_size;
-    let part = first.data.len() as u64;
+    let (size, part, begins) = (first.file_size, first.data.len() as u64, first.offset == 0);
     let shift = u64::from(file.segments.first().is_some_and(|s| s.number == 0));
     let highest = file
         .segments
@@ -550,7 +717,7 @@ fn layout(file: &NzbFile, first: &Body) -> Layout {
         .saturating_mul(2)
         .min(MAX_SEGMENTS);
     let mut items = Vec::new();
-    let trusted = numbered && first.offset == 0 && highest == count && highest <= most;
+    let trusted = numbered && begins && highest == count && highest <= most;
     let item = |id: &str, size: u64| Segment {
         id: id.to_owned(),
         size: u32::try_from(size).unwrap_or(u32::MAX),
@@ -603,17 +770,17 @@ fn layout(file: &NzbFile, first: &Body) -> Layout {
 /// One posted file, read by its articles. Those fetched are kept: a header's neighbours are asked for more than once.
 struct Volume<'a> {
     app: &'a AppState,
-    lane: Lane,
+    who: &'a WhoWaits,
     file: &'a NzbFile,
     layout: OnceCell<Layout>,
     held: Mutex<VecDeque<(usize, Body)>>,
 }
 
 impl<'a> Volume<'a> {
-    fn new(app: &'a AppState, lane: Lane, file: &'a NzbFile) -> Self {
+    fn new(app: &'a AppState, who: &'a WhoWaits, file: &'a NzbFile) -> Self {
         Self {
             app,
-            lane,
+            who,
             file,
             layout: OnceCell::new(),
             held: Mutex::default(),
@@ -659,7 +826,7 @@ impl<'a> Volume<'a> {
         if id.is_empty() {
             return Err(self.hole(at));
         }
-        let body = self.app.usenet.body(self.lane, id, None).await;
+        let body = self.app.usenet.prepare_body(self.who, id).await;
         let body = body.map_err(|e| gate::refusal(&e))?;
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         held.retain(|(i, _)| *i != at);
@@ -774,6 +941,22 @@ impl Found {
         Ok(bytes)
     }
 
+    /// The video's first bytes. Refused when they show that it is none, or that the password was wrong.
+    async fn start(&self, volumes: &[Volume<'_>]) -> Result<Bytes, ApiError> {
+        let head = self.read(volumes, 0, HEAD).await?;
+        let named = names::has_video_extension(&self.name);
+        let known = names::sniff(&head).is_some();
+        let other = no_video_at_all(&head, self.kind.is_archive()).map(unreadable);
+        match other {
+            Some(why) if !named => Err(why),
+            _ if known => Ok(head.into()),
+            _ if !self.proved => Err(archive_refusal(&ArchiveError::WrongPassword)),
+            Some(why) => Err(why),
+            None if !named => Err(bad("no_video", "it holds no video")),
+            None => Ok(head.into()),
+        }
+    }
+
     async fn posted(
         &self,
         volumes: &[Volume<'_>],
@@ -868,6 +1051,15 @@ fn across(volumes: &[Volume<'_>], data: &Range<u64>) -> Vec<(usize, Range<u64>, 
     out
 }
 
+/// How long the volumes are together.
+fn total(volumes: &[Volume<'_>]) -> Result<u64, ApiError> {
+    volumes
+        .iter()
+        .filter_map(|v| v.layout.get().map(|l| l.size))
+        .try_fold(0_u64, u64::checked_add)
+        .ok_or_else(|| unsupported("its archive's sizes do not add up"))
+}
+
 /// The set breaks off at or before the volume `scan`: one the NZB does not list. By name when the names tell.
 fn volume_gone(volumes: &[Volume<'_>], scan: &Scanned, place: usize) -> ApiError {
     let name = &volumes[scan.at].file.name;
@@ -914,12 +1106,12 @@ impl Search<'_> {
     async fn settle<'v>(
         &self,
         app: &'v AppState,
-        lane: Lane,
+        who: &'v WhoWaits,
         mut targets: Vec<Target<'v>>,
     ) -> Result<(Target<'v>, Vec<Volume<'v>>, Option<Found>), ApiError> {
         let opened = |target: &Target<'v>| -> Vec<Volume<'v>> {
             let files = target.files.iter();
-            files.map(|f| Volume::new(app, lane, f)).collect()
+            files.map(|f| Volume::new(app, who, f)).collect()
         };
         if targets.len() == 1 {
             let target = targets.remove(0);
@@ -1058,6 +1250,7 @@ impl Search<'_> {
         })
     }
 
+    /// Where the video is.
     async fn locate(&self, volumes: &[Volume<'_>]) -> Result<Found, ApiError> {
         let (mut first, mut format) = (0, None);
         // A par2 can have the first number of a scrambled set.
@@ -1106,12 +1299,7 @@ impl Search<'_> {
                 .ok_or_else(|| unsupported("its archive is of a kind that is not read"))?
                 .set;
             self.open_all(volumes).await?;
-            let all = volumes
-                .iter()
-                .filter_map(|v| v.layout.get())
-                .map(|l| l.size)
-                .try_fold(0_u64, u64::checked_add)
-                .ok_or_else(|| unsupported("its archive's sizes do not add up"))?;
+            let all = total(volumes)?;
             let mut found = whole(
                 name.get(..set.len()).unwrap_or(name),
                 all,
@@ -1192,10 +1380,6 @@ impl Search<'_> {
                 }
             }
         }
-        // A volume that only goes on with a file is not read again: in a big set these are hundreds of MB.
-        if entries.iter().all(|e| e.split_before) {
-            volume.let_go();
-        }
         Ok(Some(Scanned {
             at,
             number: scanner.volume().number,
@@ -1208,7 +1392,15 @@ impl Search<'_> {
     async fn rar(&self, volumes: &[Volume<'_>]) -> Result<Found, ApiError> {
         let mut scans = Vec::with_capacity(volumes.len());
         for (i, volume) in volumes.iter().enumerate() {
-            scans.push(self.scan(i, volume));
+            scans.push(async move {
+                let scan = self.scan(i, volume).await?;
+                // A volume that only goes on with a file is not read again: in a big set these are hundreds of MB.
+                let goes_on = |s: &Scanned| s.entries.iter().all(|e| e.split_before);
+                if scan.as_ref().is_some_and(goes_on) {
+                    volume.let_go();
+                }
+                Ok(scan)
+            });
         }
         let scans: Vec<Option<Scanned>> = stream::iter(scans)
             .buffer_unordered(self.at_once)
@@ -1333,12 +1525,7 @@ impl Search<'_> {
 
     async fn seven(&self, volumes: &[Volume<'_>]) -> Result<Found, ApiError> {
         self.open_all(volumes).await?;
-        let all: u64 = volumes
-            .iter()
-            .filter_map(|v| v.layout.get())
-            .map(|l| l.size)
-            .try_fold(0_u64, u64::checked_add)
-            .ok_or_else(|| unsupported("its archive's sizes do not add up"))?;
+        let all = total(volumes)?;
         let mut reader = sevenzip::Reader::with_limit(MAX_SEVENZIP_HEADER);
         let laid = Found {
             parts: across(volumes, &(0..all)),
@@ -1439,8 +1626,12 @@ fn iso(at: SystemTime) -> String {
 
 /// One step line, as `src/utils/stepTiming.ts` writes them, on stderr with the rest of the log.
 fn step(step: &str, asked: &PrepareRequest, ms: u64, ok: bool, more: serde_json::Value) {
-    let source = asked.release.indexer.as_deref().map(without_secrets);
-    let title = without_secrets(&asked.release.title);
+    step_of(step, &asked.release, ms, ok, more);
+}
+
+pub(crate) fn step_of(step: &str, of: &Release, ms: u64, ok: bool, more: serde_json::Value) {
+    let source = of.indexer.as_deref().map(without_secrets);
+    let title = without_secrets(&of.title);
     let mut line = json!({
         "step": step, "source": source, "ms": ms, "ok": ok,
         "t": iso(SystemTime::now()), "title": title,
@@ -1472,6 +1663,7 @@ async fn prepare(
     config: &Config,
     mut asked: PrepareRequest,
     started: Instant,
+    who: &WhoWaits,
 ) -> Result<Prepared, ApiError> {
     let since = Instant::now();
     let (asked, nzb, episode, chosen) = blocking(move || -> Result<_, ApiError> {
@@ -1518,6 +1710,15 @@ async fn prepare(
         made: tokio::sync::Mutex::default(),
         stop: Arc::default(),
     };
+    let gate = Gate {
+        usenet: &app.usenet,
+        running: &app.prepares.gates,
+        config,
+        who,
+        goes_before: &|| app.prepares.pressed.any() || app.streams.is_playing(),
+        there: Mutex::default(),
+        here: gate::Here::default(),
+    };
     let search = Search {
         keys: &keys,
         release: &asked.release.title,
@@ -1526,22 +1727,30 @@ async fn prepare(
         random: false,
         other: &AtomicBool::new(false),
     };
-    let (target, volumes, mut ready) = search.settle(app, asked.lane, targets).await?;
+    let (target, volumes, mut ready) = search.settle(app, who, targets).await?;
     let settle_ms = ms(since);
+    let mut seen = HashSet::new();
+    let mut pieces: Vec<&str> = Vec::new();
+    let mut parts = Vec::with_capacity(target.files.len());
+    for file in &target.files {
+        let from = pieces.len();
+        let ids = file.segments.iter().map(|s| s.id.as_str());
+        pieces.extend(ids.filter(|id| seen.insert(*id)));
+        parts.push(from..pieces.len());
+    }
+    if pieces.is_empty() {
+        return Err(bad("bad_nzb", "the NZB lists no article of the video"));
+    }
+    // A post with a file for each episode: `target` is the asked one's alone.
+    let episodes = match asked.episodes {
+        Some(count) if !target.of_pack => count.get(),
+        _ => 1,
+    };
+    let gate_count = gate::aim(&parts, config.settings.gate_threshold, episodes).len();
     let search = Search {
         random: target.random,
         ..search
     };
-    let mut seen = HashSet::new();
-    let pieces: Vec<&str> = target
-        .files
-        .iter()
-        .flat_map(|f| f.segments.iter().map(|s| s.id.as_str()))
-        .filter(|id| seen.insert(*id))
-        .collect();
-    if pieces.is_empty() {
-        return Err(bad("bad_nzb", "the NZB lists no article of the video"));
-    }
     let hash = Sha256::digest(format!("{}\n{}", asked.key, pieces[0]));
     let mut file_id = [0; 16];
     file_id.copy_from_slice(&hash[..16]);
@@ -1554,98 +1763,49 @@ async fn prepare(
     let since = Instant::now();
     app.live.update(&file_id, |row| row.total = pieces.len());
     let _row = Row(app, &file_id);
-    let gate = Gate {
-        usenet: &app.usenet,
-        running: &app.prepares.gates,
-        config,
-        lane: asked.lane,
-    };
-    // A post with a file for each episode: `target` is the asked one's alone.
-    let episodes = match asked.episodes {
-        Some(count) if !target.of_pack => count.get(),
-        _ => 1,
-    };
     let gated = async {
-        let (mut yes, mut sent) = (0, false);
+        let mut yes = 0;
         let said = gate
-            .check(&pieces, episodes, |reached, count| {
+            .check(&pieces, &parts, episodes, |count| {
                 yes = count;
-                match reached {
-                    Reached::Piece => app.live.update(&file_id, |row| row.checked = count),
-                    Reached::Send => {
-                        sent = true;
-                        step(
-                            "gate_send",
-                            &asked,
-                            ms(since),
-                            true,
-                            json!({"yes": count, "ended": "send"}),
-                        );
-                    }
-                    Reached::Open => {
-                        step(
-                            "gate_open",
-                            &asked,
-                            ms(since),
-                            true,
-                            json!({"yes": count, "ended": "open"}),
-                        );
-                    }
-                }
+                app.live.update(&file_id, |row| row.checked = count);
             })
             .await;
-        if let Err(why) = &said {
-            let name = if sent { "gate_open" } else { "gate_send" };
-            let (ended, reason) = match why.reason {
-                "missing_articles" => ("bad", "missing_430"),
-                "slow" => ("slow", "slow_copy"),
-                _ => ("incomplete", "provider_error"),
-            };
-            step(
-                name,
-                &asked,
-                ms(since),
-                false,
-                json!({"yes": yes, "ended": ended, "reason": reason}),
-            );
-        }
+        let (ended, reason) = match said.as_ref().map_err(|why| why.reason) {
+            Ok(()) => ("open", None),
+            Err("missing_articles") => ("bad", Some("missing_430")),
+            Err("slow") => ("slow", Some("slow_copy")),
+            Err(_) => ("incomplete", Some("provider_error")),
+        };
+        step(
+            "gate",
+            &asked,
+            ms(since),
+            said.is_ok(),
+            json!({"yes": yes, "ended": ended, "reason": reason}),
+        );
         said.map(|()| ms(since))
     };
+    // Only multi-part archives download many volume headers in `located` (`ready` is `None` and more than one volume);
+    // single-file films only read the start and keep full Gate concurrency from poll 0.
+    let reading = (ready.is_none() && volumes.len() > 1).then(|| gate.reading());
     let located = async {
+        let _reading = reading;
         let found = match ready.take() {
             Some(found) => found,
             None => search.locate(&volumes).await?,
         };
-        if !names::has_video_extension(&found.name) {
-            let head = found.read(&volumes, 0, HEAD).await?;
-            if let Some(what) = no_video_at_all(&head, found.kind.is_archive()) {
-                return Err(unreadable(what));
-            }
-        }
-        Ok((found, settle_ms + ms(since)))
+        let head = found.start(&volumes).await?;
+        Ok((found, head, settle_ms + ms(since)))
     };
-    let both = tokio::try_join!(gated, located).map_err(|e| scoped(e, target.of_pack));
-    let (gate_ms, (found, archive_ms)) = both?;
-    (timings.gate_ms, timings.archive_ms) = (gate_ms, archive_ms);
+    let both = Box::pin(gate.in_its_time(async { tokio::try_join!(gated, located) }));
+    let both = both.await.map_err(|e| scoped(e, target.of_pack));
+    let (gate_ms, (found, head, archive_ms)) = both?;
+    timings.gate_ms = gate_ms;
+    timings.archive_ms = archive_ms;
 
+    // Not beside the gate: its questions could use up the time there is for a length that is further on.
     let since = Instant::now();
-    let head = found
-        .read(&volumes, 0, HEAD)
-        .await
-        .map_err(|e| scoped(e, target.of_pack))?;
-    let head = Bytes::from(head);
-    let known = names::sniff(&head);
-    if known.is_none() && !found.proved {
-        let why = archive_refusal(&ArchiveError::WrongPassword);
-        return Err(scoped(why, target.of_pack));
-    }
-    let inside = found.kind.is_archive();
-    if let Some(what) = no_video_at_all(&head, inside).filter(|_| known.is_none()) {
-        return Err(scoped(unreadable(what), target.of_pack));
-    }
-    if known.is_none() && !names::has_video_extension(&found.name) {
-        return Err(scoped(bad("no_video", "it holds no video"), target.of_pack));
-    }
     let length = async {
         match duration::read(&head, 0, found.size) {
             Said::From(at) => {
@@ -1686,6 +1846,12 @@ async fn prepare(
             meta,
         },
     );
+    let there = gate
+        .there
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    app.checks
+        .found_by_gate(&file, &there, gate_count, &asked.release);
     if let Err(why) = blocking(move || catalog.keep(file)).await? {
         tracing::warn!(
             "a prepared file is not on disk, a restart forgets it: {}",

@@ -90,7 +90,7 @@ try {
     await rail().getByText('0 / 30', { exact: true }).waitFor(); // its connections: none open yet, of the plan's 30
     assert.equal(await rail().getByRole('button', { name: 'Check again' }).count(), 0, 'nothing to check again while it runs');
     assert.equal(await provider().count(), 1, 'one provider form');
-    await tuning().getByLabel('Requests per connection').waitFor();
+    await tuning().getByLabel('Piece downloads per connection').waitFor();
     assert.doesNotMatch(await page.locator('body').innerText(), /AltMount|Distributor/i, 'the page names only the Yamata Reactor');
   });
 
@@ -211,7 +211,7 @@ try {
 
   await check('a tuning number is saved and reaches the Yamata Reactor, one out of range is refused, and Reset to defaults puts it back', async () => {
     await openUsenet();
-    const requests = tuning().getByLabel('Requests per connection');
+    const requests = tuning().getByLabel('Piece downloads per connection');
     const saveTuning = () => tuning().getByRole('button', { name: 'Save', exact: true }).click();
     await requests.waitFor();
     assert.equal(await requests.inputValue(), '4');

@@ -26,8 +26,10 @@ export const STEP_NAMES = [
   // The video's sending (src/play/streamMeter.ts): one per long wait for the Yamata Reactor, and one when a stream ends.
   // `stream_reconnect` was AltMount's; kept for the logs of before 0.9.0.
   'stream_reconnect', 'stream_wait', 'stream_end',
-  // The Distributor's gate: when a copy reached send, and when its gate opened or ended.
-  'gate_send', 'gate_open',
+  // The Distributor's gate: when it opened for a copy, or ended. Before 0.9.6 it was two lines, `gate_send` and `gate_open`.
+  'gate',
+  // Its check of every piece of a copy, done or stopped: what it found (distributor/CONTRACT.md, `/v1/check`).
+  'forewatch',
   // A hole its check ahead found in a copy that plays (`ms` 0): `result` is `hole` or `big_hole`.
   'check_ahead_hole',
 ] as const;

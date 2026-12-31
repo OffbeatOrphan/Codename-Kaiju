@@ -72,6 +72,18 @@ impl TrackedTcp {
         }
     }
 
+    /// What arrives next is confirmed at once, not up to 40 ms later: a provider may hold back a second small packet
+    /// until the first is confirmed. Best effort.
+    #[cfg(all(target_os = "linux", not(turmoil)))]
+    pub(crate) fn confirm_at_once(&self) {
+        if let TcpState::Async(tcp) = &self.inner {
+            let _ = socket2::SockRef::from(tcp).set_tcp_quickack(true);
+        }
+    }
+
+    #[cfg(not(all(target_os = "linux", not(turmoil))))]
+    pub(crate) const fn confirm_at_once(&self) {}
+
     pub(crate) fn detach(&mut self) -> io::Result<()> {
         match std::mem::replace(&mut self.inner, TcpState::Empty) {
             TcpState::Async(tcp) => {

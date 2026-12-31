@@ -12,8 +12,8 @@
 import axios from 'axios';
 import NodeCache from 'node-cache';
 import { config } from '../config/index.js';
-import { getTvdbToken } from '../idResolver.js';
-import { oddNameQuery, type FlowTitle } from '../parsers/searchFlow.js';
+import { getTvdbToken, tmdbNumberOf } from '../idResolver.js';
+import { oddNameQuery, oddNameSaysAnother, type FlowTitle } from '../parsers/searchFlow.js';
 
 /** How long a title's list waits for its odd names' answers: 2 s, so the list is never held up for long. An answer that comes
  *  later is kept for the title's next list. */
@@ -37,6 +37,7 @@ export interface NameQuery {
   kind: 'movie' | 'series';
   /** A film's year as the release names it: another film counts only when its year is at most one off. */
   year?: number;
+  /** `imdbId`: its IMDb ID, or what stands for it: a film's TMDB number (`tmdbFilmId`), a show's TVDB one (`tvdb:<id>`). */
   asked: { imdbId: string; names: string[] };
 }
 
@@ -66,8 +67,11 @@ interface AskedThere { id?: string; names: string[] }
 interface Service {
   name: 'TMDB' | 'TVDB' | 'Cinemeta';
   search(kind: NameQuery['kind'], name: string): Promise<Found[]>;
+  /** The title asked for, by its IMDb ID; TMDB finds a film by its own number too. Any other id places it nowhere, and
+   *  asks nothing. */
   asked(kind: NameQuery['kind'], imdbId: string): Promise<AskedThere>;
 }
+const isImdbId = (id: string): boolean => /^tt\d+$/.test(id);
 
 /** How long one request may take: the services answered in 0.1 to 0.5 s in the trial, the slowest in 1.3 s. */
 const REQUEST_TIMEOUT_MS = 5000;
@@ -90,8 +94,10 @@ function tmdb(key: string): Service {
       }));
     },
     async asked(kind, imdbId) {
-      const found = await get(`find/${encodeURIComponent(imdbId)}`, { external_source: 'imdb_id' });
-      const hit = (kind === 'movie' ? found?.movie_results : found?.tv_results)?.[0];
+      const number = kind === 'movie' ? tmdbNumberOf(imdbId) : undefined;
+      if (number === undefined && !isImdbId(imdbId)) return { names: [] };
+      const found = number === undefined ? await get(`find/${encodeURIComponent(imdbId)}`, { external_source: 'imdb_id' }) : undefined;
+      const hit = number === undefined ? (kind === 'movie' ? found?.movie_results : found?.tv_results)?.[0] : { id: number };
       if (!hit) return { names: [] };
       const d = await get(`${seg(kind)}/${encodeURIComponent(hit.id)}`, { append_to_response: 'alternative_titles,translations' })
         .catch(() => ({ title: hit.title, name: hit.name })); // its record of names failed: the title's ID and name
@@ -126,6 +132,7 @@ function tvdb(token: () => Promise<string | null>): Service {
       });
     },
     async asked(kind, imdbId) {
+      if (!isImdbId(imdbId)) return { names: [] };
       const found = await get(`search/remoteid/${encodeURIComponent(imdbId)}`);
       const hit = (found?.data ?? []).map((x: any) => x?.[type(kind)]).find((x: any) => x?.id);
       if (!hit) return { names: [] };
@@ -151,6 +158,7 @@ function cinemeta(): Service {
       }));
     },
     async asked(kind, imdbId) {
+      if (!isImdbId(imdbId)) return { names: [] };
       const data = await get(`meta/${type(kind)}/${encodeURIComponent(imdbId)}.json`);
       return { id: imdbId, names: strings([data?.meta?.name]) };
     },
@@ -311,9 +319,10 @@ export async function within<T>(promise: Promise<T>, ms: number, fallback: T): P
 }
 
 /**
- * The name lookup's answer for an odd name's release under a title (its IMDb id): the name its release gives
+ * The name lookup's answer for an odd name's release under a title (its IMDb id, or what stands for it): the name its release gives
  * (`oddNameQuery`), asked with the names the title lookup knows the title by. Unsure when the name can't be looked
- * up, the lookup fails, or (with `capMs`) no answer comes in time; a later answer is still remembered by the lookup.
+ * up, the lookup fails, the name is the title's but the release says another year, season or episode (a remake filed
+ * under the title's ID), or (with `capMs`) no answer comes in time; a later answer is still remembered by the lookup.
  * The one way the list (listRule.ts) and the hunt (playEntry.ts, streamHandler.ts) ask it.
  */
 export async function lookUpOdd(release: string, flow: FlowTitle, imdbId: string,
@@ -322,6 +331,7 @@ export async function lookUpOdd(release: string, flow: FlowTitle, imdbId: string
   const query = oddNameQuery(release, flow);
   if (!query || !flow.name) return unsure;
   const asked = { imdbId, names: [flow.name, ...(flow.otherNames ?? []), ...(flow.knownNames ?? [])] };
-  const answer = names.lookUp({ ...query, asked }).catch(() => unsure);
+  const answer = names.lookUp({ ...query, asked })
+    .then(said => (said.verdict === 'asked' && oddNameSaysAnother(release, flow) ? unsure : said), () => unsure);
   return capMs === undefined ? answer : within(answer, capMs, unsure);
 }

@@ -12,7 +12,7 @@ import { ProviderForm, SEARCH_TARGET } from './ProviderForm';
 import { YamataReactorRail } from './YamataReactorRail';
 import { YamataReactorTuning, type YamataTuningLoad } from './YamataReactorTuning';
 import { loadUsenetEngineStatus, loadYamataTuning } from './yamataReactorApi';
-import type { UsenetEngineStatus } from './yamataReactorModel';
+import { playbackConnections, type UsenetEngineStatus } from './yamataReactorModel';
 
 /** Counts the search box's landings on "Verify TLS certificates". The search box forgets a landing at once, before the
  * form has loaded, so the page (shown from the first render) notices it and the form opens Advanced when it shows. */
@@ -68,6 +68,7 @@ function AuthenticatedUsenet({ tlsLandings }: { tlsLandings: number }) {
           </Block>
           <YamataReactorTuning
             load={tuning}
+            connections={playbackConnections(engine)}
             onUpdated={(state) => setTuning({ phase: 'ready', state })}
           />
         </>

@@ -6,8 +6,9 @@
 
 import { Router } from 'express';
 import http from 'http';
-import { getActiveBackend, type MediaRequest } from '../backends/index.js';
+import { getActiveBackend } from '../backends/index.js';
 import { jsonObject } from '../distributor/ipc.js';
+import { Hold } from '../play/heldRequest.js';
 import { evictReadyByVideoPath, markVideoPathBroken } from '../play/streamCache.js';
 import { incrementRedirectCounterOnUrl } from '../play/redirectHelpers.js';
 import { resolveBaseUrl } from '../utils/urlHelpers.js';
@@ -32,6 +33,9 @@ class ReactorStreamError extends Error {
     this.name = 'ReactorStreamError';
   }
 }
+
+/** The reason of an answer that is not the part of the film its player needs. */
+const WRONG_BYTES = 'wrong_bytes';
 
 /**
  * Creates the key-protected stream and video router.
@@ -81,12 +85,14 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
 
   // Per-file request tracker — aborts superseded/excess connections. Every video goes through it.
   const MAX_CONCURRENT_PER_FILE = 6;
-  interface TrackedReq { id: number; isFullRequest: boolean; abort: () => void; }
+  /** `viewer`: the Biome it comes from. `asks`: who asks for which part. `held`: whether it waits for a video that is away for a moment (heldRequest.ts). */
+  interface TrackedReq { id: number; isFullRequest: boolean; viewer: string; asks: string; held: () => boolean; abort: () => void; }
   const activeRequests = new Map<string, TrackedReq[]>();
   let reqIdCounter = 0;
 
-  function trackRequest(filePath: string, isFullRequest: boolean, abort: () => void): number {
+  function trackRequest(filePath: string, request: Omit<TrackedReq, 'id'>): number {
     const id = ++reqIdCounter;
+    const { isFullRequest, viewer, asks } = request;
     if (!activeRequests.has(filePath)) activeRequests.set(filePath, []);
     const tracked = activeRequests.get(filePath)!;
 
@@ -95,24 +101,22 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
     // bandwidth until TCP teardown.
     // Don't kill range-vs-range — players legitimately maintain parallel streams
     // at different offsets (moov reads + read-ahead probes).
-    const toAbort: TrackedReq[] = [];
-    if (!isFullRequest) {
-      for (const t of tracked) {
-        if (t.isFullRequest) toAbort.push(t);
-      }
-    }
+    // A held request ends when its player asks for the same part again: it gave the first one up.
+    const toAbort = tracked.filter(t => (!isFullRequest && t.isFullRequest) || (t.held() && t.asks === asks));
     for (const t of toAbort) {
       t.abort();
     }
 
-    // Evict oldest if over the concurrency cap (after supersession cleanup)
+    // Evict if over the concurrency cap (after supersession cleanup): the viewer's own first, a held request, which sends
+    // nothing, before a stream that plays, then the oldest. Another viewer's only when this one has none: the oldest.
     const remaining = tracked.filter(t => !toAbort.includes(t));
     while (remaining.length >= MAX_CONCURRENT_PER_FILE) {
-      const oldest = remaining.shift()!;
+      const oldest = remaining.find(t => t.held() && t.viewer === viewer) ?? remaining.find(t => t.viewer === viewer) ?? remaining[0];
+      remaining.splice(remaining.indexOf(oldest), 1);
       oldest.abort();
     }
 
-    remaining.push({ id, isFullRequest, abort });
+    remaining.push({ id, ...request });
     activeRequests.set(filePath, remaining);
     return id;
   }
@@ -144,85 +148,152 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
     }
   }
 
+  /** Whether an answer from byte `first` of a file of `size` is the part a player asked for with this `Range`. */
+  function isPartAskedFor(range: string, first: number, size: number): boolean {
+    const asked = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!asked || !(asked[1] || asked[2])) return false;
+    return first === (asked[1] ? Number(asked[1]) : Math.max(0, size - Number(asked[2])));
+  }
+
   /** Slim :1337 doorway for the Yamata Reactor (mountPlayerLinks checked the Biome): playingFile keep-awake, GET/HEAD + Range/_norange=1 over control.sock,
-   *  and the per-file request tracker for each GET. */
-  async function proxyReactorStream(req: any, res: any, videoPath: string, media: MediaRequest): Promise<void> {
+   *  the per-file request tracker for each GET, and the hold of a film that breaks while it plays (heldRequest.ts). */
+  async function proxyReactorStream(req: any, res: any, videoPath: string): Promise<void> {
     // The player left before its request got here: there is nobody to send to, and no `close` will come any more.
     if (res.destroyed || req.socket.destroyed) return;
     const biome = typeof req.params?.manifestKey === 'string' && req.params.manifestKey ? req.params.manifestKey : undefined;
     const method = req.method === 'HEAD' ? 'HEAD' : 'GET';
-    const target = new URL(media.url.href);
-    if (biome) target.searchParams.set('biome', biome);
-    if (req.query._norange === '1') target.searchParams.set('_norange', '1');
-    const headers: Record<string, string> = { ...media.headers };
-    if (req.headers.range && req.query._norange !== '1') headers.Range = String(req.headers.range);
+    const noRange = req.query._norange === '1';
+    let range = req.headers.range && !noRange ? String(req.headers.range) : undefined;
 
     // Why the stream ended: the first cause wins, as each one closes the rest.
     let why: StreamEnd | undefined;
     let meter: StreamMeter | undefined;
     const askedAt = performance.now();
+    const cameAt = Date.now();
+    /** Where the answer under way is: the next byte to send, the last one, and the file it is of. */
+    let place: { next: number; last: number; size: number; etag?: string } | undefined;
+    /** Why the last try failed. */
+    let failure: Error | undefined;
+    const hold = new Hold(biome ?? '', videoPath, !range || /^bytes=0-/.test(range));
+    const gone = new AbortController();
+    // The player left or its stream was ended, before or after the first bytes: the Reactor stops reading for it, and nothing failed.
+    res.once('close', () => { why ??= 'viewer_left'; gone.abort(); });
+    // The player took all of it, or left: also while the last bytes drain to it, with nothing open at the Reactor any more.
+    const taken = new Promise<void>(resolve => { res.once('finish', () => { why ??= 'done'; resolve(); }); res.once('close', resolve); });
     // A HEAD sends no video: it ends no stream and counts as none. An ended stream closes as if its player had left.
-    const reqId = method === 'HEAD' ? undefined : trackRequest(videoPath, !headers.Range, () => { why ??= 'replaced'; res.destroy(); });
+    const reqId = method === 'HEAD' ? undefined : trackRequest(videoPath, {
+      isFullRequest: !range, viewer: biome ?? '', asks: `${biome}|${req.ip}|${range}`, held: () => hold.holding, abort: () => { why ??= 'replaced'; res.destroy(); },
+    });
     const sent = method === 'HEAD' ? undefined : videoSending(videoPath);
-    try {
-      await new Promise<void>((resolve, reject) => {
-        let upReq: http.ClientRequest | undefined;
-        const ask = (): void => {
-          upReq = http.request({ socketPath: media.socketPath, method, path: `${target.pathname}${target.search}`, headers, agent: false }, answered);
-          upReq.on('error', reject);
-          upReq.end();
-        };
-        const answered = (upstream: http.IncomingMessage): void => {
-          let status = upstream.statusCode ?? 502;
-          // The Range starts past this file's end: the player kept its place in another file. It starts over from byte 0.
-          if (status === 416 && headers.Range) {
-            upstream.resume();
-            delete headers.Range;
-            console.warn(`\u26A0\uFE0F Yamata Reactor 416 for ${named(videoPath)} — asking again without Range`);
-            ask();
-            return;
-          }
-          if (status !== 200 && status !== 206) {
-            const chunks: Buffer[] = [];
-            upstream.on('data', (c: Buffer) => chunks.push(c));
-            upstream.on('end', () => {
-              const parsed = jsonObject(Buffer.concat(chunks).toString('utf8'));
-              const reason = typeof parsed?.reason === 'string' ? parsed.reason : '';
-              const msg = typeof parsed?.error === 'string' && parsed.error ? parsed.error : `Yamata Reactor returned ${status}`;
-              if (status === 503 && reason === 'busy') { res.status(503).send(msg); resolve(); return; }
-              reject(new ReactorStreamError(status, reason, parsed?.isBadSource === true, msg));
-            });
-            upstream.on('error', reject);
-            return;
-          }
+
+    /** Asks the Reactor once, for the player's part or for what is still to come of it, and sends what it answers.
+     *  Resolves when all is sent or the player is gone; rejects when the video could not be sent, or broke off. */
+    const send = (): Promise<void> => new Promise<void>((resolve, reject) => {
+      if (gone.signal.aborted) { resolve(); return; }
+      const media = getActiveBackend().mediaRequest(videoPath);
+      const goesOn = place;
+      const target = new URL(media.url.href);
+      if (biome) target.searchParams.set('biome', biome);
+      if (noRange && !goesOn) target.searchParams.set('_norange', '1');
+      const headers: Record<string, string> = { ...media.headers };
+      if (goesOn) headers.Range = `bytes=${goesOn.next}-${goesOn.last}`;
+      else if (range) headers.Range = range;
+      const upReq = http.request({ socketPath: media.socketPath, method, path: `${target.pathname}${target.search}`, headers, agent: false });
+      const left = () => { resolve(); upReq.destroy(); };
+      gone.signal.addEventListener('abort', left, { once: true });
+      // A try that brings no byte ends with the hold, as the try before it did: a Reactor that was busy still is.
+      const limit = hold.holding ? setTimeout(() => upReq.destroy(failure), hold.leftMs) : undefined;
+      upReq.once('close', () => { clearTimeout(limit); gone.signal.removeEventListener('abort', left); });
+      upReq.on('error', reject);
+      upReq.on('response', (upstream: http.IncomingMessage) => {
+        let status = upstream.statusCode ?? 502;
+        // The Range starts past this file's end: the player kept its place in another file. It starts over from byte 0.
+        if (status === 416 && range && !goesOn && !hold.holding) {
+          upstream.resume();
+          range = undefined;
+          console.warn(`\u26A0\uFE0F Yamata Reactor 416 for ${named(videoPath)} — asking again without Range`);
+          resolve(send());
+          return;
+        }
+        const part = status === 206 ? /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers['content-range'] ?? '') : null;
+        const [first, last, size] = part ? part.slice(1).map(Number) : [0, NaN, Number(upstream.headers['content-length'])];
+        const { etag } = upstream.headers;
+        // A film that plays takes the right bytes or none: in the middle of an answer the very next byte of the same file,
+        // up to the same end, and after a hold the part its player asked for.
+        const right = goesOn ? part && first === goesOn.next && last === goesOn.last && size === goesOn.size && etag === goesOn.etag
+          : !hold.holding || !range || (part && isPartAskedFor(range, first, size));
+        if (!right && [200, 206, 416].includes(status)) {
+          reject(new ReactorStreamError(status, WRONG_BYTES, false, 'the video did not come back as the same file'));
+          upReq.destroy();
+          return;
+        }
+        if (status !== 200 && status !== 206) {
+          const chunks: Buffer[] = [];
+          upstream.on('data', (c: Buffer) => chunks.push(c));
+          upstream.on('end', () => {
+            const parsed = jsonObject(Buffer.concat(chunks).toString('utf8'));
+            const reason = typeof parsed?.reason === 'string' ? parsed.reason : '';
+            const msg = typeof parsed?.error === 'string' && parsed.error ? parsed.error : `Yamata Reactor returned ${status}`;
+            reject(new ReactorStreamError(status, reason, parsed?.isBadSource === true, msg));
+          });
+          upstream.on('error', reject);
+          return;
+        }
+        if (!goesOn) {
+          if (Number.isSafeInteger(size)) place = { next: first, last: part ? last : size - 1, size, etag };
           const fwd: Record<string, string | string[]> = {};
           for (const h of SAFE_FWD_HEADERS) { const v = upstream.headers[h]; if (v) fwd[h] = v; }
           fwd['accept-ranges'] = 'bytes';
           // Infuse's FFmpeg fails on a 206 or a Content-Range it did not ask for.
-          if (!headers.Range) { status = 200; delete fwd['content-range']; }
+          if (!range) { status = 200; delete fwd['content-range']; }
           res.socket?.setNoDelay(true);
           res.writeHead(status, fwd);
           if (method === 'HEAD') { upstream.resume(); res.end(); resolve(); return; }
-          const sending = meter = new StreamMeter({
+          meter = new StreamMeter({
             stream: reqId ?? 0, video: videoPath, firstByteMs: performance.now() - askedAt,
-            size: Number(/\/(\d+)$/.exec(upstream.headers['content-range'] ?? '')?.[1] ?? upstream.headers['content-length']) || undefined,
+            size: place?.size || undefined,
             lengthSec: videoLength(videoPath), reactorNow: () => reactorNow(videoPath),
           });
-          upstream.on('error', () => { why ??= 'reactor_error'; if (!res.writableFinished) res.destroy(); resolve(); });
-          upstream.pipe(res);
-          // After pipe's own listener, so the piece is written and the connection says whether it is full.
-          upstream.on('data', (c: Buffer) => sending.sent(c.length, res.writableNeedDrain));
-          upstream.once('end', () => sending.allSent());
-          res.on('drain', () => sending.drained());
-          res.once('finish', () => { why ??= 'done'; resolve(); });
-        };
-        // The player left or its stream was ended, before or after the first bytes: the Reactor stops reading for it, and nothing failed.
-        res.once('close', () => { why ??= 'viewer_left'; resolve(); upReq?.destroy(); });
-        ask();
+          res.on('drain', () => meter?.drained());
+        }
+        upstream.on('error', err => { upstream.unpipe(res); reject(err); });
+        upstream.pipe(res);
+        // After pipe's own listener, so the piece is written and the connection says whether it is full.
+        upstream.on('data', (c: Buffer) => {
+          if (place) place.next += c.length;
+          clearTimeout(limit);
+          hold.sent();
+          meter?.sent(c.length, res.writableNeedDrain);
+        });
+        upstream.once('end', () => meter?.allSent());
+        void taken.then(resolve);
       });
+      upReq.end();
+    });
+
+    try {
+      for (;;) {
+        try {
+          await send();
+          return;
+        } catch (err) {
+          failure = err as Error;
+          if (gone.signal.aborted) return;
+          // Broken off in the middle: only a stream whose place is known can go on.
+          const canGoOn = method === 'GET' && (!res.headersSent || place !== undefined);
+          const status = err instanceof ReactorStreamError ? err.status : undefined;
+          if (canGoOn && await hold.tryAgain(status, res.headersSent ? Date.now() : cameAt, gone.signal)) continue;
+          if (gone.signal.aborted) return;
+          if (res.headersSent) { why ??= 'reactor_error'; res.destroy(); return; }
+          if (err instanceof ReactorStreamError && err.reason === WRONG_BYTES) { res.status(502).send(err.message); return; }
+          if (err instanceof ReactorStreamError && status === 503 && err.reason === 'busy') { res.status(503).send(err.message); return; }
+          throw err;
+        }
+      }
     } finally {
       if (reqId !== undefined) untrackRequest(videoPath, reqId);
       sent?.();
+      hold.end();
       meter?.end(why ?? 'reactor_error');
     }
   }
@@ -248,7 +319,7 @@ export function createPlayStreamRoutes(deps: PlayDeps): Router {
       delete (req.headers as Record<string, unknown>).range;
     }
     try {
-      await proxyReactorStream(req, res, videoPath, getActiveBackend().mediaRequest(videoPath));
+      await proxyReactorStream(req, res, videoPath);
     } catch (err) {
       if (!res.headersSent) {
         // Evict ready cache so Regeneration advances to the next candidate, and

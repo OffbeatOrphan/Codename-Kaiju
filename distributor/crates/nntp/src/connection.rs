@@ -28,7 +28,7 @@ use crate::framing::{
 use crate::sim::{Instant, TcpStream};
 use crate::socks::{self, Proxy};
 use crate::transport::{DrainOutcome, Metered};
-use crate::{Bandwidth, Credentials, Error, Usage, Workload, resolve, tls};
+use crate::{Bandwidth, Credentials, Error, Usage, Workload, proof, resolve, tls};
 
 /// Socket read buffer; large enough that one TLS record batch fits per fill.
 pub(crate) const READ_BUFFER_LEN: usize = 128 * 1024;
@@ -227,6 +227,10 @@ pub(crate) struct Link {
     promoted: Notify,
     /// Wire silence of diagnostic reads, from [`watch`](Self::watch) on.
     quiet: Mutex<Quiet>,
+    /// Another connection was found dead, and this one has not answered since.
+    doubted: AtomicBool,
+    /// Wakes it without work, to be asked now.
+    pub(crate) ask: Notify,
 }
 
 /// Wire silence of a connection's diagnostic reads: the gaps between arriving bytes
@@ -272,6 +276,40 @@ impl Link {
             wanted: AtomicBool::new(false),
             promoted: Notify::new(),
             quiet: Mutex::default(),
+            doubted: AtomicBool::new(false),
+            ask: Notify::new(),
+        }
+    }
+
+    pub(crate) fn doubt(&self) {
+        self.doubted.store(true, Ordering::Relaxed);
+        self.ask.notify_one();
+    }
+
+    /// It did not answer yet: it gets no work until it does.
+    pub(crate) fn suspect(&self) {
+        self.doubted.store(true, Ordering::Relaxed);
+    }
+
+    /// It answered. Returns whether it was doubted.
+    pub(crate) fn trust(&self) -> bool {
+        self.doubted.swap(false, Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_doubted(&self) -> bool {
+        self.doubted.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn last_byte(&self) -> u64 {
+        self.last_byte.load(Ordering::Relaxed)
+    }
+
+    /// How long it has had no work; zero while it has.
+    pub(crate) fn idle_for(&self) -> Duration {
+        if self.phase() == Phase::Idle {
+            age(self.since.load(Ordering::Relaxed)).unwrap_or_default()
+        } else {
+            Duration::ZERO
         }
     }
 
@@ -693,6 +731,10 @@ pub struct Connection {
     /// Replies are read without paying the download limit, and their bytes are
     /// forgiven, not billed to the next read.
     uncapped: bool,
+    /// How long its TCP connect took: about one way there and back, or only to a proxy.
+    connect: Duration,
+    /// The shortest time a short answer took so far: the way there and back to the provider itself.
+    answer: Option<Duration>,
 }
 
 /// Where the last body read spent its time.
@@ -863,6 +905,8 @@ impl Connection {
             base_usage: endpoint.usage.clone(),
             // Uncapped setup bytes are forgiven, never billed to a later read.
             uncapped: setup.is_some_and(|(_, uncapped)| uncapped),
+            connect: tunneled.duration_since(resolved),
+            answer: None,
         };
         let resumed = timeout(timeout_after, conn.stream.handshake())
             .await
@@ -883,6 +927,9 @@ impl Connection {
         *stage = Stage::Auth;
         if let Some(credentials) = &endpoint.credentials {
             conn.authenticate(credentials).await?;
+        } else {
+            // Nothing was asked yet. It may have been under way before the connect ended, so it counts only here.
+            conn.answered_in(greeted.duration_since(secured).max(conn.connect));
         }
         // Login bytes stay unpaid until the first read after this.
         conn.bandwidth = endpoint.bandwidth.clone();
@@ -961,6 +1008,37 @@ impl Connection {
         self.queue(b"STAT <", message_id)
     }
 
+    /// Queues the question that proves it alive; nothing is sent until [`flush`](Self::flush). Its answer comes before
+    /// those of the requests queued after it.
+    pub(crate) fn ask_proof(&mut self) {
+        self.write_buf.extend_from_slice(b"DATE\r\n");
+    }
+
+    /// Reads the answer to [`ask_proof`](Self::ask_proof): any but a goodbye proves it alive, also "unknown command".
+    pub(crate) async fn read_proof(&mut self) -> Result<(), Error> {
+        // After the question went out: sending ends it.
+        self.stream.tcp.confirm_at_once();
+        match self.read_status().await? {
+            400 => Err(self.unexpected(400)),
+            _ => Ok(()),
+        }
+    }
+
+    /// A short answer took this long.
+    pub(crate) fn answered_in(&mut self, took: Duration) {
+        self.answer = Some(self.answer.map_or(took, |shortest| shortest.min(took)));
+    }
+
+    /// The way to the provider and back.
+    pub(crate) fn round_trip(&self) -> Duration {
+        self.answer.unwrap_or(self.connect)
+    }
+
+    /// How long that answer may take: four times the way there and back, and never less than [`proof::WAIT`].
+    pub(crate) fn proof_wait(&self) -> Duration {
+        (self.connect.max(self.round_trip()) * 4).clamp(proof::WAIT, proof::LONG_WAIT)
+    }
+
     fn queue(&mut self, command: &[u8], message_id: &str) -> Result<(), Error> {
         validate_message_id(message_id)?;
         self.write_buf.extend_from_slice(command);
@@ -997,7 +1075,7 @@ impl Connection {
 
     /// Waits silently on an idle connection until the provider closes it or sends
     /// something unasked (an idle-timeout notice); either way the connection is done.
-    /// Sends nothing, since downloaders never ping idle connections. Cancel safe: it
+    /// Sends nothing: the pool asks it now and then (`proof.rs`). Cancel safe: it
     /// consumes no bytes, so a request may still use the connection if this loses a race.
     pub(crate) async fn hung_up(&mut self) {
         self.stream.hung_up().await;
@@ -1324,8 +1402,7 @@ impl Connection {
         self.write_buf.extend_from_slice(b"AUTHINFO USER ");
         self.write_buf.extend_from_slice(username.as_bytes());
         self.write_buf.extend_from_slice(b"\r\n");
-        self.flush().await?;
-        match self.read_status().await? {
+        match self.login_step().await? {
             281 => return Ok(()),
             381 => {}
             code => return Err(self.login_failed(code, password)),
@@ -1333,11 +1410,19 @@ impl Connection {
         self.write_buf.extend_from_slice(b"AUTHINFO PASS ");
         self.write_buf.extend_from_slice(password.as_bytes());
         self.write_buf.extend_from_slice(b"\r\n");
-        self.flush().await?;
-        match self.read_status().await? {
+        match self.login_step().await? {
             281 => Ok(()),
             code => Err(self.login_failed(code, password)),
         }
+    }
+
+    /// Sends what is queued and reads the short answer to it.
+    async fn login_step(&mut self) -> Result<u16, Error> {
+        let asked = Instant::now();
+        self.flush().await?;
+        let code = self.read_status().await?;
+        self.answered_in(asked.elapsed());
+        Ok(code)
     }
 
     /// Reads one full line, including its `\n`, into `self.line`, timing out after `limit`.
@@ -1422,7 +1507,7 @@ impl Connection {
 
     /// Waits out the download limit for bytes already read. Outside the read timeout,
     /// so a slow limit never fails a healthy connection.
-    async fn pay(&mut self) {
+    pub(crate) async fn pay(&mut self) {
         if self.uncapped {
             self.stream.unpaid = 0;
             return;

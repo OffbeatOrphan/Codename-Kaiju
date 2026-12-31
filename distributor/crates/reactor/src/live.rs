@@ -7,6 +7,7 @@ use axum::Json;
 use axum::extract::State;
 use infinidysk_nntp::ProviderStats;
 
+use crate::checks::Checks;
 use crate::login_test::hide;
 use crate::state::AppState;
 use crate::types::{Health, LiveCopy, LiveNow, PoolHealth, ProviderHealth};
@@ -51,6 +52,7 @@ pub async fn get_health(State(app): State<AppState>) -> Json<Health> {
         configured: !config.providers.is_empty(),
         pool: PoolHealth {
             plan: sum(&stats, |s| s.max_connections),
+            playback: Checks::connections(&app),
             open: sum(&stats, |s| s.live),
             busy: sum(&stats, |s| s.active),
             login_error: stats.iter().find_map(error),

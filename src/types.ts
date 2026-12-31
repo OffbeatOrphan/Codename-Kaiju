@@ -123,8 +123,8 @@ export interface HealthCheckConfig {
   verifyTlsCertificates: boolean; // Reject NNTP servers with invalid TLS certificates (default on)
 }
 
-/** How the Play entry, the Ambush and walking on play (always on). Only `whenToResolve` and `oddNamesLookedUp` are
- *  saved settings; the rest is env only, for tuning. */
+/** How the Play entry, the Ambush and walking on play (always on). `whenToResolve`, `oddNamesLookedUp`, `clickedFails` and
+ *  `slowClickSeconds` are saved settings; the rest is env only, for tuning. */
 export interface PlayConfig {
   whenToResolve: 'on-results' | 'on-tile-selection';   // When the Play entry's Walk begins — on the list request (the Ambush, the default) or on a press of the Play entry
   candidateCount: number;              // Sources the Play-time check checks at once, top down (1-10, default 3; env only)
@@ -132,6 +132,11 @@ export interface PlayConfig {
   /** When an odd name is looked up (the name lookup): before the list goes out, the list waiting for the answers
    *  (the default), or when the Hunt is about to grab the Source, the list going out at once. */
   oddNamesLookedUp: 'before-list' | 'at-play';
+  /** A clicked entry that fails: Pulse Hunt takes over (the default), or nothing else plays. */
+  clickedFails: 'pulse-hunt' | 'stop';
+  /** How long a clicked entry is waited for alone (0-50 s, default 5). Then, when Pulse Hunt takes over, its next Source
+   *  is prepared beside it and the first one ready plays. 0: the clicked one alone. */
+  slowClickSeconds: number;
 }
 
 // Device manifest — each represents a Stremio installation: a Device profile, its install key (`id`) and name.

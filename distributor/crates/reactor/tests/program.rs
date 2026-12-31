@@ -98,7 +98,7 @@ fn a_config_is_taken_whole_or_refused_without_repeating_a_value() {
     assert_eq!(p.ask("GET", "/v1/health", "").1["configured"], false);
     let mut two = spec(119, "secret-word");
     two["id"] = "two".into();
-    let config = json!({"providers": [spec(119, "secret-word"), two], "settings": {"gate_threshold": 800, "quiet_zone_ms": 5}});
+    let config = json!({"providers": [spec(119, "secret-word"), two], "settings": {"gate_threshold": 800, "quiet_zone_ms": 5, "send_threshold": 900}});
     assert_eq!(
         p.ask("POST", "/v1/config", &config.to_string()),
         (200, json!({"providers": 2, "connections": 10}))
@@ -123,8 +123,8 @@ fn a_config_is_taken_whole_or_refused_without_repeating_a_value() {
             "id of its own",
         ),
         (
-            json!({"providers": [], "settings": {"send_threshold": 900}}),
-            "send_threshold",
+            json!({"providers": [], "settings": {"gate_threshold": 2900}}),
+            "gate_threshold",
         ),
         (json!({}), "missing field `providers`"),
         (
@@ -145,6 +145,31 @@ fn a_config_is_taken_whole_or_refused_without_repeating_a_value() {
         10,
         "a refused config changes nothing"
     );
+}
+
+#[test]
+fn the_health_says_on_how_many_connections_the_check_before_a_press_asks() {
+    let p = Program::start();
+    for (plan, playback) in [
+        (3, 3),
+        (5, 4),
+        (10, 8),
+        (13, 11),
+        (20, 12),
+        (26, 12),
+        (60, 30),
+        (200, 50),
+    ] {
+        let mut one = spec(119, "a");
+        one["connections"] = plan.into();
+        let config = json!({"providers": [one]}).to_string();
+        assert_eq!(p.ask("POST", "/v1/config", &config).0, 200);
+        let pool = &p.ask("GET", "/v1/health", "").1["pool"];
+        assert_eq!(
+            (&pool["plan"], &pool["playback"]),
+            (&plan.into(), &playback.into())
+        );
+    }
 }
 
 #[test]

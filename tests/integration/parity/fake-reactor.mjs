@@ -261,6 +261,9 @@ export async function createFakeReactor(listen) {
     calls.push({ method: req.method, path: url.pathname, body: body && { ...body, nzb: undefined } });
     const json = (status, x) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(x)); };
     const plan = provider?.connections ?? 0;
+    // CONTRACT.md: half the plan, 12 to 50; of a plan of 4 to 9 all but one, of 10 to 13 all but two, of 26 only 12.
+    const background = plan === 26 ? 12 : plan >= 10 ? plan - 2 : plan >= 4 ? plan - 1 : plan;
+    const playback = !provider ? 50 : Math.min(background, Math.max(12, Math.min(50, Math.floor(plan / 2))));
     const at = `${req.method} ${url.pathname}`;
     if (url.pathname.startsWith('/v1/stream/')) return stream(req, res, url);
     if (at === 'POST /v1/prepare') { const said = await prepare(body); return json(said.status, said.body); }
@@ -275,6 +278,12 @@ export async function createFakeReactor(listen) {
       res.writeHead(204);
       return res.end();
     }
+    const raised = /^POST \/v1\/jobs\/([^/]+)\/raise$/.exec(at);
+    if (raised) {
+      if (!jobs.has(decodeURIComponent(raised[1]))) return json(404, refusal('unknown_job', 'no job of this id'));
+      res.writeHead(204);
+      return res.end();
+    }
     if (at === 'POST /v1/config') {
       if (configRefusal) return json(400, refusal('bad_request', configRefusal));
       configs.push(body);
@@ -283,7 +292,7 @@ export async function createFakeReactor(listen) {
     }
     if (at === 'POST /v1/login-test') return json(200, await loginTest(body));
     if (at === 'POST /v1/cache/clear') { if (body.scope === 'all') catalog.clear(); return json(200, { scope: body.scope, freedBytes: 1048576 }); }
-    if (at === 'GET /v1/health') return json(200, { configured: provider !== null, pool: { plan, open: 0, busy: 0 }, providers: [], playing: false, copies: catalog.size });
+    if (at === 'GET /v1/health') return json(200, { configured: provider !== null, pool: { plan, playback, open: 0, busy: 0 }, providers: [], playing: false, copies: catalog.size });
     if (at === 'GET /v1/live') return json(200, { plan, open: 0, busy: 0, by_copy: {}, other: 0, copies: [] });
     if (at === 'GET /v1/notices') {
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });

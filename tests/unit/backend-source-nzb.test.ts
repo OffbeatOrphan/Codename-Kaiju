@@ -31,14 +31,14 @@ const steps = (logs: string) => logs.split('\n').map(parseStepLine).filter(r => 
 
 test('a prepare hands the NZB over as it is, and logs its grab once', async () => {
   const s = source();
-  const logs = await captureLogs(() => backend.prepare(s, { timeoutMs: 60_000 }));
+  const logs = await captureLogs(() => backend.prepare(s, { lane: 'blocking', timeoutMs: 60_000 }));
   assert.equal(Buffer.from(asked.at(-1)!.nzb!, 'base64').toString('utf8'), NZB);
   assert.deepEqual(steps(logs), [['nzb_fetch', 'Parity'], ['import_wait', 'Parity']]);
 });
 
 test('the Play-time check grabs the same NZB, and leaves the timing to its own step line', async () => {
   const s = source();
-  const logs = await captureLogs(() => backend.check!(s));
+  const logs = await captureLogs(() => backend.check!(s, { lane: 'blocking' }));
   assert.equal(Buffer.from(asked.at(-1)!.nzb!, 'base64').toString('utf8'), NZB);
   assert.deepEqual(steps(logs), []);
 });
@@ -48,7 +48,7 @@ test('a stop before the grab ends it: nothing is asked of the indexer or the Bac
   const stopped = { nzbUrl: 'http://indexer.invalid/never', title: 'Stopped', indexerName: 'Parity' };
   await captureLogs(async () => {
     await assert.rejects(grabSourceNzb(stopped, { stop: AbortSignal.abort() }), /stopped/);
-    await assert.rejects(backend.check!(stopped, { stop: AbortSignal.abort() }), { name: 'PrepareCancelledError' });
+    await assert.rejects(backend.check!(stopped, { lane: 'blocking', stop: AbortSignal.abort() }), { name: 'PrepareCancelledError' });
   });
   assert.equal(asked.length, before);
 });

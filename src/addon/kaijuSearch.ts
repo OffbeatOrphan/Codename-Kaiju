@@ -101,7 +101,7 @@ export function nameWay(name: string, numbering?: Numbering): FoundBy {
   return from ? `${way} "${name}"` : way;
 }
 
-/** The way of asking by an anime's own cour's name in that cour's numbering (its Manami name; a later season's
+/** The way of asking by an anime's own cour's name in that cour's numbering (its name in the anime names list; a later season's
  *  AniList name), or Search memory's when it remembered that numbering for the show. */
 export function ownCourWay(name: string, from: 'manami' | 'anilist' = 'manami'): FoundBy {
   const n = naming.getStore();

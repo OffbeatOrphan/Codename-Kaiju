@@ -1,10 +1,9 @@
-//! The NZB reader, its holes, the names, the gate's sample and the length, each without a provider.
+//! The NZB reader, its holes, the names and the length, each without a provider.
 
 use std::fmt::Write;
 use std::io::Write as _;
 
 use reactor::duration::{Said, read};
-use reactor::gate::pick_sample;
 use reactor::names::{self, Episode};
 use reactor::nzb::{Nzb, hole_in_archive, hole_in_video, parse};
 use reactor::types::EpisodeHint;
@@ -228,14 +227,6 @@ fn the_asked_episode_is_picked() {
     );
     assert_eq!(pick(&["abcdef.mkv"]).as_deref(), Some("abcdef.mkv"));
     assert_eq!(pick(&["S.S01E01.mkv", "S.S01E03.mkv"]), None);
-}
-
-#[test]
-fn a_sample_has_both_ends() {
-    let pieces: Vec<usize> = (0..1000).collect();
-    let picked = pick_sample(&pieces, 300);
-    assert_eq!((picked.len(), picked[0], picked[299]), (300, 0, 999));
-    assert_eq!(pick_sample(&pieces, 2000).len(), 1000);
 }
 
 fn mp4_box(name: &[u8], content: &[u8]) -> Vec<u8> {

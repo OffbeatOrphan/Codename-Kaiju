@@ -54,7 +54,7 @@ test('status/connections.ts forwards verifyTlsCertificates to backend.loginTest 
   const fakeBackend = {
     ...createKaijuBackend({ getProviders: () => [] }),
     status: async () => ({ ok: true, httpStatus: 200, message: 'Yamata Reactor is ready' }),
-    reactorHealth: async () => ({ configured: true, open: 0, busy: 0, plan: 10, playing: 0, loginError: '' }),
+    reactorHealth: async () => ({ configured: true, open: 0, busy: 0, plan: 10, playback: 10, playing: 0, loginError: '' }),
     loginTest: async (p: Record<string, unknown>) => {
       seenLogins.push(p);
       return { ok: true, message: '' };
@@ -154,7 +154,7 @@ test('real Rust kaiju-distributor enforces verifyTls=true vs verifyTls=false on 
     const nzbPort = (httpSrv.address() as AddressInfo).port;
     try {
       await assert.rejects(
-        () => backend.check!({ nzbUrl: `http://127.0.0.1:${nzbPort}/strict.nzb`, title: 'Strict.TLS.2026' }),
+        () => backend.check!({ nzbUrl: `http://127.0.0.1:${nzbPort}/strict.nzb`, title: 'Strict.TLS.2026' }, { lane: 'blocking' }),
         'configured with verifyTls=true, reactor pool rejects self-signed server',
       );
       const strictHealth = await backend.health();

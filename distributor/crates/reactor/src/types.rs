@@ -90,7 +90,7 @@ pub struct ProviderSpec {
 pub struct Settings {
     pub piece_inflight: usize,
     pub stat_inflight: usize,
-    pub send_threshold: usize,
+    pub check_ahead_inflight: usize,
     pub gate_threshold: usize,
     pub slow_copy_sec: f64,
     pub gate_wait_sec: f64,
@@ -105,8 +105,8 @@ impl Default for Settings {
         Self {
             piece_inflight: 4,
             stat_inflight: 10,
-            send_threshold: 300,
-            gate_threshold: 750,
+            check_ahead_inflight: 500,
+            gate_threshold: 300,
             slow_copy_sec: 4.5,
             gate_wait_sec: 2.0,
             retry_late_sec: 0.5,
@@ -207,6 +207,8 @@ pub struct Health {
 #[derive(Debug, Serialize)]
 pub struct PoolHealth {
     pub plan: usize,
+    /// On so many of them the check of every piece before a press asks: half the plan, as playback.
+    pub playback: usize,
     pub open: usize,
     pub busy: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -352,7 +354,9 @@ pub struct PrepareRequest {
 pub struct Timings {
     pub parse_ms: u64,
     pub gate_ms: u64,
+    /// Beside the gate: finding where the video is, and reading its start.
     pub archive_ms: u64,
+    /// After both: the length.
     pub duration_ms: u64,
     pub total_ms: u64,
 }
@@ -400,7 +404,7 @@ pub struct Cleared {
 }
 
 /// Every refusal. Never a login, a host or a value of the request, but for `hole`.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiError {
     #[serde(skip)]

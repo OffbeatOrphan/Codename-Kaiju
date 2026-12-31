@@ -111,7 +111,8 @@ export async function createKaijuReactorWorld(opts = {}) {
     for (const ask of ['prepare', 'check']) {
       if (typeof backend[ask] !== 'function') continue;
       const real = backend[ask].bind(backend);
-      backend[ask] = (source, ...rest) => real({ indexerName: 'Parity', ...source }, ...rest);
+      // The world's own asks wait for the answer; the app's say who waits.
+      backend[ask] = (source, opts) => real({ indexerName: 'Parity', ...source }, { lane: 'blocking', ...opts });
     }
     return backend;
   };

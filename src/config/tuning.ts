@@ -14,7 +14,7 @@ export const TUNING_NUMBERS = [
   'PLAY_CANDIDATE_COUNT',
   // When the Play entry begins: the env override (the saved setting still applies).
   'PLAY_WHEN_TO_RESOLVE',
-  // The 25 s switch to the next Source.
+  // The slow-click time, in milliseconds: the env override (the saved setting still applies, `play.slowClickSeconds`).
   'PLAY_FIRST_SOURCE_SWITCH_MS',
   // The self-redirect limit of a play.
   'PLAY_MAX_SELF_REDIRECTS',

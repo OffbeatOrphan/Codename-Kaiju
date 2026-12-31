@@ -303,7 +303,7 @@ test('verify-container.sh fails on unhealthy /health JSON and dumps logs before 
 test('verify-container.sh fails when the start-up check does not say the Backend was reached, and dumps logs', () => {
   for (const startupCheck of [
     '{"reactor":"not reached","reactorDetail":"Codename: Kaiju could not reach the Yamata Reactor."}',
-    '{"reactor":"not reached","altmount":"reached"}', '{"altmount":"not reached"}', '{"provider":"not set up"}', 'cut off {', '',
+    '{"reactor":"not reached","altmount":"reached"}', '{"altmount":"reached"}', '{"provider":"not set up"}', 'cut off {', '',
   ]) {
     const res = runWithFakeDocker([], { startupCheck });
     assert.notEqual(res.status, 0, `"${startupCheck}" must fail`);
@@ -311,11 +311,6 @@ test('verify-container.sh fails when the start-up check does not say the Backend
     assert.match(res.err, /fake container logs/);
     assert.ok(res.calls.some(c => c.startsWith('rm -f ')));
   }
-});
-
-test('verify-container.sh takes the word an image of 0.9.4 has for the Yamata Reactor', () => {
-  const res = runWithFakeDocker([], { startupCheck: '{"version":"0.9.4","altmount":"reached","provider":"not set up"}' });
-  assert.equal(res.status, 0, res.err);
 });
 
 test('verify-container.sh dumps logs when GET / fails or returns non-HTML', () => {

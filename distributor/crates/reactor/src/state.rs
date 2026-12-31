@@ -9,6 +9,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{Catalog, FileLookup};
+use crate::checks::Checks;
 use crate::live::Live;
 use crate::notices::Notices;
 use crate::prepare::Prepares;
@@ -41,6 +42,7 @@ pub struct Shared {
     pub files: Arc<dyn FileLookup>,
     pub prepares: Prepares,
     pub streams: Streams,
+    pub checks: Checks,
     pub notices: Notices,
     pub live: Live,
     /// Cancelled when the program stops: every open answer ends.
@@ -80,6 +82,7 @@ impl AppState {
             catalog,
             prepares: Prepares::new(&dirs),
             streams: Streams::new(&dirs),
+            checks: Checks::default(),
             notices: Notices::default(),
             live: Live::default(),
             stop: CancellationToken::new(),
